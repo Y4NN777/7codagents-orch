@@ -1,10 +1,33 @@
-# 7codagents-orch — System Design
+# System design
 
-**ETF baseline · Revision 0.3 · 2026-12-13**
+Revision 0.5
 
-ETF Design. Logical responsibilities, interactions, domain semantics and guarantees. Technology-specific implementation belongs in [Software Architecture](04-Software-Architecture.md).
+## Responsibilities
 
-## 5. Candidate domain model
+```mermaid
+flowchart TD
+    U[Engineer or coding agent] --> I[CLI and interfaces]
+    I --> M[Mission controller]
+    M --> W[Workflow execution]
+    W --> R[Skill and tool registry]
+    W --> C[Context and knowledge]
+    W --> P[Policy and approvals]
+    W --> X[Execution supervisor]
+    X --> H[Agent and environment adapters]
+    X --> V[Verification]
+    M --> S[State and events]
+    V --> S
+    C --> S
+    R --> S
+    S --> O[Monitoring and evaluation]
+```
+
+In embedded mode, the engineer works in a native coding agent with installed skills and tools. In managed mode, the controller starts and supervises agents and manages assignments, workspaces and checks. Both use the same skill catalogue and project information. Enforcement depends on the actual host and environment.
+
+The controller owns mission state, approvals and scheduling. The execution supervisor owns process lifetime, resources and cancellation. The registry resolves tools and skills; it does not grant permissions. Verification checks the artifact independently where required. Adapters translate native capabilities without hiding differences. These are responsibilities within a program, not separate services.
+
+## Domain model
+
 
 | Concept | Meaning |
 |---|---|
@@ -50,70 +73,64 @@ flowchart TD
     CL --> G
 ```
 
-Formal ontology work remains open: define classes, typed relations, cardinality, constraints, identity, time, versions, provenance and access boundaries. Maintain Engineering, Code, Execution, Agent, Knowledge and Evidence views without requiring separate stores. Map provenance to PROV-O where useful; evaluate SHACL and RDF export. Operational Go types are not a substitute for semantic definitions.
 
-## 8. Logical architecture
+Additional objects: Project, Team, Sprint, Profile, Requirement, Criterion, Decision, Risk, Component, Interface, ResearchOutput, Case, Resource, Incident, ADR, Runbook, SecurityFinding, SkillVersion, Verification, Workspace and Schedule. Their relationships are defined below.
 
-```mermaid
-flowchart TD
-    H[Human / agent interfaces: CLI, skills, optional MCP/TUI] --> O[Go orchestration core]
-    subgraph Core
-      O --> M[Mission and workflow engine]
-      M --> C[Capability registry and router]
-      M --> CT[Context compiler]
-      M --> P[Policy and contract gates]
-    end
-    M --> X[Execution supervisor]
-    P --> X
-    X --> A[Host adapters]
-    X --> B[Bash / Git / tool adapters]
-    X --> V[Verification and evidence]
-    M --> S[Durable mission state and event journal]
-    X --> S
-    CT --> K[Knowledge and artifacts]
-    V --> K
-    S --> E[Observability and evaluation]
-    A --> CC[Claude Code / Codex / future hosts]
-```
+## Mission execution
 
-Modules are logical responsibilities, not separately deployed services. Go owns state, scheduling, lifecycle, typed policy decisions, contracts, budget accounting, verification aggregation, CLI and events. Bash owns installation, bootstrap, preflights, hooks, operational scripts and tool wrappers; no untrusted eval or complex policy parser in shell. External tool runtimes can have separate dependencies.
-
-Embedded mode candidate: native host invokes installed skills and hooks that access orchestrator capabilities; controls may be advisory. Managed mode candidate: Go supervises agent sessions and controls tool environment, workspaces and transitions; enforceable guarantees still require verified mediation and isolation. Neither mode should claim unsupported capabilities.
-
-## 9. Execution semantics
-
-Reference engineering lifecycle: Explore → Specify → Design → Plan → Execute → Verify → Deliver → Learn. Phases are conditional; simple tasks bypass unnecessary gates where policy permits. Workflow primitives: sequence, parallel, fan-out/fan-in, routing, gate, review panel, adversarial verification, bounded loop, escalation, checkpoint, handoff, compensation. Avoid general-purpose workflow language before concrete cases justify it.
+A mission begins with a goal and acceptance criteria. The controller chooses direct execution, a known procedure, parallel workers or a bounded review-and-correction loop. Simple tasks should not require a full team. Complex work is divided according to dependencies, ownership and risk.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Draft
-    Draft --> Ready: scope and criteria valid
-    Ready --> Running: dispatch
-    Running --> WaitingApproval: approval needed
-    WaitingApproval --> Running: valid approval
-    Running --> Verifying: artifact produced
-    Verifying --> Running: bounded remediation
-    Verifying --> Succeeded: mandatory criteria satisfied
-    Running --> Interrupted: crash or stop
-    Interrupted --> Ready: reconciled checkpoint
-    Running --> Blocked: policy or dependency
-    Blocked --> Ready: constraint resolved
-    Running --> Failed: unrecoverable error or exhausted limits
-    Verifying --> Failed: limits exhausted
-    Running --> Cancelled: cancellation
+    Draft --> Ready: criteria defined
+    Ready --> Running
+    Running --> WaitingApproval
+    WaitingApproval --> Running: approved
+    Running --> Verifying
+    Verifying --> Running: bounded correction
+    Verifying --> Succeeded: required checks pass
+    Running --> Interrupted
+    Verifying --> Interrupted
+    Interrupted --> Ready: reconciled
+    Running --> Blocked
+    Blocked --> Ready: resolved
+    Running --> Failed
+    Verifying --> Failed
+    Running --> Cancelled
     WaitingApproval --> Cancelled
-    Succeeded --> [*]
-    Failed --> [*]
-    Cancelled --> [*]
+    Interrupted --> Cancelled
 ```
 
-Represent state separately from outcome/reason: budget exhausted, iteration limit, stalled, timeout, missing permission, crash, failed tests, uncertain external effect. A run exiting zero is not sufficient for mission success. Delivery may require separate approval; success in the POC means verified artifact ready for human acceptance, not automatic merge.
+State and stop reason are separate. Reasons include timeout, exhausted budget, iteration limit, no progress, missing permission, crash and failed verification. A successful agent exit does not imply a successful mission. Publication is a separate operation.
 
-Adaptive strategy candidate: direct agent for simple tasks; deterministic procedure for known steps; orchestrator-workers for separable dependencies; evaluator-optimizer for measurable improvement. Route by risk, verifiability, dependencies, complexity and budget. Keep default execution sequential unless parallel benefit is justified.
+### Workflow composition
 
-## 10. Work assignment and collaboration contracts
+A workflow is a versioned directed graph of steps and explicit bounded loops. Dependencies must form a DAG; a loop is a step with a condition and a maximum number of iterations. A step declares inputs, outputs, capabilities, policy, timeout and failure handling. The engineering lifecycle can include exploration, specification, design, planning, implementation, verification, delivery and learning; it is not mandatory for every task.
 
-Example (illustrative JSON; not final schema):
+| Primitive | Behavior |
+|---|---|
+| Sequence | Run the next step after its prerequisites pass. |
+| Parallel / fan-out | Dispatch independent steps with bounded concurrency and resource reservations. |
+| Fan-in | Collect required results; distinguish missing, failed and successful branches. |
+| Router | Choose a procedure or agent by capability, dependencies, risk and cost. |
+| Gate | Wait for a check or scoped decision; stale approval is rejected. |
+| Panel | Independent reviewers evaluate alternatives using distinct criteria, then synthesize findings with sources. |
+| Adversarial check | Seek counterexamples to a claim without allowing reviewers to modify its artifact. |
+| Loop | Correct a failure, reverify, stop at success, limit or measurable lack of progress. |
+| Checkpoint / handoff | Persist validated results and transfer remaining work with explicit ownership. |
+| Escalation / compensation | Request authority or reconcile and reverse an effect when possible. |
+
+Choose direct execution for simple work, deterministic workflows for known procedures, orchestrator-workers for separable tasks, and evaluator-optimizer loops where improvement can be measured. The controller, not the model, enforces limits and transitions. A panel reports missing reviews rather than treating missing scores as zero or silently ranking incomplete alternatives. For architecture work, compare alternatives against cost, complexity, scalability, security, interfaces and data constraints; preserve dissent and evidence. Research workflows can clarify the question, retrieve sources, synthesize, challenge claims and report uncertainties. These are reusable procedures, not obligatory agent hierarchies.
+
+### Assignment and integration
+
+Each assignment contains a stable ID, task, base revision, workspace, allowed paths and tools, input references, expected outputs, acceptance checks, deadline, budget and approval revision. Workers send results and messages through the controller or an explicitly authorized channel. Shared files and integration rights require explicit ownership. A PR readiness result identifies the exact revision and checks; integration rechecks relevant conditions when the base changes.
+
+Before an external operation, record its intent and identity. After interruption, inspect the process, workspace and external state before resuming. Unknown effects remain blocked until reconciled. Completed checks are reusable only for the same inputs and applicable environment.
+
+Example assignment (illustrative schema):
+
 
 ```json
 {
@@ -131,15 +148,128 @@ Example (illustrative JSON; not final schema):
 }
 ```
 
-Add task dependency IDs, workspace identity, permission profile, budget reservation, immutable context manifest, expected verification and escalation conditions. Separate workspace ownership from repository merge authority. Example feature: API contract unlocks frontend and backend; integration verifies combined revisions before readiness. Workers deliver READY receipts; only authorized human or controller can integrate. Do not build merge trains initially.
 
-## 11. Policy, contracts and evidence
+## Skill management
 
-Decision point receives principal, action, resource and contextual constraints; enforcement point mediates actual operations. Allow, deny or require approval. Audit each sensitive decision. Do not use model output as authority. Use native sandbox capabilities and OS isolation when necessary; test escapes and unsupported hosts. Hooks and regex detectors are useful defense in depth, not complete isolation.
+A skill is a package of instructions and supporting files. The catalogue stores metadata, origin, version, digest, scope, prerequisites and status. Search only the catalogue first; retrieve the selected instructions and files when necessary. The chosen version is recorded with the run. A project can select or override a skill explicitly; ambiguous names must not resolve silently.
 
-Contracts declare prerequisites, output schemas, required checks, evidence references, waiver policy and applicability. Distinguish contract satisfied from not loaded, unknown, unmet, missing and waived. A waived required check cannot silently count as passed. Verify exact artifact versions; approval is scoped to content/revision and cannot be carried to materially different decisions.
+```mermaid
+flowchart LR
+    A[Import or proposed edit] --> B[Stage package]
+    B --> C[Validate and inspect]
+    C --> D[Approve if required]
+    D --> E[Activate version]
+    E --> F[Use and evaluate]
+    F --> G[Propose improvement]
+    G --> B
+    E --> H[Archive or restore]
+```
 
-Evidence example:
+Bundled updates compare the installed package to its recorded origin. A local customization or intentional deletion is preserved. External packages are staged before installation; paths, metadata, scripts, dependencies and security findings are checked. A user can disable, pin or lock a skill. Managed workers cannot modify a locked package or its lock state.
+
+Agents may propose new skills from research or completed work, and edits based on observed failures. Proposals contain the problem, relevant source or run, changes, evaluation method and expected effect. Separate candidate versions from active versions; compare outcomes and allow restoration. A periodic review may identify redundant or obsolete skills, but destructive changes require the configured authority. Use logs and version snapshots to reconstruct or restore changes. Scanning is not proof that a package is safe; scripts still run under policy.
+
+## Context and knowledge
+
+### Context processing
+
+Resolve task and mandatory constraints → retrieve permitted sources → rank by relevance and freshness → deduplicate → compress within budget → validate required information and conflicts → render → record source revisions and digest. Retrieve full skill files only on demand. Cache by source revision, scope and rendering version; invalidate stale entries. If required constraints cannot fit, block or request a smaller task rather than silently dropping them. Compare plain retrieval with graph-assisted retrieval and compression on matched tasks.
+
+Select context from project instructions, profile, mission state, code index, selected skills, previous sessions, decisions and verification results. Rank relevant sources, remove duplicates, summarize when necessary and retain mandatory constraints. Record source IDs, versions and the rendered context digest. Untrusted content cannot grant permissions or override higher-priority rules.
+
+Memory includes user preferences, project facts, previous sessions and reusable procedures. Scope and provenance determine access; correction and deletion must be supported. Promote shared knowledge only after the required review. A skill is procedural memory, not a substitute for facts or source records.
+
+## Ontology and graph model
+
+The domain model defines operational objects. The ontology defines their meaning, relations and constraints independently of storage. A graph contains concrete instances of these definitions. Keep one identity per object across views; a graph projection is not another authoritative mission store.
+
+| View | Nodes | Relations | Typical query |
+|---|---|---|---|
+| Engineering | Project, Requirement, Criterion, Component, Interface, Decision, Risk, ADR | realizes, constrains, dependsOn, mitigates, supersedes | Which components and tests are affected by a changed requirement? |
+| Code | RepositoryRevision, File, Symbol, Module, Test | defines, imports, calls, implements, tests | Which callers and tests should be inspected before changing an interface? |
+| Execution | Mission, Task, Assignment, Run, Attempt, Event, Workspace | pursues, dependsOn, assignedTo, executes, produces | Why is this task blocked; what work can resume? |
+| Agent | Agent, Team, Role, Host, Capability, SkillVersion, Tool, Permission | memberOf, leads, hasRole, provides, requires, permits | Which available agent can execute a task under the required policy? |
+| Knowledge | Source, ResearchOutput, Case, Resource, Incident, Runbook, Knowledge | derivesFrom, references, appliesTo, resolves, supersedes | Which previous incident or procedure is relevant to this failure? |
+| Evidence | ArtifactVersion, Verification, Evidence, Claim, Criterion, SecurityFinding | uses, generatedBy, supports, refutes, addresses, mitigates | Which claim is supported by which test against which artifact? |
+
+```mermaid
+erDiagram
+    PROJECT ||--o{ REQUIREMENT : contains
+    REQUIREMENT ||--o{ CRITERION : has
+    REQUIREMENT }o--o{ TASK : realized_by
+    GOAL ||--o{ MISSION : pursued_by
+    MISSION ||--o{ TASK : contains
+    TASK ||--o{ ASSIGNMENT : delegated_as
+    AGENT ||--o{ ASSIGNMENT : receives
+    ASSIGNMENT ||--o{ RUN : executed_by
+    RUN ||--o{ ATTEMPT : contains
+    RUN ||--o{ ARTIFACT_VERSION : produces
+    ARTIFACT_VERSION ||--o{ VERIFICATION : checked_by
+    VERIFICATION ||--o{ EVIDENCE : generates
+    EVIDENCE }o--o{ CLAIM : supports_or_refutes
+    CLAIM }o--|| CRITERION : addresses
+    SKILL_VERSION }o--o{ RUN : used_by
+```
+
+### Semantic constraints
+
+| Relation | Constraint |
+|---|---|
+| Task realizes Requirement | Many-to-many; exploratory tasks may instead address an explicit research question. |
+| Assignment binds Task and Agent | Exactly one task and one assigned actor per assignment; reassignments have distinct IDs. |
+| Run executes Assignment | Exactly one assignment; retry attempts retain separate identities. |
+| Evidence generatedBy Verification | Exactly one observation-producing verification record; external evidence requires a recorded source activity. |
+| Verification uses ArtifactVersion | One or more immutable inputs; no implicit latest version. |
+| Claim addresses Criterion | A criterion must be identified; contradictory evidence remains visible. |
+| Decision supersedes Decision | Acyclic history, with author, scope and effective revision. |
+| Knowledge derivesFrom Source | At least one source, access scope, observation time and version. |
+| Code symbol belongsTo RepositoryRevision | Revision-qualified identity; unresolved or stale edges explicitly marked. |
+
+Each entity has a stable identifier and type; mutable objects have revisions. Edges carry provenance, validity time and scope where relevant. Graph traversal must enforce access at every hop, including derived results. Knowledge may remain private, be shared within a project/team, or be promoted across projects after authorized review. Retraction invalidates derived summaries and indices as appropriate.
+
+### Example: change impact and verification
+
+```mermaid
+flowchart LR
+    R[Requirement R12] --> T[Task T8]
+    D[Decision D3] --> T
+    T --> A[Assignment A8]
+    A --> U[Run U9]
+    U --> F[Commit c1]
+    F --> S[Symbol index at c1]
+    F --> V[Integration check V4]
+    V --> E[Evidence E4]
+    E --> C[Claim about R12]
+    C --> R
+```
+
+A new commit c2 does not inherit evidence for c1 automatically. The code index can identify affected callers, the engineering graph identifies related criteria, the execution graph identifies responsible tasks, and the evidence graph identifies checks to rerun. This is a query across views, not six independent agent memories.
+
+### Semantic representation
+
+Use typed Go entities and relations as the operational model. Define an explicit vocabulary and export RDF/Turtle for semantic interoperability; map ArtifactVersion to PROV-O Entity, Run/Verification to Activity, and responsible actors to Agent where appropriate. Use SHACL to validate exported shapes, including required provenance and artifact identity. Example vocabulary fragment (illustrative, namespace not finalized):
+
+```turtle
+@prefix orch: <urn:7codagents-orch:ontology:> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+orch:ArtifactVersion rdfs:subClassOf prov:Entity .
+orch:Run rdfs:subClassOf prov:Activity .
+orch:Verification rdfs:subClassOf prov:Activity .
+orch:Evidence rdfs:subClassOf prov:Entity .
+orch:supports rdfs:domain orch:Evidence ; rdfs:range orch:Claim .
+```
+
+The full vocabulary, SHACL shapes and example instance fixtures are implementation deliverables; this model does not claim to be a completed formal ontology. Store relationships initially in indexed relational tables, and evaluate recursive queries versus a dedicated graph engine before introducing another store.
+
+## Policy and verification
+
+The policy decision point evaluates actor, action, resource and scope. The enforcement point mediates the action. Decisions are allow, deny or require approval; a missing mandatory enforcement point is a denial. Approval binds to the action and revision. Group related decisions without silently extending previously granted authority.
+
+Contracts specify prerequisites, required outputs, checks and waiver rules. Verify actual behavior using tests, inspection or experiments suited to the criterion. A result records artifact digest, verifier, environment, time, commands, observations and limitations. Retain negative and missing evidence. Browser QA records the tested application version and relevant screenshots or traces. Independent reviewers cannot modify the verified source unless a new implementation attempt is opened.
+
+Example verification record (illustrative schema):
+
 
 ```json
 {
@@ -152,28 +282,9 @@ Evidence example:
 }
 ```
 
-Actual schema must include verifier identity, time, environment and input/output digests or references, failed/skipped checks, provenance and relevant version. E0 claim, E1 artifact, E2 execution, E3 relevant verification, E4 independence, E5 signed attestation are candidate labels, not a universal assurance scale. A signed false claim is still false.
 
-## 12. Context, persistence and observability
+Distinguish an assertion (E0), an artifact (E1), observed execution (E2), relevant verification (E3), independent verification (E4) and a signed attestation (E5). These labels describe evidence types, not a universal ranking or proof of correctness. Preserve failed, missing, skipped and waived checks separately.
 
-Context compiler inputs: engineer profile, project knowledge, mission state, code graph, skills/standards and previous evidence. Resolve → retrieve → rank → deduplicate → compress → validate → render → track. Required constraints never dropped. JSON/JSONL for state and events, Markdown for instructions, optional TOON for model-facing structured data, TOML candidate for human config, RDF/Turtle candidate for ontology exchange.
+## Scheduling and interfaces
 
-SQLite candidate for state; append-only event journal and artifact store; checkpoint only after recording validated result. External side effects use intent record, operation identity and reconciliation; ambiguous effect blocks or requests human review. Test crash windows and schema migrations. Store only necessary context and redact secrets. Optional passive TUI and OpenTelemetry export; no broker required.
-
-### 17.8 Ontology and graph engineering baseline
-
-Use stable typed IDs, explicit relations and provenance. Define the operational schema first while maintaining semantic definitions from day one. Candidate relations: Goal hasCriterion Criterion; Mission pursues Goal; Task realizes Requirement; Assignment binds Task and Agent; Run executes Assignment; Artifact generatedBy Run; Verification uses Artifact; Evidence generatedBy Verification; Evidence supports/refutes Claim; Claim addresses Criterion; Decision constrains Task; Knowledge derivedFrom Source. Every evidence relation references a specific artifact version; every approval references a scope digest and revision. Distinguish absence of evidence from negative evidence. Map Artifact to PROV Entity, Run to Activity, responsible human/agent to Agent, where semantics match. RDF/Turtle projection and SHACL constraints are later implementation steps, not grounds to discard the ontology. Code graph adapters should preserve repository revision and index freshness. No graph server required until retrieval experiments justify it.
-
-## Design rationale and alternatives
-
-| Decision | Alternative | Rationale / limitation |
-|---|---|---|
-| Adaptive direct/workflow execution | Mandatory team on every task | Avoid unnecessary coordination; routing benefit must be measured |
-| Independent verification | Producer self-certification | Reduces conflict of interest, but reviewer agreement is not proof |
-| Local durable state | Remote workflow control plane | Lower operational burden; recovery guarantees require fault injection |
-| Native host adapters | Universal lowest-common-denominator interface | Preserve host capabilities; report unsupported controls explicitly |
-| Typed model with semantic projections | Mandatory RDF database in runtime | Keep execution simple while retaining ontology; evaluate projection and retrieval |
-| Scoped assignments | Shared mutable workspace | Reduce conflicts; worktrees alone do not enforce security |
-
-Deployment and enforcement choices remain subject to engineering ADRs.
-
+A schedule produces a normal mission with an explicit profile, scope, budget and delivery destination. Store trigger identity and handle overlap according to policy. CLI, terminal UI and optional remote clients use the same controller operations. Messaging and voice are adapters, not alternative sources of authority. Authenticate users and scope remote actions; never expose the local controller unauthenticated.
