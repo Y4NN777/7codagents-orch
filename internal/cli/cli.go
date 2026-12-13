@@ -69,6 +69,9 @@ type App struct {
 	Fake   host.Host
 	// Root is the repository root used by doctor; empty means discover.
 	Root string
+	// DBPath overrides the state database; empty uses ORCH_DB or
+	// .orch/state.db in the working directory.
+	DBPath string
 }
 
 // New returns an App wired with the fake host.
@@ -79,12 +82,32 @@ func New(stdout, stderr io.Writer) *App {
 // Run parses args (without the program name) and returns a process exit code.
 func (a *App) Run(args []string) int {
 	jsonOut := false
-	for len(args) > 0 && args[0] == "--json" {
-		jsonOut = true
-		args = args[1:]
+	for len(args) > 0 {
+		switch {
+		case args[0] == "--json":
+			jsonOut = true
+			args = args[1:]
+		case args[0] == "--db":
+			if len(args) < 2 {
+				return a.finish(jsonOut, nil, usagef("--db requires a path"))
+			}
+			a.DBPath = args[1]
+			args = args[2:]
+		case strings.HasPrefix(args[0], "--db="):
+			a.DBPath = strings.TrimPrefix(args[0], "--db=")
+			args = args[1:]
+		default:
+			goto parsed
+		}
 	}
+parsed:
 
 	result, err := a.dispatch(args)
+	return a.finish(jsonOut, result, err)
+}
+
+// finish renders the result and maps the error to an exit code.
+func (a *App) finish(jsonOut bool, result any, err error) int {
 	code := ExitOK
 	if err != nil {
 		code = ExitFailed
@@ -131,6 +154,8 @@ func (a *App) dispatch(args []string) (any, error) {
 		return a.doctor()
 	case "host":
 		return a.host(args[1:])
+	case "mission":
+		return a.missionCmd(args[1:])
 	default:
 		return nil, usagef("unknown command %q", args[0])
 	}

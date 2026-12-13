@@ -1,0 +1,276 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/Y4NN777/7codagents-orch/internal/mission"
+	"github.com/Y4NN777/7codagents-orch/internal/store"
+	"github.com/Y4NN777/7codagents-orch/internal/store/sqlite"
+)
+
+// missionCmd dispatches the mission subcommands. All of them share one opened
+// state database for the duration of the command.
+func (a *App) missionCmd(args []string) (any, error) {
+	if len(args) == 0 {
+		return nil, usagef("mission requires a subcommand: create | show | transition | events | task | dag")
+	}
+	st, err := a.openStore()
+	if err != nil {
+		return nil, failf("store", err)
+	}
+	defer st.Close()
+
+	switch args[0] {
+	case "create":
+		return missionCreate(st, args[1:])
+	case "show":
+		return missionShow(st, args[1:])
+	case "transition":
+		return missionTransition(st, args[1:])
+	case "events":
+		return missionEvents(st, args[1:])
+	case "task":
+		return missionTask(st, args[1:])
+	case "dag":
+		return missionDAG(st, args[1:])
+	default:
+		return nil, usagef("unknown mission subcommand %q", args[0])
+	}
+}
+
+func (a *App) openStore() (store.Store, error) {
+	path := a.DBPath
+	if path == "" {
+		path = os.Getenv("ORCH_DB")
+	}
+	if path == "" {
+		path = filepath.Join(".orch", "state.db")
+	}
+	return sqlite.Open(path)
+}
+
+func newFlagSet(name string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	return fs
+}
+
+func parseFlags(fs *flag.FlagSet, args []string) error {
+	if err := fs.Parse(args); err != nil {
+		return usagef("%s: %v", fs.Name(), err)
+	}
+	if fs.NArg() > 0 {
+		return usagef("%s: unexpected argument %q", fs.Name(), fs.Arg(0))
+	}
+	return nil
+}
+
+type stringList []string
+
+func (s *stringList) String() string { return strings.Join(*s, ",") }
+func (s *stringList) Set(v string) error {
+	if strings.TrimSpace(v) == "" {
+		return errors.New("empty value")
+	}
+	*s = append(*s, v)
+	return nil
+}
+
+func missionCreate(st store.Store, args []string) (any, error) {
+	fs := newFlagSet("mission create")
+	id := fs.String("id", "", "mission identifier")
+	statement := fs.String("goal", "", "goal statement")
+	var criteria, constraints stringList
+	fs.Var(&criteria, "criterion", "acceptance criterion (ID:statement or statement), repeatable")
+	fs.Var(&constraints, "constraint", "goal constraint, repeatable")
+	if err := parseFlags(fs, args); err != nil {
+		return nil, err
+	}
+	if *id == "" || *statement == "" {
+		return nil, usagef("mission create requires --id and --goal")
+	}
+	if len(criteria) == 0 {
+		return nil, usagef("mission create requires at least one --criterion")
+	}
+	goal := mission.Goal{Statement: *statement, Constraints: constraints}
+	for i, raw := range criteria {
+		c := mission.Criterion{Mandatory: true}
+		if idx := strings.Index(raw, ":"); idx > 0 {
+			c.ID = strings.TrimSpace(raw[:idx])
+			c.Statement = strings.TrimSpace(raw[idx+1:])
+		} else {
+			c.ID = fmt.Sprintf("C-%d", i+1)
+			c.Statement = strings.TrimSpace(raw)
+		}
+		goal.Criteria = append(goal.Criteria, c)
+	}
+
+	m, err := mission.New(*id, goal, time.Now())
+	if err != nil {
+		return nil, usagef("%v", err)
+	}
+	event, err := st.CreateMission(context.Background(), m)
+	if err != nil {
+		return nil, storeError(err)
+	}
+	return map[string]any{"mission": m, "event": event}, nil
+}
+
+func missionShow(st store.Store, args []string) (any, error) {
+	fs := newFlagSet("mission show")
+	id := fs.String("id", "", "mission identifier")
+	if err := parseFlags(fs, args); err != nil {
+		return nil, err
+	}
+	if *id == "" {
+		return nil, usagef("mission show requires --id")
+	}
+	m, err := st.LoadMission(context.Background(), *id)
+	if err != nil {
+		return nil, storeError(err)
+	}
+	return m, nil
+}
+
+func missionTransition(st store.Store, args []string) (any, error) {
+	fs := newFlagSet("mission transition")
+	id := fs.String("id", "", "mission identifier")
+	to := fs.String("to", "", "target state")
+	reason := fs.String("reason", "", "reason (required for Interrupted, Blocked, Failed, Cancelled)")
+	expect := fs.Int64("expect", -1, "expected revision; default is the revision read now")
+	if err := parseFlags(fs, args); err != nil {
+		return nil, err
+	}
+	if *id == "" || *to == "" {
+		return nil, usagef("mission transition requires --id and --to")
+	}
+	target, err := mission.ParseState(*to)
+	if err != nil {
+		return nil, usagef("%v", err)
+	}
+	ctx := context.Background()
+	revision := *expect
+	if revision < 0 {
+		current, err := st.LoadMission(ctx, *id)
+		if err != nil {
+			return nil, storeError(err)
+		}
+		revision = current.Revision
+	}
+	m, event, err := st.Transition(ctx, *id, revision, target, *reason, time.Now())
+	if err != nil {
+		return nil, storeError(err)
+	}
+	return map[string]any{"mission": m, "event": event}, nil
+}
+
+func missionEvents(st store.Store, args []string) (any, error) {
+	fs := newFlagSet("mission events")
+	id := fs.String("id", "", "mission identifier")
+	after := fs.Int64("after", 0, "only events with sequence greater than this")
+	if err := parseFlags(fs, args); err != nil {
+		return nil, err
+	}
+	if *id == "" {
+		return nil, usagef("mission events requires --id")
+	}
+	events, err := st.Events(context.Background(), *id, *after)
+	if err != nil {
+		return nil, storeError(err)
+	}
+	if events == nil {
+		events = []mission.Event{}
+	}
+	return map[string]any{"mission_id": *id, "events": events}, nil
+}
+
+func missionTask(st store.Store, args []string) (any, error) {
+	if len(args) == 0 || args[0] != "add" {
+		return nil, usagef("mission task requires the subcommand: add")
+	}
+	fs := newFlagSet("mission task add")
+	id := fs.String("id", "", "mission identifier")
+	taskID := fs.String("task", "", "task identifier")
+	contract := fs.String("contract", "", "contract digest")
+	var needs stringList
+	fs.Var(&needs, "needs", "prerequisite task (ID or ID=required-output), repeatable")
+	if err := parseFlags(fs, args[1:]); err != nil {
+		return nil, err
+	}
+	if *id == "" || *taskID == "" {
+		return nil, usagef("mission task add requires --id and --task")
+	}
+	deps := make([]mission.Dependency, 0, len(needs))
+	for _, raw := range needs {
+		dep := mission.Dependency{TaskID: *taskID, PrerequisiteID: raw}
+		if idx := strings.Index(raw, "="); idx > 0 {
+			dep.PrerequisiteID = strings.TrimSpace(raw[:idx])
+			dep.RequiredOutput = strings.TrimSpace(raw[idx+1:])
+		}
+		deps = append(deps, dep)
+	}
+	event, err := st.AddTask(context.Background(), *id, mission.Task{
+		ID:             *taskID,
+		State:          "Pending",
+		ContractDigest: *contract,
+	}, deps, time.Now())
+	if err != nil {
+		return nil, storeError(err)
+	}
+	return map[string]any{"mission_id": *id, "task_id": *taskID, "event": event}, nil
+}
+
+func missionDAG(st store.Store, args []string) (any, error) {
+	fs := newFlagSet("mission dag")
+	id := fs.String("id", "", "mission identifier")
+	if err := parseFlags(fs, args); err != nil {
+		return nil, err
+	}
+	if *id == "" {
+		return nil, usagef("mission dag requires --id")
+	}
+	order, err := st.ValidateDAG(context.Background(), *id)
+	if err != nil {
+		return nil, storeError(err)
+	}
+	if order == nil {
+		order = []string{}
+	}
+	return map[string]any{"mission_id": *id, "valid": true, "order": order}, nil
+}
+
+// storeError maps port errors to stable exit codes and machine kinds.
+func storeError(err error) error {
+	switch {
+	case errors.Is(err, store.ErrStaleRevision):
+		return &codedError{code: ExitInconsistent, kind: "stale_revision", err: err}
+	case errors.Is(err, store.ErrReasonRequired):
+		return &codedError{code: ExitUsage, kind: "reason_required", err: err}
+	case errors.Is(err, store.ErrInvalidTransition):
+		return &codedError{code: ExitFailed, kind: "invalid_transition", err: err}
+	case errors.Is(err, store.ErrMissionState):
+		return &codedError{code: ExitFailed, kind: "mission_state", err: err}
+	case errors.Is(err, store.ErrMissionExists):
+		return &codedError{code: ExitFailed, kind: "mission_exists", err: err}
+	case errors.Is(err, store.ErrTaskExists):
+		return &codedError{code: ExitFailed, kind: "task_exists", err: err}
+	case errors.Is(err, store.ErrNotFound):
+		return &codedError{code: ExitFailed, kind: "not_found", err: err}
+	case errors.Is(err, mission.ErrCycle),
+		errors.Is(err, mission.ErrMissingTask),
+		errors.Is(err, mission.ErrSelfDependency),
+		errors.Is(err, mission.ErrDuplicateDependency),
+		errors.Is(err, mission.ErrDuplicateTask):
+		return &codedError{code: ExitFailed, kind: "invalid_dag", err: err}
+	default:
+		return failf("store", err)
+	}
+}
