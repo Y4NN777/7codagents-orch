@@ -1,4 +1,4 @@
-# 7software-agent-orch — Product Requirements Document
+# 7codagents-orch — Product Requirements Document
 
 **ETF baseline · Revision 0.3 · 2026-12-13**
 
@@ -8,7 +8,7 @@ ETF Frame. Product direction established; adoption priorities and measurable imp
 
 | ID | Decision | Status |
 |---|---|---|
-| D01 | Working project identity: 7software-agent-orch | User-provided working name |
+| D01 | Working project identity: 7codagents-orch | User-provided working name; canonical GitHub repository is Y4NN777/7codagents-orch (v0.3 package previously used 7software-agent-orch) |
 | D02 | Go and pure Bash as primary implementation languages | User-stated direction |
 | D03 | Draw from the useful capabilities and philosophies of MISHKAN and gstack | User-stated direction |
 | D04 | ETF documentation: research plus PRD, SRS, System Design and Software Architecture | Supersedes the prior two-document layout at owner request |

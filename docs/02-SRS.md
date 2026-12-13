@@ -1,4 +1,4 @@
-# 7software-agent-orch — Software Requirements Specification
+# 7codagents-orch — Software Requirements Specification
 
 **ETF baseline · Revision 0.3 · 2026-12-13**
 

@@ -1,4 +1,4 @@
-# 7software-agent-orch — Software Architecture
+# 7codagents-orch — Software Architecture
 
 **ETF baseline · Revision 0.3 · 2026-12-13**
 

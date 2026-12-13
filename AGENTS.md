@@ -1,4 +1,4 @@
-# Engineering instructions — 7software-agent-orch
+# Engineering instructions — 7codagents-orch
 
 Apply [ETF](https://github.com/MF-Open-Space/ETF) as iterative engineering activities: Frame, Design, Build, Verify. Do not reopen the established product direction or turn ETF into ceremonial approval gates.
 

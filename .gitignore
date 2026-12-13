@@ -1,0 +1,6 @@
+/bin/
+/orch
+*.test
+*.out
+.coverage
+/var/

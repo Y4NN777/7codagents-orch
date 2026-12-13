@@ -1,0 +1,159 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"path/filepath"
+	"testing"
+)
+
+func run(t *testing.T, args ...string) (int, Envelope, string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	app := New(&stdout, &stderr)
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Root = root
+	code := app.Run(args)
+	var env Envelope
+	if stdout.Len() > 0 {
+		if err := json.Unmarshal(stdout.Bytes(), &env); err != nil {
+			t.Fatalf("stdout is not one JSON envelope: %v\n%s", err, stdout.String())
+		}
+	}
+	return code, env, stderr.String()
+}
+
+func TestVersionJSON(t *testing.T) {
+	code, env, _ := run(t, "--json", "version")
+	if code != ExitOK {
+		t.Fatalf("exit = %d", code)
+	}
+	if !env.OK || env.SchemaVersion != "1" {
+		t.Fatalf("envelope = %+v", env)
+	}
+	result, ok := env.Result.(map[string]any)
+	if !ok {
+		t.Fatalf("result type = %T", env.Result)
+	}
+	if result["version"] != Version {
+		t.Fatalf("version = %v", result["version"])
+	}
+}
+
+func TestUnknownCommandIsUsage(t *testing.T) {
+	code, env, _ := run(t, "--json", "nope")
+	if code != ExitUsage {
+		t.Fatalf("exit = %d, want %d", code, ExitUsage)
+	}
+	if env.OK || env.Error == nil || env.Error.Kind != "usage" {
+		t.Fatalf("envelope = %+v", env)
+	}
+}
+
+func TestDoctorChecksSchemas(t *testing.T) {
+	code, env, _ := run(t, "--json", "doctor")
+	if code != ExitOK || !env.OK {
+		t.Fatalf("exit = %d, envelope = %+v", code, env)
+	}
+	result := env.Result.(map[string]any)
+	checks := result["checks"].([]any)
+	if len(checks) < 5 {
+		t.Fatalf("got %d checks, want at least 5", len(checks))
+	}
+	for _, raw := range checks {
+		c := raw.(map[string]any)
+		if c["ok"] != true {
+			t.Errorf("check %v failed: %v", c["name"], c["detail"])
+		}
+	}
+}
+
+func TestHostListReportsFakeHonestly(t *testing.T) {
+	code, env, _ := run(t, "--json", "host", "list")
+	if code != ExitOK {
+		t.Fatalf("exit = %d", code)
+	}
+	list := env.Result.([]any)
+	if len(list) != 1 {
+		t.Fatalf("got %d hosts", len(list))
+	}
+	caps := list[0].(map[string]any)
+	if caps["host"] != "fake" || caps["resume"] != "unsupported" {
+		t.Fatalf("capabilities = %+v", caps)
+	}
+}
+
+func TestSimulateSuccess(t *testing.T) {
+	code, env, _ := run(t, "--json", "host", "simulate",
+		"--mission", "M-001", "--assignment", "A-001", "--workspace", "ws-001")
+	if code != ExitOK || !env.OK {
+		t.Fatalf("exit = %d, envelope = %+v", code, env)
+	}
+	result := env.Result.(map[string]any)
+	events := result["events"].([]any)
+	if len(events) != 3 {
+		t.Fatalf("got %d events", len(events))
+	}
+	out := result["outcome"].(map[string]any)
+	if out["status"] != "exited" || out["exit_code"] != float64(0) {
+		t.Fatalf("outcome = %+v", out)
+	}
+}
+
+func TestSimulateFailureIsCommandSuccess(t *testing.T) {
+	code, env, _ := run(t, "--json", "host", "simulate", "--mission", "M-001",
+		"--assignment", "A-001", "--scenario", "failure")
+	if code != ExitOK {
+		t.Fatalf("exit = %d, want %d: simulation completed", code, ExitOK)
+	}
+	out := env.Result.(map[string]any)["outcome"].(map[string]any)
+	if out["status"] != "exited" || out["exit_code"] != float64(1) {
+		t.Fatalf("outcome = %+v", out)
+	}
+}
+
+func TestSimulateExceptionalOutcomes(t *testing.T) {
+	for scenario, want := range map[string]string{
+		"crash":   "crashed",
+		"timeout": "timeout",
+	} {
+		code, env, _ := run(t, "--json", "host", "simulate", "--mission", "M-001",
+			"--assignment", "A-001", "--scenario", scenario)
+		if code != ExitOK {
+			t.Fatalf("%s: exit = %d", scenario, code)
+		}
+		out := env.Result.(map[string]any)["outcome"].(map[string]any)
+		if out["status"] != want {
+			t.Fatalf("%s: outcome = %+v", scenario, out)
+		}
+	}
+}
+
+func TestSimulateRejectsBadInput(t *testing.T) {
+	for name, args := range map[string][]string{
+		"unknown scenario": {"host", "simulate", "--mission", "M-001", "--assignment", "A-001", "--scenario", "party"},
+		"missing mission":  {"host", "simulate", "--assignment", "A-001"},
+		"missing value":    {"host", "simulate", "--scenario"},
+	} {
+		code, env, _ := run(t, append([]string{"--json"}, args...)...)
+		if code != ExitUsage {
+			t.Errorf("%s: exit = %d, want %d", name, code, ExitUsage)
+		}
+		if env.Error == nil {
+			t.Errorf("%s: missing error", name)
+		}
+	}
+}
+
+func TestHumanOutputHasNoJSON(t *testing.T) {
+	code, _, stderr := run(t, "version")
+	if code != ExitOK {
+		t.Fatalf("exit = %d", code)
+	}
+	if stderr != "" {
+		t.Fatalf("stderr = %q", stderr)
+	}
+}

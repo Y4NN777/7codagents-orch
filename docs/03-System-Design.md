@@ -1,4 +1,4 @@
-# 7software-agent-orch — System Design
+# 7codagents-orch — System Design
 
 **ETF baseline · Revision 0.3 · 2026-12-13**
 

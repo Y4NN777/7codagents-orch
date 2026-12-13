@@ -1,4 +1,4 @@
-# 7software-agent-orch — Engineering Investigation
+# 7codagents-orch — Engineering Investigation
 
 **Mission 001 · Consolidation 0.1 · 2026-12-13**  
 **Status:** working research baseline; not an exhaustive audit or experimental validation.

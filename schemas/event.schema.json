@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://7codagents.local/schemas/event.schema.json",
+  "title": "Normalized event",
+  "description": "Append-only observation. Sequence is assigned by the controller/store; unknown host events are preserved as opaque records.",
+  "type": "object",
+  "required": ["schema_version", "event_id", "mission_id", "run_id", "attempt",
+               "sequence", "timestamp", "source", "type"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "1"},
+    "event_id": {"type": "string", "minLength": 1},
+    "mission_id": {"type": "string", "minLength": 1},
+    "task_id": {"type": "string", "minLength": 1},
+    "run_id": {"type": "string", "minLength": 1},
+    "attempt": {"type": "integer", "minimum": 1},
+    "sequence": {"type": "integer", "minimum": 1},
+    "timestamp": {"type": "string", "format": "date-time"},
+    "source": {"type": "string", "minLength": 1},
+    "type": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "examples": ["run.started", "run.terminated", "verification.completed"]
+    },
+    "payload": {"type": "object"}
+  }
+}

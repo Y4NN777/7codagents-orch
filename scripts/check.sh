@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Independent verification for the current increment. Runs formatting, vet,
+# tests, build, schema doctor, shell syntax and the fixture checks.
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$root"
+
+fail=0
+note() { printf 'check: %s\n' "$*"; }
+bad()  { printf 'check: FAIL: %s\n' "$*" >&2; fail=1; }
+
+unformatted=$(gofmt -l .)
+if [[ -n $unformatted ]]; then
+  bad "gofmt required for:"$'\n'"$unformatted"
+else
+  note "gofmt clean"
+fi
+
+if go vet ./...; then note "go vet ok"; else bad "go vet"; fi
+if go test ./...; then note "go test ok"; else bad "go test"; fi
+
+mkdir -p var/bin
+if go build -o var/bin/orch ./cmd/orch; then note "go build ok"; else bad "go build"; fi
+
+if ./var/bin/orch doctor; then note "doctor ok"; else bad "doctor"; fi
+
+shopt -s nullglob
+for script in scripts/*.sh scripts/lib/*.sh \
+  tests/fixtures/feature-repo/*.sh tests/fixtures/feature-repo/tests/*.sh; do
+  if bash -n "$script"; then
+    note "bash -n $script"
+  else
+    bad "bash -n $script"
+  fi
+done
+
+if tests/fixtures/feature-repo/tests/acceptance.sh; then
+  note "fixture acceptance ok"
+else
+  bad "fixture acceptance"
+fi
+if tests/fixtures/feature-repo/tests/regression.sh; then
+  note "fixture regression ok"
+else
+  bad "fixture regression"
+fi
+
+if (( fail )); then
+  printf 'check: FAILED\n' >&2
+  exit 1
+fi
+printf 'check: PASSED\n'
