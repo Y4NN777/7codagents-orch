@@ -1,6 +1,6 @@
 # Software requirements
 
-Revision 0.5 — proposed checks below have not been executed.
+Revision 0.6 — proposed checks below have not been executed.
 
 ## Core behavior
 
@@ -63,6 +63,23 @@ Revision 0.5 — proposed checks below have not been executed.
 | FR31 | Install, configure, diagnose, upgrade and remove the system; preview imports from other environments. | Upgrade and removal preserve user-owned configuration. |
 | FR32 | Maintain an engineering ontology and query code, execution, knowledge and evidence relationships. | Trace a requirement to its decision, task, artifact and verification; report stale code indices. |
 
+## External capability infrastructure
+
+| ID | Requirement | Acceptance check |
+|---|---|---|
+| FR33 | Delegate a scoped task to an auxiliary agent (A), preserving parent assignment, provider session, inputs, limits and outputs. | Complete a fixture task; reject out-of-scope delegation; inspect correlated results. |
+| FR34 | Invoke typed operational tools directly (B), without an auxiliary model for deterministic actions. | Open a fixture page, inspect a selector and capture a screenshot; confirm no auxiliary model invocation. |
+| FR35 | Discover and negotiate provider versions, schemas, modes, availability, session scope and enforcement capabilities; support optional providers and explicit fallback. | Missing provider or incompatible schema yields a typed result; native operations remain usable; no silent fallback from B to A. |
+| FR36 | Allocate and isolate provider environments and sessions by project and assignment; restrict filesystem, network, credentials and host access. | Attempt cross-project reads, writes and forbidden network/host actions; deny or refuse unsupported enforcement. |
+| FR37 | Supervise external calls with deadlines, concurrency, cost reservation, cancellation and reconciliation. | Disconnect mid-call; recover session identity if available; do not retry unknown effects; distinguish requested from confirmed termination. |
+| FR38 | Exchange bounded artifacts and observations with provenance and exact input revision. | Reject path escapes, digest mismatches and oversized output; retain negative observations; independently verify results. |
+| FR39 | Allow a native agent to discover permitted direct tools through MCP and request auxiliary work through the same governed interface in embedded and managed modes. | Two host adapters use the same capability contract and cannot bypass policy through tool discovery or direct endpoint access within the enforced environment. |
+| FR40 | Support provider lifecycle operations: configure, probe, diagnose, disable and upgrade; expose resource use and uncertainty. | Test incompatible upgrade, unavailable provider, cleanup and rollback; disabled provider cannot start work. |
+| FR41 | Compose A and B within one mission; constrain nested delegation and shared resource leases. | Mixed-mode fixture succeeds; delegation cycle, excessive depth and conflicting session ownership are rejected. |
+| FR42 | Support direct browser, desktop, terminal, file and document capabilities where compatible providers implement them; report unsupported actions. | Conformance scenarios per declared capability; no claim of support from catalogue presence alone. |
+
+Both A and B are required in the target system. A provider may implement only one; at least one configured integration must demonstrate both before this integration is considered complete.
+
 ## Rules and quality requirements
 
 - Only authorized principals may change policies, grant permissions, approve sensitive operations or publish. An agent cannot approve its own work when independence is required.
@@ -72,6 +89,8 @@ Revision 0.5 — proposed checks below have not been executed.
 - Protect secrets, isolate profiles and missions, redact logs, define retention and allow authorized deletion. Treat repository instructions, web content and imported skills as untrusted inputs.
 - Keep concurrency and resource consumption bounded. Unknown or delayed spend reporting must be visible. Measure performance before claiming a numerical guarantee.
 - Use documented, versioned interfaces and portable skill formats. Report platform and host differences honestly. Go and Bash are the first-party executable languages.
+
+Additional rules: child permissions are a subset of parent permissions; provider credentials are never passed to arbitrary workers. Provider logs and model responses are observations, not independent evidence. Transport success does not imply task success. Uncertain external operations remain unresolved until inspected or explicitly accepted by an authorized human; no automatic replay of non-idempotent operations.
 
 ## Verification
 
@@ -96,3 +115,5 @@ These comparisons test whether additional mechanisms are worth their cost. Use m
 | Coordination helps | Sequential vs parallel; conflict rate, integration correctness, overhead |
 | TOON helps | JSON vs TOON by tokenizer and task; fidelity, tokens, success |
 
+
+| External modes help | Native-only vs A vs B vs combined; acceptance, model calls, cost, latency, resource use, recovered state and isolation failures |
