@@ -17,11 +17,20 @@ internal/cli/             command dispatch, JSON envelope, exit codes
 internal/host/            host port and normalized events
 internal/host/fake/       deterministic fake host (success/failure/crash/timeout)
 schemas/                  versioned JSON contracts (mission, event, receipt)
-scripts/                  bootstrap, verification and shared Bash conventions
+scripts/                  bootstrap, verification, AI index and shared Bash conventions
 tests/fixtures/feature-repo/  deterministic feature with acceptance + regression checks
 docs/                     PRD, SRS, system design, architecture, investigation
 docs/verification/        increment evidence records
+docs/ai-usage/            one AI-use record per file, indexed into AI_USAGE.md
+agents/ skills/ workflows/ policies/ contracts/ ontology/ hooks/ adapters/ profiles/ evals/
+                          reserved responsibility map: README only, no code yet
+.github/workflows/        CI running scripts/check.sh on push and pull request
 ```
+
+Reserved directories state their purpose and status in a README and stay empty
+of code until a slice needs them (AGENTS.md: do not scaffold unused modules).
+Contributions follow [`CONTRIBUTING.md`](CONTRIBUTING.md); report vulnerabilities
+per [`SECURITY.md`](SECURITY.md).
 
 ## Commands
 

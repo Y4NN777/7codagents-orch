@@ -69,6 +69,7 @@ by hand, and run `scripts/ai-usage.sh --check` before submitting.
 
 | Date | Record | Contributor |
 |---|---|---|
+| 2026-12-13 | [2026-12-13 — Foundation scaffold](docs/ai-usage/2026-12-13-foundation-scaffold.md) | Y4NN777 |
 | 2026-12-13 | [2026-12-13 — P0.1 bootstrap and repository publication](docs/ai-usage/2026-12-13-p0.1-bootstrap.md) | Y4NN777 |
 
 <!-- END AI-USAGE RECORDS -->
