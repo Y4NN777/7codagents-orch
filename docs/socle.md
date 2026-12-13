@@ -29,7 +29,7 @@ consumer exists), **provisional** (accepted for the socle, revisit with evidence
 
 | ID | Decision | Status | Rationale |
 |---|---|---|---|
-| ADR-001 | SQLite is the local store; the driver (pure-Go `modernc.org/sqlite` vs CGO `mattn/go-sqlite3`) is chosen by a spike that measures build portability, locking and crash durability. | open | Driver choice is consequential for builds and durability; no store code exists yet. |
+| ADR-001 | SQLite is the local store, with the pure-Go `modernc.org/sqlite` driver (v1.35.0, WAL, `synchronous=FULL`, foreign keys, one writer). | accepted | Bounded spike: `modernc` v1.64 built and ran with `CGO_ENABLED=0` in 20.7 s (9.7 MB); `mattn/go-sqlite3` needed CGO to build and panicked in a CGO-free binary. v1.35.0 is pinned because v1.36+ requires Go 1.23 and the module targets Go 1.22. No independent security review of the driver; revisit on toolchain upgrade. |
 | ADR-002 | Hosts are reached through a Go port (`internal/host`); a deterministic fake host establishes behavior before any paid real host. | accepted | Domain code must not import provider types; deterministic tests come before spend. |
 | ADR-003 | First-party code is Go (standard library preferred) plus pure Bash for scripts; no Node/Python/Bun runtime for first-party code. | accepted | Matches AGENTS.md and keeps the toolchain small. |
 | ADR-004 | Workflow representation (tasks, dependencies, gates) is decided by implementing the first real case, not in advance. | open | A schema without a consumer is speculative. |
@@ -41,6 +41,8 @@ consumer exists), **provisional** (accepted for the socle, revisit with evidence
 | ADR-010 | One verification entry point, `scripts/check.sh`, is the contract for local runs and CI; CI only calls it. | accepted | A second check path would drift from the first. |
 | ADR-011 | CLI exit status is separate from mission status: 0 ok, 1 failed, 2 usage, 3 blocked, 4 unsupported, 5 inconsistent; JSON output is versioned. | provisional | Codes are implemented and tested; revisit when mission states are implemented. |
 | ADR-012 | Exit status is not evidence: a verification record must name commands, revision and observed output. | accepted | AGENTS.md work protocol 5; applies to AI output too. |
+| ADR-013 | A mission transition and its event commit in one transaction, guarded by an optimistic revision; a rejected write leaves no state or journal trace. Event sequences are per mission. | accepted | Makes FR01/FR13 restart and stale-write behavior testable; one local writer keeps ordering simple. |
+| ADR-014 | Tasks and their dependencies are stored with the mission; the graph is validated on insert and on demand, returning a deterministic topological order. | accepted | P0.2 acceptance needs FR03; workflow representation (ADR-004) stays open beyond this minimal graph. |
 
 ## Evidence
 
@@ -58,6 +60,7 @@ lives in the gstack state root, not in this repository.
 
 ## Next step
 
-P0.2: mission store, transitions, event journal and DAG validation, with tests
-for restart, stale revision and rejected transitions. ADR-001 and ADR-004
-remain open until that slice needs them.
+P0.2 is implemented and verified in `docs/verification/P0.2.md`: mission store,
+optimistic transitions, append-only event journal and DAG validation. ADR-004
+(workflow representation) remains open. P0.3 adds the disposable Git
+workspace, the supervisor, cancellation and crash reconciliation.
