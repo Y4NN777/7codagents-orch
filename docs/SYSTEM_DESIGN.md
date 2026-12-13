@@ -1,6 +1,6 @@
 # System design
 
-Revision 0.5
+Revision 0.6
 
 ## Responsibilities
 
@@ -148,6 +148,68 @@ Example assignment (illustrative schema):
 }
 ```
 
+
+## External agents and direct capabilities
+
+Embedded/managed mode describes how a coding agent participates in 7. A/B describes how that agent consumes external infrastructure; these dimensions are independent. The controller remains authoritative for mission and assignment state. The external provider owns its native sessions and runtime resources, not the mission state. Policy applies at each mediated action and at the delegated environment boundary.
+
+```mermaid
+flowchart TD
+    C[Native coding agents] --> I[CLI or MCP interface]
+    I --> P[Policy and capability resolution]
+    M[Mission controller] --> P
+    P --> A[Mode A: auxiliary agent adapter]
+    P --> B[Mode B: direct tool adapter]
+    A --> R[External runtime]
+    B --> R
+    R --> X[Browser desktop terminal files documents]
+    A --> E[Events and artifact intake]
+    B --> E
+    E --> V[Independent verification]
+    V --> M
+```
+
+| Domain object | Meaning and constraints |
+|---|---|
+| Provider | Configured external implementation and version; one or both modes, declared health and enforcement features. |
+| CapabilityBinding | Versioned mapping of a capability to a provider operation, schema, required resources, effect class and policy requirements. |
+| Environment | Runtime resources and isolation boundary; belongs to a project scope and may contain several authorized sessions. |
+| ExternalSession | Provider-native identity mapped to a local environment and assignment; ownership and lifetime explicit. |
+| Delegation | Child assignment with parent identity, goal, allowed capabilities, remaining budget and output contract. |
+| Invocation | One typed tool operation with stable local operation ID, input digest, caller, binding, deadline and observed outcome. |
+| ResourceLease | Exclusive or shared grant over a session, browser, desktop or workspace; scope and expiry explicit. |
+
+These extend the existing Agent, Capability, Tool, Assignment, Workspace, Run, Evidence and Policy types; they are not independent mission engines. A delegated agent can request additional work only through 7, subject to depth limits and parent scope; provider-internal delegation is permitted only within a demonstrably bounded environment. A direct invocation may involve many runtime actions, but no implicit reasoning fallback. An agent can ask for a different binding after an explicit unsupported result.
+
+```mermaid
+sequenceDiagram
+    participant C as Coding agent
+    participant O as Orchestrator
+    participant P as Provider
+    participant V as Verifier
+    C->>O: Request delegation A or invocation B
+    O->>O: Resolve binding, scope, lease, reserve budget, record intent
+    O->>P: Scoped request with session and deadline
+    P-->>O: Native result, observations and artifact references
+    O->>O: Validate schema, scope and digests; record outcome
+    O->>V: Check frozen input and output independently
+    V-->>O: Evidence and limitations
+    O-->>C: Result and evidence references
+```
+
+### Lifecycle and failure semantics
+
+Each external operation progresses from prepared to dispatched to observed outcome (success, failed, denied, unsupported, cancelled or uncertain). Cancellation is a request until termination is confirmed. A disconnect after dispatch enters uncertain; query native session/log state and inspect effects before retry. Session deletion and HTTP timeout are not proof of termination. If no safe reconciliation is possible, block the affected work, retain artifacts and require an authorized decision. A provider upgrade must not silently change an active binding's meaning. Shared sessions require an explicit lease and matching scope; otherwise use separate sessions. Provider memory is a scoped source, not the authority for project facts or policy.
+
+### Graph relationships
+
+Extend the existing six graph views rather than add another database. Agent Graph: Provider exposes CapabilityBinding, Binding realizes Capability and maps Tool; Agent invokes Binding. Execution Graph: Assignment delegates ChildAssignment; Invocation belongs to Attempt and uses ExternalSession; Session belongs to Environment; Lease grants scoped use of Environment resources. Evidence Graph: Invocation generates Artifact and Observation; Verification uses Artifact at an exact revision. Knowledge Graph: provider observations derive from versioned source and session; promotion is reviewed. Engineering Graph: Requirement constrains Binding and Policy. Code Graph retains revision identity for tested source; browser/desktop observations reference the deployed build or workspace digest, not an unqualified URL.
+
+Invariants: one authoritative local mission ID per assignment; no delegation cycle; child grants and limits cannot expand parent authority; one operation identity per attempt and effect; binding and input revisions are immutable once dispatched; unknown results cannot satisfy required acceptance criteria. A provider must not be treated as an independent verifier merely because it is a different process or model.
+
+### Representative mixed-mode workflow
+
+A native agent implements a change in a disposable Git workspace. It requests browser inspection in B, delegates exploratory QA in A, then corrects the code based on the observations. B executes deterministic acceptance interactions against the new build. The verifier evaluates prewritten assertions and artifact provenance before marking the task complete. A and B may share an environment only through scoped leases and explicit ownership; tests must reset mutable state between incompatible operations.
 
 ## Skill management
 
