@@ -52,6 +52,10 @@ consumer exists), **provisional** (accepted for the socle, revisit with evidence
   request.
 - `docs/ai-usage/` — material AI assistance and its unverified risks.
 
+The accepted decisions above are also written to the local gstack decision log
+(`gstack-decision-log`, searchable with `gstack-decision-search`); that log
+lives in the gstack state root, not in this repository.
+
 ## Next step
 
 P0.2: mission store, transitions, event journal and DAG validation, with tests
