@@ -70,6 +70,14 @@ missions run against it.
 - No sandbox claim: worktrees are not isolation.
 - No push, merge, publish or deployment.
 
+## AI use and provenance
+
+Material AI assistance is disclosed per [`AI_USAGE.md`](AI_USAGE.md), at level 1
+in the pull request or at level 2 in a dated record under `docs/ai-usage/`. The
+pull request template carries the disclosure block. AI output is an untrusted
+proposal: only observed commands and evidence support a claim. The first record
+covers the P0.1 bootstrap.
+
 ## License
 
 Project license is undecided (ADR-006). No upstream code has been copied; the
