@@ -72,9 +72,10 @@ missions run against it.
 
 ## AI use and provenance
 
-Material AI assistance is disclosed per [`AI_USAGE.md`](AI_USAGE.md), at level 1
-in the pull request or at level 2 in a dated record under `docs/ai-usage/`. The
-pull request template carries the disclosure block. AI output is an untrusted
+Material AI assistance is disclosed per [`AI_USAGE.md`](AI_USAGE.md): level 1
+in the pull request, or level 2 as a dated record under
+[`docs/ai-usage/`](docs/ai-usage/). `scripts/ai-usage.sh` regenerates the record
+index and `scripts/check.sh` fails when it is stale. AI output is an untrusted
 proposal: only observed commands and evidence support a claim. The first record
 covers the P0.1 bootstrap.
 

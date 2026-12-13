@@ -25,6 +25,12 @@ if go build -o var/bin/orch ./cmd/orch; then note "go build ok"; else bad "go bu
 
 if ./var/bin/orch doctor; then note "doctor ok"; else bad "doctor"; fi
 
+if ./scripts/ai-usage.sh --check; then
+  note "ai-usage index ok"
+else
+  bad "ai-usage index stale (run scripts/ai-usage.sh)"
+fi
+
 shopt -s nullglob
 for script in scripts/*.sh scripts/lib/*.sh \
   tests/fixtures/feature-repo/*.sh tests/fixtures/feature-repo/tests/*.sh; do
