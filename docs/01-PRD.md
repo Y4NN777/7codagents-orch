@@ -1,6 +1,6 @@
 # Product requirements
 
-Revision 0.5 — 13 December 2026
+Revision 0.6 — 13 December 2026
 
 ## Purpose
 
@@ -31,6 +31,12 @@ Individual developers, maintainers, engineering teams and operators of automated
 
 The skill system is a product capability in its own right, not just a directory of prompts. Engineers must be able to manage their procedures without losing local changes, and agents must be able to propose improvements based on experience.
 
+## External agent and capability infrastructure
+
+A coding agent can delegate a bounded engineering task to an auxiliary agent (mode A), or invoke an external operational capability directly (mode B). Both modes are required product capabilities and can be combined in one mission. Direct invocation must not require a second reasoning model for operations that can be executed deterministically.
+
+Reusable environments may provide browser automation, graphical desktop interaction, terminal execution, file exchange, document manipulation, research, host connectivity and extensible tools. The orchestrator discovers available capabilities and exposes only those granted to the calling agent. Existing coding agents remain the primary engineering actors; the external runtime is optional at installation and replaceable. Neither delegation nor a tool response transfers authority over mission completion, approvals or delivery.
+
 ## Engineering principles
 
 The engineer retains authority over consequential actions. Software enforces invariants where feasible; the model reasons within those constraints. Prefer the simplest execution strategy that satisfies the goal, compose capabilities rather than forcing a fixed hierarchy, and assess success by observable results rather than completed steps. Keep production and independent verification separate where risk warrants it. Context and knowledge must remain scoped and traceable. Use open standards, keep the local installation useful without hosted services, and evaluate additions against simpler alternatives.
@@ -49,6 +55,8 @@ General-purpose tool access, messaging, voice and scheduled work are supported t
 - An engineer interrupts a mission, resumes it later and reviews what was completed and what remains.
 - An agent learns a repeatable debugging procedure, proposes a skill update and evaluates it before it is adopted.
 - A team schedules repository checks, receives reports and investigates failures without granting blanket deployment authority.
+
+An engineer can combine native implementation, direct browser inspection and an auxiliary investigation against the same revision, then independently verify the resulting artifact. An unavailable provider is reported explicitly; ordinary native work remains usable.
 
 ## Success measures
 
