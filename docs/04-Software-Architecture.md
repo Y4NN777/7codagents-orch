@@ -1,108 +1,73 @@
-# 7codagents-orch — Software Architecture
+# Software architecture
 
-**ETF baseline · Revision 0.3 · 2026-12-13**
+Revision 0.5 — implementation plan, not a description of completed software.
 
-ETF Design and Build/Verify handoff. Implementation baseline, not executed software. Go ports and schema examples are illustrative until compiled and tested. Start with a vertical slice rather than empty package scaffolding.
+## Implementation choices
 
-## 13. CLI candidate
+Use a modular Go application, Bash scripts, Git CLI and SQLite for local state. Go handles structured data, scheduling, policy, process supervision, verification and interfaces. Bash handles installation, environment setup, hooks and small operational procedures. Prefer standard-library components; introduce dependencies after checking their benefit and maintenance cost.
 
-```bash
-orch init
-orch doctor
-orch status
-orch host list
-orch host install claude
-orch host install codex
-orch agent list
-orch capability search
-orch skill list
-orch mission create
-orch mission run
-orch mission pause
-orch mission resume
-orch workflow validate
-orch workflow run
-orch evidence verify
-orch knowledge search
-orch eval run
-orch watch
-```
+Use JSON for contracts and machine output, JSONL for exported events, Markdown for instructions, and a documented human-readable configuration format. Evaluate TOON for model-facing structured context, not as a replacement for protocol JSON. Support Agent Skills, AGENTS.md, MCP and ACP where applicable. Evaluate RDF/Turtle, PROV-O and SHACL for semantic exchange and validation, and OpenTelemetry for trace export. External protocol and library support must be checked against installed versions.
 
-Command names illustrative. Stable JSON output, meaningful errors, dry run for installation where applicable, explicit approvals and no unsolicited overwrites. Managed vs embedded capability matrix must verify skills, instructions, hooks, subagents, MCP, transcripts, resume and enforcement separately. Installation ledger should track ownership and preserve user edits.
+Start on Linux with local execution and Claude Code/Codex adapters. Validate container and SSH backends next; other execution providers, platforms and interfaces require conformance tests. SQLite driver, sandbox implementation, browser driver, graph index and terminal UI libraries remain engineering choices. Compare candidates with small tests before adding them.
 
-## 14. Candidate technology and repository structure
+## Technology stack
 
-P0: Go, Bash, Git CLI, SQLite (driver TBD), JSON/JSONL/Markdown, JSON Schema, direct Claude/Codex adapters, Go tests. P1: ACP/MCP, CEL-Go if justified, browser via chromedp/Rod, Bubble Tea, OpenTelemetry. P2: formal RDF/SHACL projection and advanced graph storage. See investigation for alternatives, not dependencies selected by default.
+The following is the implementation baseline and candidate list. A candidate is not an installed dependency. Select exact versions and verify licensing, supported platforms and maintenance before adoption.
+
+| Area | Baseline / candidate | Decision or check |
+|---|---|---|
+| Core | Go standard library, context, os/exec, sync, net/http, text/template | Selected; structured logic and lifecycle in Go. |
+| Scripts | Bash, Git CLI; ShellCheck and Bats for checks | Selected languages and Git; verify portability. |
+| CLI | Standard flag or Cobra | Choose after implementing representative subcommands and JSON output. |
+| Concurrency | Goroutines, context, errgroup | Bound workers; test cancellation and goroutine cleanup. |
+| Database | SQLite; modernc.org/sqlite or mattn/go-sqlite3 | SQLite selected; compare pure Go builds, CGO, locking and crash durability. |
+| Contracts | JSON Schema; Go validator candidate | Versioned schema, invalid payload fixtures. |
+| Agent hosts | Claude Code, Codex CLI; ACP adapter when supported | Native conformance, session control, capability negotiation. |
+| Tools | MCP Go SDK, explicit tool adapters | Version negotiation, permissions, resource and tool handling. |
+| Policy | Typed Go first; CEL-Go, Cedar-Go or OPA if needed | Compare expressiveness, determinism and maintenance; do not install all. |
+| Isolation | Native host sandbox, Linux Landlock or Bubblewrap; containers | Test actual write/network restrictions and fail-closed behavior. |
+| Browser | chromedp or Rod with Chromium/CDP | Reuse controlled sessions; measure startup, resource use and screenshot/trace capture. |
+| Code graph | Tree-sitter, LSP, SCIP | Compare symbol resolution, cross-language support and incremental indexing. |
+| Graph storage | SQLite adjacency tables first; dedicated graph store only if justified | Query latency, access checks and index freshness. |
+| Ontology | RDF/Turtle, PROV-O, SHACL | Semantic exchange and shape validation; select Go tooling or external validator after spike. |
+| Context | Markdown, JSON, optional TOON | Measure token cost and fidelity; preserve machine-readable canonical data. |
+| Search | SQLite FTS5; optional vector retrieval | Compare lexical, semantic and graph retrieval; check deletion and provenance. |
+| Configuration | TOML candidate, YAML frontmatter for skills | Human-readable, explicit precedence and validation. |
+| Observability | JSONL export, OpenTelemetry GenAI conventions | Redaction, trace correlation, overhead and failure isolation. |
+| Terminal UI | Bubble Tea candidate | Add only after interactive use cases need it. |
+| Attestations | in-toto statements, SLSA provenance where applicable | Verify schema and signatures; no claim of correctness solely from signing. |
+| Durable workflows | Local transactional controller; Temporal, Restate, DBOS Go or Watermill alternatives | Compare only if local design cannot satisfy demonstrated requirements. |
+| Testing | Go testing, race detector, fuzzing, ShellCheck, Bats, disposable repos | Test behavior, concurrency, crashes and hostile inputs. |
+
+No mandatory Node.js, Python or Bun runtime for first-party code. External hosts and integrations may have their own dependencies. No required Redis, Kafka, Kubernetes or graph server in the first implementation.
+
+## Code boundaries
 
 ```text
-cmd/orch/
-internal/              # grow only as needed
-  mission/ workflow/ agent/ capability/ host/
-  policy/ contract/ execution/ context/
-  knowledge/ evidence/ evaluation/ events/
-agents/ skills/ workflows/ policies/ contracts/
-ontology/ hooks/ scripts/ adapters/ profiles/
-evals/ tests/ docs/
+cmd/orch/       entry point
+internal/       application and domain code; adapters and storage as needed
+skills/         built-in skill packages
+workflows/      reusable procedures
+scripts/        Bash setup and operational scripts
+tests/          fixtures and integration tests
+docs/           requirements and design
 ```
 
-This is a responsibility map, not an instruction to scaffold empty packages. Prefer a small vertical slice before broad modularization.
+Do not create empty packages for future features. Domain code must not import host-specific or storage implementations. Compose concrete implementations at the entry point. Use interfaces at actual boundaries; the following are required operations, not fixed Go signatures.
 
-## 16. Technical decisions and validation register
-
-| Engineering decision | Baseline or validation activity |
+| Boundary | Operations |
 |---|---|
-| Product boundary | Orchestrator and engineering assurance, not a new coding agent |
-| Primary users | Individual engineers first, teams later |
-| Operating modes | Managed POC first, embedded interface later |
-| Autonomy | Explicit bounded delegation and human-sensitive gates |
-| Initial host | One real host first, then second via conformance interface |
-| Storage | Local transactional SQLite with durable artifacts |
-| Policy | Typed minimal policy first; actual Linux isolation verified |
-| Workflows | Small typed primitives, no new DSL initially |
-| Knowledge | Provenance-aware context manifest first, richer ontology after domain review |
-| Evaluation | Baseline-first; remove mechanisms without benefit |
-| Licensing | Review both upstream licenses and notices before copying; own project license TBD |
-| Integration boundaries | 7prompt, YAKACH, Kio optional, define ownership separately |
+| Host | Probe capabilities, start, resume, stop, stream events, report session identity. |
+| Execution backend | Prepare workspace, launch process, restrict environment, cancel, reconcile and clean up. |
+| Store | Load state, commit transition and events atomically, reserve resources, query history. |
+| Policy | Decide action; identify required enforcement and approval. |
+| Skill registry | Search, resolve version, read files, stage, validate, activate, restore and inspect history. |
+| Verifier | Execute checks against immutable inputs and return observations. |
+| Context | Resolve sources, render context and record provenance. |
+| Interface adapter | Authenticate and translate commands, stream results, deliver notifications. |
 
-The product direction is established. The remaining activities are engineering investigations and acceptance tests, not a new product questionnaire. No source code or external repository has been modified by this consolidation.
+### Go interfaces
 
-### 17.1 Component boundaries and dependency direction
-
-| Component | Owns | Does not own |
-|---|---|---|
-| CLI | Input parsing, machine/human output, explicit user commands | Mission transitions, direct DB mutations |
-| Mission service | Goals, revisions, lifecycle, cancellation and approval requests | Host-specific CLI flags |
-| Workflow executor | Dependency scheduling, bounded retries, resource leases, strategy execution | Unbounded autonomous planning |
-| Registry | Versioned role, capability, skill, workflow and host descriptors | Executing arbitrary installation code |
-| Host adapter | Native launch/resume/stop, transcript normalization, capability reporting | Authority to approve or merge |
-| Supervisor | Process groups, deadlines, streams, cleanup, spend observation | Functional acceptance |
-| Workspace manager | Git base, worktrees, dirty state and artifact identity | OS sandbox guarantees |
-| Policy and contract | Action decisions, enforcement requirements, criteria evaluation | Granting authority from model text |
-| Evidence service | Receipts, artifact digests, verification results and provenance | Treating model assertions as proof |
-| Context service | Source selection, immutable context manifests and scoped retrieval | Silent removal of constraints |
-| Store | Atomic transitions, durable event/outbox and metadata | External side effects |
-| Evaluation | Matched experiments, metrics and reports | Automatically promoting unreviewed changes |
-
-Dependency rule: domain types and contracts do not import adapters or storage implementations. The CLI composes concrete implementations. Keep these as Go packages only when the vertical slice needs a boundary; no mandatory daemon in P0.
-
-```mermaid
-flowchart LR
-    CLI --> M[Mission service]
-    M --> W[Workflow executor]
-    M --> S[Transactional store]
-    W --> P[Policy and contracts]
-    W --> X[Execution supervisor]
-    X --> H[Host adapters]
-    X --> G[Git and sandbox]
-    W --> V[Verification and evidence]
-    V --> S
-    W --> C[Context compiler]
-    C --> R[Registry and knowledge]
-    H --> E[Normalized events]
-    E --> S
-```
-
-### 17.2 Go ports (illustrative API, not compiled code)
 
 ```go
 // Concrete types live in the domain; adapter packages implement these ports.
@@ -127,9 +92,13 @@ type Store interface {
 
 LaunchSpec contains argv (not interpolated shell), workspace ID, immutable assignment/context references, policy profile, deadline, budget reservation, allowed environment keys and host version. RunHandle carries run/attempt IDs, native session identity where available, process identity and stream handles. Probe returns per-feature support and enforcement level; unsupported Resume must return a typed error. Supervisor owns stream draining and termination. A context cancellation requests process termination; it does not prove termination. Verify must bind results to exact inputs and verifier identity. No provider-specific types leak into mission logic.
 
-### 17.3 State and persistence
 
-SQLite is the initial baseline; driver, durability settings and migration tool are implementation experiments. Proposed logical tables:
+## Persistence and recovery
+
+Use transactional tables for missions, tasks, dependencies, assignments, runs, attempts, events, approvals, operations, budgets, artifacts, evidence, context manifests, schedules, profiles and skill metadata. Use foreign keys, stable IDs, uniqueness constraints and optimistic revision checks. A state transition and its event are committed together. Export JSONL from committed events rather than maintaining two independent authoritative journals.
+
+### Logical storage schema
+
 
 | Table | Primary identity / key fields |
 |---|---|
@@ -146,92 +115,64 @@ SQLite is the initial baseline; driver, durability settings and migration tool a
 | budgets | reservation_id, run_id, reserved, observed, unit, uncertainty |
 | context_manifests | manifest_id, digest, scope, sources, rendering_version |
 
-Use foreign keys, uniqueness constraints and optimistic revision checks. State transition and its event are committed together. Append-only means application-level immutable history, not tamper-proof storage. Export JSONL from committed events; do not dual-write independent authoritative journals. Store large outputs as files with digests, atomically staged before committing references. Missing blobs are integrity errors. Schema migrations and backup/restore must be tested. A single local controller holds a renewable ownership lock; competing writers fail or reconcile, never silently take over a live run.
 
-### 17.4 Execution and recovery protocol
+Additional tables: skill_versions, skill_origins, skill_edits, skill_locks, skill_tombstones, profiles, schedules, knowledge_sources, graph_nodes, graph_edges and index_revisions. Use scoped identity and immutable revision references.
 
-1. Validate mission revision, goal, DAG and capability requirements. Reject cycles in dependencies; bounded loops are explicit workflow constructs, not cyclic task dependencies.
-2. Resolve immutable assignment, context manifest, policy and contract; reserve budget and concurrency slot.
-3. Record launch intent and stable attempt identity before spawning. Start in scoped workspace; record verified process identity and native session ID when available.
-4. Normalize events; preserve raw transcripts subject to redaction and retention. Record output and terminal process status separately from task outcome.
-5. Freeze artifact revision, run mandatory independent checks, record failed/skipped/unknown evidence. A dirty tree must be committed or content-addressed explicitly before verification; a SHA alone does not identify dirty content.
-6. On verification failure, reroute within allowed scope and bounded retry budget; on no progress, stop with reason. Never retry a sensitive external side effect solely because of timeout.
-7. On restart, reconcile process identity, workspace state and outstanding external operations. Unknown effects block replay until resolved. An expired lease does not prove a process died.
-8. On verified completion, create READY receipt; publication remains a separately authorized operation. Release reservations and clean up only owned resources; retain evidence.
+Store large outputs and skill versions as files with content digests. Stage files before committing references; detect missing or corrupted content. Store skill origin manifests, local overrides, deletion markers, lock status and an edit journal. Serialize competing edits and use revision checks. Keep complete package snapshots for rollback. Retention and cleanup must not delete referenced versions or active run data. Test migrations, backup and restore.
+
+For each run: validate dependencies and policy, reserve resources, record launch intent, start process with stable attempt identity, capture session identity and streams, record termination, freeze artifact, verify and commit outcome. Use process-group cleanup and verified process identity, not PID alone. A controller ownership lock prevents simultaneous schedulers from dispatching the same work. Reconcile expired leases against real process state before takeover. External effects need operation IDs and reconciliation; no exactly-once guarantee is assumed.
+
+### Execution sequence
 
 ```mermaid
 sequenceDiagram
     participant C as Controller
     participant S as Store
-    participant H as Host/Supervisor
+    participant H as Host supervisor
     participant V as Verifier
-    C->>S: Commit assignment and launch intent
-    C->>H: Start bounded attempt
+    C->>S: Commit assignment, reservation and launch intent
+    C->>H: Start attempt
     H-->>C: Process identity and events
-    C->>S: Record state and events
+    C->>S: Persist state and events
     H-->>C: Exit and artifact
-    C->>V: Verify frozen revision
+    C->>V: Verify frozen artifact
     V-->>C: Results and evidence
-    C->>S: Atomic outcome and receipt reference
-    Note over C,S: Recovery reconciles incomplete operations before retry
+    C->>S: Commit outcome and receipt
+    Note over C,S: Reconcile incomplete effects before retry
 ```
 
-### 17.5 Normalized event and error contract
+## Safety
 
-Events have schema_version, event_id, mission_id, task_id, run_id, attempt, sequence, timestamp, source, type and payload. Sequence is assigned by the controller/store, not inferred from wall clocks. P0 types: mission.created, mission.transitioned, task.dispatched, run.started, run.output, run.terminated, approval.requested, approval.resolved, policy.decided, verification.completed, artifact.recorded, evidence.recorded, budget.updated, recovery.reconciled. Unknown host events are preserved as opaque records, not interpreted as success.
+Launch workers with explicit arguments, a minimal environment, scoped credentials and restricted filesystem/network access where required. Use native host sandbox or OS containment and test negative cases. Worktrees coordinate source changes but do not isolate processes. Run repository tests and skill scripts as untrusted code. Protect active skill versions and policy files outside worker write roots; a command parser alone cannot enforce this boundary.
 
-CLI JSON output uses `{schema_version, ok, result, error}`; stdout is machine output, stderr diagnostic. Proposed exit codes: 0 successful command, 1 operation failed, 2 invalid usage/config, 3 blocked or approval required, 4 unsupported capability, 5 inconsistent/uncertain state. Mission status remains separate from CLI exit status (status query can succeed for a failed mission). Version contracts and conformance fixtures before external release.
+Validate archive paths, symlinks, package sizes and metadata; stage imported skills without executing their scripts. Compare reviewed and installed digests. For updates, use atomic replacement, version checks and rollback. Do not copy secrets into skill files, logs or context. Bash uses quoted arguments and cleanup traps; never evaluate model-generated shell strings as configuration. Do not bypass host safety controls.
 
-### 17.6 Security and trust boundaries
+## Interfaces and events
 
-Managed-mode POC: Linux-first candidate. Launch with minimal environment, no production credentials, explicit read/write roots, network restriction where supported, and separate verifier workspace. Git worktrees coordinate changes but are not security isolation. Native host sandbox or OS containment must pass negative tests before declaring an enforced profile. Build/test scripts and repository instructions are untrusted inputs; verifier executes them with a constrained environment. No shell eval of agent-generated text. Bash scripts use quoted arguments, explicit exit handling, temporary files and cleanup traps; Go handles structured parsing, concurrency and authority. No blanket bypass of host safety. Embedded mode reports advisory versus enforced controls individually. Sensitive operation requires revision-bound authorization and an actual enforcement point; missing enforcement blocks the operation.
+CLI commands should support human output and versioned JSON output. Initial groups: `init`, `doctor`, `status`, `config`, `host`, `profile`, `agent`, `skill`, `mission`, `workflow`, `evidence`, `knowledge`, `schedule`, `eval` and `watch`. Skill operations include list/search/show, install/update/uninstall, create/edit/patch, enable/disable, pin/lock, history/restore/archive and evaluate. Names are provisional until the interfaces are exercised.
 
-## Behavioral increments (ETF Build and Verify)
+Separate command exit status from mission status. Distinguish invalid usage, failed operations, blocked or approval-required operations, unsupported features and uncertain state. Events carry schema version, ID, source, mission/task/run/attempt, sequence, timestamp, type and payload. Include lifecycle, tool, skill, policy, approval, verification, artifact, knowledge, budget and recovery events. Unknown native events remain opaque. Redact sensitive content and apply retention. Monitoring failure must not bypass mandatory checks.
 
-| ID | Observable result | Dependencies / first check |
+Use local IPC only when needed for detached missions or interactive clients. Remote interfaces and scheduled execution can share the same controller through authenticated adapters. Do not introduce a broker or distributed control plane before a concrete use requires one.
+
+## Implementation order
+
+| Increment | Observable result | Requirements |
 |---|---|---|
-| A | Engineer invokes a portable capability in native host | Minimal installer, fake host; unrelated config preserved |
-| B | Goal becomes a scoped, verified READY artifact | Minimal state, one host, Git, contracts and checks; fixture feature |
-| C | Interrupted mission resumes safely | B; crash/reconcile and process cleanup |
-| D | Policy, approval and evidence govern completion | B; negative tests and changed-revision rejection |
-| E | Multiple agents coordinate dependency-aware work | B–D; isolated lanes and integration tests |
-| F | Relevant scoped knowledge is retrieved and reused | B; provenance and retrieval benchmark |
-| G | Full engineering lifecycle is composable | A–F as applicable; research/design/browser/release scenarios |
-| H | Augmentation is measured and improved | Baseline begins with B; repeated matched experiments |
+| 1 | Run one scoped feature mission in a fixture repository and verify its result; interrupt and recover it. | FR01–14, FR18 |
+| 2 | Use and manage portable skills from native agents; install, edit, update, lock and restore without losing user changes. | FR05, FR16, FR31, SK01–09, SK13–14 |
+| 3 | Coordinate parallel assignments and safely integrate verified changes. | FR27–28 |
+| 4 | Retrieve project context, prior sessions and graph information with provenance. | FR15, FR19, FR22, FR32 |
+| 5 | Learn and evaluate skills; compare candidate versions and record improvements. | SK10–12, FR17, FR30 |
+| 6 | Compose full engineering workflows, browser tests and external tools. | FR20, FR21, FR26, FR29 |
+| 7 | Schedule and supervise work across configured environments and interfaces. | FR23–25 |
 
-Start with B as the managed-mode POC, including minimum D and C guarantees necessary for safe execution. A can be explored independently. Do not defer security or verification until a later increment when required by the current one.
+These are useful increments, not mandatory phase gates. Start evaluation and security checks in increment 1. Where a later feature is essential to an earlier increment, implement the necessary subset then. Do not declare later requirements dropped because the first slice is small.
 
-## Technical dependency sequence (not mandatory approval gates)
+## First implementation slice
 
-| Phase | Deliverable | Exit gate |
-|---|---|---|
-| P0.1 | Repository bootstrap, Go module, Bash conventions, schemas, fixture repo, fake host | Clean build, deterministic unit tests, documented commands |
-| P0.2 | Mission store, transitions, event journal, DAG validation | Restart, stale revision, invalid transition and dependency tests |
-| P0.3 | Git workspace, supervisor, cancellation, fake host integration | Process cleanup, crash reconciliation, scope and ownership tests |
-| P0.4 | First real Claude or Codex adapter, then second | Real smoke run and host conformance; unsupported features honest |
-| P0.5 | Policy, approvals, contracts, independent tests, READY receipt | Negative isolation tests, stale approval and changed artifact rejection |
-| P0.6 | End-to-end POC and matched baseline | All POC criteria in 02-SRS.md demonstrated or explicitly failed/blocked |
-| P1 | Portable skill installation, context retrieval, browser QA, panels, parallel lanes | Per-capability conformance and measured value |
-| P2 | Rich graph projections, governed learning, advanced evaluation, delivery integration | Provenance, retrieval and coordination experiments |
+Build a minimal CLI and state store with a fake host, then connect one real host and the second through the same boundary. Create a disposable repository with prewritten acceptance tests. Execute a mission, supervise the worker, run independent checks, produce a revision-bound readiness record and stop for approval. Test interruption, stale approvals, process cleanup, prohibited operations, missing evidence and changed artifacts. Only claim the guarantees that pass.
 
-These are technical dependency steps supporting behavioral increments, not independent product deliverables or mandatory ETF gates. P0 can use fake hosts before paid calls and does not require external services. P1/P2 are rollout groups, not exclusions from product scope. Do not invent estimates or declare completion without execution. No automatic push or production operation. Before the first commit, review upstream MIT licenses and NOTICE files; record source versions and attribution.
+Compare with direct agent execution using the same task, starting revision, model, tools and limits. Record all attempts, costs where available, time, human interventions and functional results. Repeat across tasks before generalizing. Skill evaluations should also compare a candidate against no skill and the previous version where relevant.
 
-### 18.1 First vertical slice: concrete acceptance scenario
-
-Fixture repository exposes a small deterministic feature with prewritten acceptance tests and an unrelated regression test. Freeze initial commit, task wording, model/version, available tools and limits. Execute a direct baseline and an orchestrated arm; record all attempts, time, human interactions, available token/cost data, tests and unverified claims. Test the fake host with injected process crash, stale approval, missing receipt and changed artifact. Test the real host only with scoped test credentials if required. An interrupted run is not a success until reconciled. POC acceptance is verified READY, not automatic merge. Compare multiple tasks and repetitions before claiming a general improvement; a single smoke run proves integration only.
-
-### 18.2 Outstanding engineering ADRs (not owner questionnaires)
-
-- ADR-001: SQLite driver and durability profile, chosen by build/portability and crash tests.
-- ADR-002: Linux sandbox/enforcement approach, chosen by negative tests and host compatibility.
-- ADR-003: Host launch/resume and event normalization, chosen by conformance against installed versions.
-- ADR-004: Workflow schema and minimal primitives, chosen by implementing concrete cases.
-- ADR-005: Ontology projection and graph retrieval, chosen by semantic validation and retrieval evaluation.
-- ADR-006: License and upstream reuse, chosen after source and notice audit; owner approval only if needed for project licensing.
-
-No ADR is considered resolved merely by appearing in this document. Implementation and experiments remain unperformed.
-
-## Verification record and handoff
-
-For every increment record requirement IDs, commit or content digest, test environment, commands, expected and actual outcomes, evidence paths, failed/skipped checks and unresolved limitations. Review changes against the design and revise affected documents when evidence contradicts an assumption. Do not claim implementation or experimental success in advance.
-
+Record the rationale for SQLite driver/durability, isolation, host contracts, workflow representation, graph projection, skill storage and licensing decisions when they become consequential. Verify dependencies and preserve required attribution if code is incorporated. No tests have been executed as part of this design revision.
