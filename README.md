@@ -1,6 +1,6 @@
 # 7codagents-orch
 
-Programmable, swe/coding agents orchestration layer. The product
+Deterministic & Programmable swe/coding agents orchestration layer ( opinionated ). The product
 direction, requirements and architecture are in [`docs/`](docs/); the working
 agreement is [`AGENTS.md`](AGENTS.md). Start with increment B (managed feature
 mission); this repository currently contains the P0.1 bootstrap only.
