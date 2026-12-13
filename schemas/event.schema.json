@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://7codagents.local/schemas/event.schema.json",
   "title": "Normalized event",
-  "description": "Append-only observation. Sequence is assigned by the controller/store; unknown host events are preserved as opaque records.",
+  "description": "Append-only observation. Sequence is assigned by the controller/store; unknown host events are preserved as opaque records. Run-level fields (run_id, attempt) are present on execution events and omitted on mission-level records.",
   "type": "object",
-  "required": ["schema_version", "event_id", "mission_id", "run_id", "attempt",
+  "required": ["schema_version", "event_id", "mission_id",
                "sequence", "timestamp", "source", "type"],
   "additionalProperties": false,
   "properties": {

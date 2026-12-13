@@ -1,0 +1,539 @@
+// Package sqlite is the SQLite implementation of the state port, using the
+// pure-Go modernc.org/sqlite driver (ADR-001).
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/Y4NN777/7codagents-orch/internal/mission"
+	"github.com/Y4NN777/7codagents-orch/internal/store"
+)
+
+const schemaVersion = 1
+
+// DB is an opened state database.
+type DB struct {
+	db *sql.DB
+}
+
+// Open creates or opens the database at path, applies pragmas and migrates
+// the schema. The caller owns Close.
+func Open(path string) (*DB, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, errors.New("empty database path")
+	}
+	if path != ":memory:" {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return nil, fmt.Errorf("create state directory: %w", err)
+		}
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	// One writer keeps the local controller simple and makes the optimistic
+	// revision check the only concurrency gate.
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+
+	pragmas := []string{
+		"PRAGMA journal_mode=WAL",
+		"PRAGMA synchronous=FULL",
+		"PRAGMA foreign_keys=ON",
+		"PRAGMA busy_timeout=5000",
+	}
+	for _, pragma := range pragmas {
+		if _, err := db.Exec(pragma); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("%s: %w", pragma, err)
+		}
+	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &DB{db: db}, nil
+}
+
+func migrate(db *sql.DB) error {
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version > schemaVersion {
+		return fmt.Errorf("state schema version %d is newer than supported %d", version, schemaVersion)
+	}
+	if version == schemaVersion {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmts := []string{
+		`CREATE TABLE missions (
+			mission_id TEXT PRIMARY KEY,
+			revision INTEGER NOT NULL CHECK (revision >= 1),
+			state TEXT NOT NULL,
+			reason TEXT NOT NULL DEFAULT '',
+			goal_json TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		)`,
+		`CREATE TABLE tasks (
+			mission_id TEXT NOT NULL REFERENCES missions(mission_id) ON DELETE CASCADE,
+			task_id TEXT NOT NULL,
+			state TEXT NOT NULL,
+			contract_digest TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (mission_id, task_id)
+		)`,
+		`CREATE TABLE dependencies (
+			mission_id TEXT NOT NULL,
+			task_id TEXT NOT NULL,
+			prerequisite_id TEXT NOT NULL,
+			required_output TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (mission_id, task_id, prerequisite_id),
+			FOREIGN KEY (mission_id, task_id) REFERENCES tasks(mission_id, task_id) ON DELETE CASCADE,
+			FOREIGN KEY (mission_id, prerequisite_id) REFERENCES tasks(mission_id, task_id) ON DELETE CASCADE,
+			CHECK (task_id <> prerequisite_id)
+		)`,
+		`CREATE TABLE events (
+			global_id INTEGER PRIMARY KEY AUTOINCREMENT,
+			event_id TEXT NOT NULL UNIQUE,
+			mission_id TEXT NOT NULL REFERENCES missions(mission_id) ON DELETE CASCADE,
+			task_id TEXT NOT NULL DEFAULT '',
+			sequence INTEGER NOT NULL,
+			type TEXT NOT NULL,
+			source TEXT NOT NULL,
+			timestamp TEXT NOT NULL,
+			payload_json TEXT NOT NULL DEFAULT '{}',
+			UNIQUE (mission_id, sequence)
+		)`,
+		`CREATE INDEX events_by_mission_sequence ON events(mission_id, sequence)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("migrate: %w", err)
+		}
+	}
+	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version=%d", schemaVersion)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Close releases the database.
+func (s *DB) Close() error { return s.db.Close() }
+
+func inTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+
+func parseTime(v string) (time.Time, error) { return time.Parse(time.RFC3339Nano, v) }
+
+func nextSequence(ctx context.Context, tx *sql.Tx, missionID string) (int64, error) {
+	var seq int64
+	err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(sequence), 0) + 1 FROM events WHERE mission_id = ?`, missionID).Scan(&seq)
+	return seq, err
+}
+
+func makeEvent(missionID string, seq int64, typ, taskID string, at time.Time, payload map[string]any) mission.Event {
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	return mission.Event{
+		SchemaVersion: "1",
+		EventID:       fmt.Sprintf("%s-%06d", missionID, seq),
+		MissionID:     missionID,
+		TaskID:        taskID,
+		Sequence:      seq,
+		Timestamp:     at.UTC(),
+		Source:        "controller",
+		Type:          typ,
+		Payload:       payload,
+	}
+}
+
+func insertEvent(ctx context.Context, tx *sql.Tx, ev mission.Event) error {
+	payload, err := json.Marshal(ev.Payload)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO events(event_id, mission_id, task_id, sequence, type, source, timestamp, payload_json)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		ev.EventID, ev.MissionID, ev.TaskID, ev.Sequence, ev.Type, ev.Source, formatTime(ev.Timestamp), string(payload))
+	if err != nil {
+		return fmt.Errorf("append event: %w", err)
+	}
+	return nil
+}
+
+// CreateMission stores a new Draft mission and its creation event atomically.
+func (s *DB) CreateMission(ctx context.Context, m mission.Mission) (mission.Event, error) {
+	if err := mission.ValidateGoal(m.Goal); err != nil {
+		return mission.Event{}, err
+	}
+	goalJSON, err := json.Marshal(m.Goal)
+	if err != nil {
+		return mission.Event{}, err
+	}
+	event := makeEvent(m.ID, 1, "mission.created", "", m.CreatedAt, map[string]any{
+		"state":    string(m.State),
+		"revision": m.Revision,
+	})
+	err = inTx(ctx, s.db, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO missions(mission_id, revision, state, reason, goal_json, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			m.ID, m.Revision, string(m.State), m.Reason, string(goalJSON),
+			formatTime(m.CreatedAt), formatTime(m.UpdatedAt))
+		if err != nil {
+			if isUnique(err) {
+				return fmt.Errorf("%w: %q", store.ErrMissionExists, m.ID)
+			}
+			return err
+		}
+		return insertEvent(ctx, tx, event)
+	})
+	return event, err
+}
+
+// LoadMission returns the current mission record.
+func (s *DB) LoadMission(ctx context.Context, id string) (mission.Mission, error) {
+	row := s.db.QueryRowContext(ctx,
+		`SELECT revision, state, reason, goal_json, created_at, updated_at
+		 FROM missions WHERE mission_id = ?`, id)
+	return scanMission(id, row)
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanMission(id string, row rowScanner) (mission.Mission, error) {
+	var (
+		revision             int64
+		state, reason, goal  string
+		createdAt, updatedAt string
+	)
+	if err := row.Scan(&revision, &state, &reason, &goal, &createdAt, &updatedAt); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return mission.Mission{}, fmt.Errorf("%w: %q", store.ErrNotFound, id)
+		}
+		return mission.Mission{}, err
+	}
+	parsedState, err := mission.ParseState(state)
+	if err != nil {
+		return mission.Mission{}, err
+	}
+	var parsedGoal mission.Goal
+	if err := json.Unmarshal([]byte(goal), &parsedGoal); err != nil {
+		return mission.Mission{}, fmt.Errorf("mission %q goal: %w", id, err)
+	}
+	created, err := parseTime(createdAt)
+	if err != nil {
+		return mission.Mission{}, err
+	}
+	updated, err := parseTime(updatedAt)
+	if err != nil {
+		return mission.Mission{}, err
+	}
+	return mission.Mission{
+		SchemaVersion: "1",
+		ID:            id,
+		Revision:      revision,
+		State:         parsedState,
+		Reason:        reason,
+		CreatedAt:     created,
+		UpdatedAt:     updated,
+		Goal:          parsedGoal,
+	}, nil
+}
+
+// Transition applies an accepted state change and appends its event in one
+// transaction, guarded by expectedRevision.
+func (s *DB) Transition(ctx context.Context, id string, expectRevision int64, to mission.State, reason string, now time.Time) (mission.Mission, mission.Event, error) {
+	if !to.Valid() {
+		return mission.Mission{}, mission.Event{}, fmt.Errorf("%w: unknown state %q", store.ErrInvalidTransition, to)
+	}
+	reason = strings.TrimSpace(reason)
+	if mission.RequiresReason(to) && reason == "" {
+		return mission.Mission{}, mission.Event{}, fmt.Errorf("%w: entering %s", store.ErrReasonRequired, to)
+	}
+
+	var (
+		m      mission.Mission
+		event  mission.Event
+		from   mission.State
+		newRev int64
+	)
+	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
+		row := tx.QueryRowContext(ctx,
+			`SELECT revision, state, reason, goal_json, created_at, updated_at
+			 FROM missions WHERE mission_id = ?`, id)
+		current, err := scanMission(id, row)
+		if err != nil {
+			return err
+		}
+		if current.Revision != expectRevision {
+			return fmt.Errorf("%w: mission %q is at revision %d, expected %d",
+				store.ErrStaleRevision, id, current.Revision, expectRevision)
+		}
+		if !mission.CanTransition(current.State, to) {
+			return fmt.Errorf("%w: %s → %s", store.ErrInvalidTransition, current.State, to)
+		}
+		from = current.State
+		newRev = current.Revision + 1
+		at := now.UTC()
+		res, err := tx.ExecContext(ctx,
+			`UPDATE missions SET state = ?, reason = ?, revision = ?, updated_at = ?
+			 WHERE mission_id = ? AND revision = ?`,
+			string(to), reason, newRev, formatTime(at), id, expectRevision)
+		if err != nil {
+			return err
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected != 1 {
+			return fmt.Errorf("%w: mission %q changed during the transition", store.ErrStaleRevision, id)
+		}
+		seq, err := nextSequence(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		event = makeEvent(id, seq, "mission.transitioned", "", at, map[string]any{
+			"from":     string(from),
+			"to":       string(to),
+			"revision": newRev,
+			"reason":   reason,
+		})
+		if err := insertEvent(ctx, tx, event); err != nil {
+			return err
+		}
+		current.State = to
+		current.Reason = reason
+		current.Revision = newRev
+		current.UpdatedAt = at
+		m = current
+		return nil
+	})
+	if err != nil {
+		return mission.Mission{}, mission.Event{}, err
+	}
+	return m, event, nil
+}
+
+// AddTask inserts a task and its dependencies, rejecting a duplicate task, an
+// unknown prerequisite, a self dependency or a cycle.
+func (s *DB) AddTask(ctx context.Context, missionID string, task mission.Task, deps []mission.Dependency, now time.Time) (mission.Event, error) {
+	if !mission.ValidID(task.ID) {
+		return mission.Event{}, fmt.Errorf("invalid task_id %q", task.ID)
+	}
+	if task.State == "" {
+		task.State = "Pending"
+	}
+	var event mission.Event
+	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
+		var state string
+		if err := tx.QueryRowContext(ctx, `SELECT state FROM missions WHERE mission_id = ?`, missionID).Scan(&state); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("%w: %q", store.ErrNotFound, missionID)
+			}
+			return err
+		}
+		if state != string(mission.Draft) && state != string(mission.Ready) {
+			return fmt.Errorf("%w: mission %q is %s", store.ErrMissionState, missionID, state)
+		}
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO tasks(mission_id, task_id, state, contract_digest) VALUES (?, ?, ?, ?)`,
+			missionID, task.ID, task.State, task.ContractDigest)
+		if err != nil {
+			if isUnique(err) {
+				return fmt.Errorf("%w: %q", store.ErrTaskExists, task.ID)
+			}
+			return err
+		}
+		for _, dep := range deps {
+			if dep.TaskID != task.ID {
+				return fmt.Errorf("%w: dependency target %q does not match task %q", mission.ErrMissingTask, dep.TaskID, task.ID)
+			}
+			if dep.PrerequisiteID == task.ID {
+				return fmt.Errorf("%w: %q", mission.ErrSelfDependency, task.ID)
+			}
+			var exists int
+			if err := tx.QueryRowContext(ctx,
+				`SELECT 1 FROM tasks WHERE mission_id = ? AND task_id = ?`,
+				missionID, dep.PrerequisiteID).Scan(&exists); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return fmt.Errorf("%w: prerequisite %q", mission.ErrMissingTask, dep.PrerequisiteID)
+				}
+				return err
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO dependencies(mission_id, task_id, prerequisite_id, required_output) VALUES (?, ?, ?, ?)`,
+				missionID, task.ID, dep.PrerequisiteID, dep.RequiredOutput); err != nil {
+				if isUnique(err) {
+					return fmt.Errorf("%w: %s requires %s", mission.ErrDuplicateDependency, task.ID, dep.PrerequisiteID)
+				}
+				return err
+			}
+		}
+		tasks, allDeps, err := loadTasks(ctx, tx, missionID)
+		if err != nil {
+			return err
+		}
+		if _, err := mission.ValidateDAG(tasks, allDeps); err != nil {
+			return err
+		}
+		seq, err := nextSequence(ctx, tx, missionID)
+		if err != nil {
+			return err
+		}
+		event = makeEvent(missionID, seq, "task.created", task.ID, now.UTC(), map[string]any{
+			"task_id":      task.ID,
+			"state":        task.State,
+			"dependencies": depIDs(deps),
+		})
+		return insertEvent(ctx, tx, event)
+	})
+	if err != nil {
+		return mission.Event{}, err
+	}
+	return event, nil
+}
+
+func depIDs(deps []mission.Dependency) []string {
+	out := make([]string, 0, len(deps))
+	for _, dep := range deps {
+		out = append(out, dep.PrerequisiteID)
+	}
+	return out
+}
+
+type taskQueryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func loadTasks(ctx context.Context, q taskQueryer, missionID string) ([]mission.Task, []mission.Dependency, error) {
+	rows, err := q.QueryContext(ctx,
+		`SELECT task_id, state, contract_digest FROM tasks WHERE mission_id = ? ORDER BY task_id`, missionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var tasks []mission.Task
+	for rows.Next() {
+		var t mission.Task
+		if err := rows.Scan(&t.ID, &t.State, &t.ContractDigest); err != nil {
+			return nil, nil, err
+		}
+		tasks = append(tasks, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	depRows, err := q.QueryContext(ctx,
+		`SELECT task_id, prerequisite_id, required_output FROM dependencies
+		 WHERE mission_id = ? ORDER BY task_id, prerequisite_id`, missionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer depRows.Close()
+	var deps []mission.Dependency
+	for depRows.Next() {
+		var d mission.Dependency
+		if err := depRows.Scan(&d.TaskID, &d.PrerequisiteID, &d.RequiredOutput); err != nil {
+			return nil, nil, err
+		}
+		deps = append(deps, d)
+	}
+	return tasks, deps, depRows.Err()
+}
+
+// Tasks returns the mission's tasks and dependencies.
+func (s *DB) Tasks(ctx context.Context, missionID string) ([]mission.Task, []mission.Dependency, error) {
+	if _, err := s.LoadMission(ctx, missionID); err != nil {
+		return nil, nil, err
+	}
+	return loadTasks(ctx, s.db, missionID)
+}
+
+// Events returns the mission journal ordered by sequence, optionally after a
+// sequence number.
+func (s *DB) Events(ctx context.Context, missionID string, afterSequence int64) ([]mission.Event, error) {
+	if _, err := s.LoadMission(ctx, missionID); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT event_id, task_id, sequence, type, source, timestamp, payload_json
+		 FROM events WHERE mission_id = ? AND sequence > ? ORDER BY sequence`,
+		missionID, afterSequence)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var events []mission.Event
+	for rows.Next() {
+		var (
+			ev          mission.Event
+			taskID      sql.NullString
+			timestamp   string
+			payloadJSON string
+		)
+		if err := rows.Scan(&ev.EventID, &taskID, &ev.Sequence, &ev.Type, &ev.Source, &timestamp, &payloadJSON); err != nil {
+			return nil, err
+		}
+		ev.SchemaVersion = "1"
+		ev.MissionID = missionID
+		ev.TaskID = taskID.String
+		at, err := parseTime(timestamp)
+		if err != nil {
+			return nil, err
+		}
+		ev.Timestamp = at
+		if err := json.Unmarshal([]byte(payloadJSON), &ev.Payload); err != nil {
+			return nil, fmt.Errorf("event %s payload: %w", ev.EventID, err)
+		}
+		events = append(events, ev)
+	}
+	return events, rows.Err()
+}
+
+// ValidateDAG validates the stored task graph and returns a topological order.
+func (s *DB) ValidateDAG(ctx context.Context, missionID string) ([]string, error) {
+	tasks, deps, err := s.Tasks(ctx, missionID)
+	if err != nil {
+		return nil, err
+	}
+	return mission.ValidateDAG(tasks, deps)
+}
+
+func isUnique(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "UNIQUE constraint failed") || strings.Contains(msg, "constraint failed: UNIQUE")
+}

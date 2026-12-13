@@ -1,0 +1,35 @@
+// Package store defines the local state port. The SQLite implementation lives
+// in internal/store/sqlite; mission logic does not depend on it.
+package store
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/Y4NN777/7codagents-orch/internal/mission"
+)
+
+// Store is the controller's durable state port. A transition and its event
+// are committed atomically, with an optimistic revision check.
+type Store interface {
+	CreateMission(ctx context.Context, m mission.Mission) (mission.Event, error)
+	LoadMission(ctx context.Context, id string) (mission.Mission, error)
+	Transition(ctx context.Context, id string, expectRevision int64, to mission.State, reason string, now time.Time) (mission.Mission, mission.Event, error)
+	AddTask(ctx context.Context, missionID string, task mission.Task, deps []mission.Dependency, now time.Time) (mission.Event, error)
+	Tasks(ctx context.Context, missionID string) ([]mission.Task, []mission.Dependency, error)
+	Events(ctx context.Context, missionID string, afterSequence int64) ([]mission.Event, error)
+	ValidateDAG(ctx context.Context, missionID string) ([]string, error)
+	Close() error
+}
+
+// Store errors. Callers match them with errors.Is.
+var (
+	ErrNotFound          = errors.New("mission not found")
+	ErrMissionExists     = errors.New("mission already exists")
+	ErrStaleRevision     = errors.New("stale revision")
+	ErrInvalidTransition = errors.New("transition not allowed")
+	ErrReasonRequired    = errors.New("reason required")
+	ErrMissionState      = errors.New("mission state does not allow this change")
+	ErrTaskExists        = errors.New("task already exists")
+)
