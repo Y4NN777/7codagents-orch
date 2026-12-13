@@ -5,9 +5,11 @@ direction, requirements and architecture are in [`docs/`](docs/); the working
 agreement is [`AGENTS.md`](AGENTS.md). Start with increment B (managed feature
 mission); this repository currently contains the P0.1 bootstrap only.
 
-**Status:** P0.1 repository bootstrap. No real Claude/Codex adapter, no SQLite
-store, no supervisor and no sandbox are implemented. Nothing here demonstrates
-a completed mission or an improvement over direct agent execution.
+**Status:** P0.2. Missions, tasks and events are persisted in SQLite with
+optimistic transitions and DAG validation. No real Claude/Codex adapter, no
+supervisor and no sandbox are implemented, so no mission has executed an agent
+yet. Nothing here demonstrates a completed mission or an improvement over
+direct agent execution.
 
 What the foundation contains, which decisions are settled and which are
 deliberately open: [`docs/socle.md`](docs/socle.md).
@@ -17,11 +19,15 @@ deliberately open: [`docs/socle.md`](docs/socle.md).
 ```text
 cmd/orch/                 CLI entry point
 internal/cli/             command dispatch, JSON envelope, exit codes
+internal/mission/         lifecycle states, transitions, goal and DAG rules
+internal/store/           durable state port
+internal/store/sqlite/    SQLite adapter (pure-Go driver, ADR-001)
 internal/host/            host port and normalized events
 internal/host/fake/       deterministic fake host (success/failure/crash/timeout)
 schemas/                  versioned JSON contracts (mission, event, receipt)
 scripts/                  bootstrap, verification, AI index and shared Bash conventions
 tests/fixtures/feature-repo/  deterministic feature with acceptance + regression checks
+tests/mission-smoke.sh    independent P0.2 acceptance through the CLI
 docs/                     PRD, SRS, system design, architecture, investigation
 docs/verification/        increment evidence records
 docs/ai-usage/            one AI-use record per file, indexed into AI_USAGE.md
@@ -44,6 +50,15 @@ per [`SECURITY.md`](SECURITY.md).
 ./var/bin/orch doctor
 ./var/bin/orch host list
 ./var/bin/orch host simulate --mission M-001 --assignment A-001 --scenario success
+
+# mission state (writes .orch/state.db; override with --db PATH or ORCH_DB)
+./var/bin/orch mission create --id M-001 --goal "ship the greeting" \
+  --criterion "C-1:acceptance passes"
+./var/bin/orch mission transition --id M-001 --to Ready --expect 1
+./var/bin/orch mission task add --id M-001 --task T-0
+./var/bin/orch mission task add --id M-001 --task T-1 --needs T-0=greeting.txt
+./var/bin/orch mission dag --id M-001
+./var/bin/orch mission events --id M-001
 ```
 
 Add `--json` before the command for the machine envelope:
@@ -73,12 +88,26 @@ regression check (`tests/regression.sh`). It is a plain directory in P0.1; the
 P0.3 workspace manager will copy and `git init` disposable instances before
 missions run against it.
 
+## Mission state
+
+States and accepted edges follow `docs/03-System-Design.md`:
+`Draft → Ready → Running → {WaitingApproval, Verifying, Interrupted, Blocked,
+Failed, Cancelled}`, with the documented returns. Entering `Interrupted`,
+`Blocked`, `Failed` or `Cancelled` requires `--reason`. A transition and its
+`mission.transitioned` event commit together; `--expect` is an optimistic
+revision check and a stale write exits `5` without touching state or journal.
+Task dependencies must form a DAG, validated when a task is added and by
+`mission dag`.
+
 ## Non-goals in this increment
 
-- No process supervision, cancellation or crash reconciliation (P0.3).
-- No durable mission store, transitions, DAG validation or recovery (P0.2).
+- No disposable Git workspace, process supervision, cancellation or crash
+  reconciliation (P0.3).
+- No wiring from a mission assignment to the fake host; `host simulate` is
+  still a standalone command.
+- No approval gate before `Ready`/`Running` and no independent verifier
+  receipts (P0.5).
 - No real host adapter, conformance run or token/cost accounting (P0.4).
-- No policy enforcement, independent verifier receipts or approvals (P0.5).
 - No sandbox claim: worktrees are not isolation.
 - No push, merge, publish or deployment.
 
