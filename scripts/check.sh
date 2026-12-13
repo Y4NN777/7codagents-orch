@@ -32,7 +32,7 @@ else
 fi
 
 shopt -s nullglob
-for script in scripts/*.sh scripts/lib/*.sh \
+for script in scripts/*.sh scripts/lib/*.sh tests/*.sh \
   tests/fixtures/feature-repo/*.sh tests/fixtures/feature-repo/tests/*.sh; do
   if bash -n "$script"; then
     note "bash -n $script"
@@ -40,6 +40,12 @@ for script in scripts/*.sh scripts/lib/*.sh \
     bad "bash -n $script"
   fi
 done
+
+if tests/mission-smoke.sh; then
+  note "mission smoke ok"
+else
+  bad "mission smoke"
+fi
 
 if tests/fixtures/feature-repo/tests/acceptance.sh; then
   note "fixture acceptance ok"
