@@ -9,6 +9,9 @@ mission); this repository currently contains the P0.1 bootstrap only.
 store, no supervisor and no sandbox are implemented. Nothing here demonstrates
 a completed mission or an improvement over direct agent execution.
 
+What the foundation contains, which decisions are settled and which are
+deliberately open: [`docs/socle.md`](docs/socle.md).
+
 ## Layout
 
 ```text

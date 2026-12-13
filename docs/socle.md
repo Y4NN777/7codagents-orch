@@ -1,0 +1,59 @@
+# Foundation (socle): scope and decisions
+
+Revision 0.1 — this file records what the foundation is, which decisions are
+settled, which are deliberately open, and what evidence exists. It is not a
+claim that the product works: P0.1 is a bootstrap, not a mission.
+
+## Scope of the socle
+
+The socle is the smallest base the first real increment (B, managed feature
+mission) can build on without rework:
+
+- repository identity, module path and preserved history;
+- Go module, CLI entry point and versioned output envelope;
+- the host port and one deterministic fake host;
+- versioned JSON contracts for mission, event and verification receipt;
+- pure-Bash setup/verification scripts with one check entry point;
+- a disposable fixture repository with acceptance and regression checks;
+- CI, contribution, security and AI-provenance rules;
+- named responsibility directories that hold a README until a slice uses them.
+
+Explicit non-goals for now: SQLite store, supervisor, sandbox, real
+Claude/Codex adapters, policy engine, ontology, evaluations. They are described
+in `docs/` and must not be scaffolded empty.
+
+## Decisions
+
+Status values: **accepted** (decided now), **open** (decided when the first
+consumer exists), **provisional** (accepted for the socle, revisit with evidence).
+
+| ID | Decision | Status | Rationale |
+|---|---|---|---|
+| ADR-001 | SQLite is the local store; the driver (pure-Go `modernc.org/sqlite` vs CGO `mattn/go-sqlite3`) is chosen by a spike that measures build portability, locking and crash durability. | open | Driver choice is consequential for builds and durability; no store code exists yet. |
+| ADR-002 | Hosts are reached through a Go port (`internal/host`); a deterministic fake host establishes behavior before any paid real host. | accepted | Domain code must not import provider types; deterministic tests come before spend. |
+| ADR-003 | First-party code is Go (standard library preferred) plus pure Bash for scripts; no Node/Python/Bun runtime for first-party code. | accepted | Matches AGENTS.md and keeps the toolchain small. |
+| ADR-004 | Workflow representation (tasks, dependencies, gates) is decided by implementing the first real case, not in advance. | open | A schema without a consumer is speculative. |
+| ADR-005 | Contracts are versioned JSON Schema documents in `schemas/`, validated with invalid-payload fixtures. | accepted | Language-neutral, testable, stable for machine output. |
+| ADR-006 | Project licensing is undecided; no upstream code may be copied before a licence and NOTICE review. | open | Blocks reuse, not first-party code; owner decision. |
+| ADR-007 | Canonical identity: module `github.com/Y4NN777/7codagents-orch`, repository name `7codagents-orch`, history preserved rather than squashed. | accepted | One name across module, docs and remote; history is audit material. |
+| ADR-008 | AI assistance is disclosed per pull request (level 1) and as one dated file per record under `docs/ai-usage/` for large changes (level 2); the index in `AI_USAGE.md` is generated and checked. | accepted | Avoids a shared append log that conflicts on every PR. |
+| ADR-009 | Responsibility directories (`agents/`, `skills/`, `workflows/`, `policies/`, `contracts/`, `ontology/`, `hooks/`, `adapters/`, `profiles/`, `evals/`) contain a README only until a slice consumes them. | provisional | Keeps intent visible without empty Go packages; revisit if a README rots. |
+| ADR-010 | One verification entry point, `scripts/check.sh`, is the contract for local runs and CI; CI only calls it. | accepted | A second check path would drift from the first. |
+| ADR-011 | CLI exit status is separate from mission status: 0 ok, 1 failed, 2 usage, 3 blocked, 4 unsupported, 5 inconsistent; JSON output is versioned. | provisional | Codes are implemented and tested; revisit when mission states are implemented. |
+| ADR-012 | Exit status is not evidence: a verification record must name commands, revision and observed output. | accepted | AGENTS.md work protocol 5; applies to AI output too. |
+
+## Evidence
+
+- `docs/verification/P0.1.md` — bootstrap evidence, SHAs, observed results,
+  limits.
+- `scripts/check.sh` — gofmt, `go vet`, `go test`, build, `doctor`, shell
+  syntax, fixture acceptance and regression, AI index freshness.
+- `.github/workflows/check.yml` — runs the same script on push and pull
+  request.
+- `docs/ai-usage/` — material AI assistance and its unverified risks.
+
+## Next step
+
+P0.2: mission store, transitions, event journal and DAG validation, with tests
+for restart, stale revision and rejected transitions. ADR-001 and ADR-004
+remain open until that slice needs them.
