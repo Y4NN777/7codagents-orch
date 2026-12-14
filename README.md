@@ -8,6 +8,19 @@ Design v0.6 retains native coding agents and adds an optional external operation
 
 Foundation and decisions: [`docs/socle.md`](docs/socle.md). Continue with P0.3 of the first managed feature mission (increment 1, previously B); integration spikes A and B may run independently in disposable environments.
 
+## Current engineering work
+
+P0.3 starts with disposable Git workspace preparation and durable ownership,
+then adds bounded process supervision, cancellation and crash reconciliation
+(FR02, FR08, FR14). The implementation plan and acceptance checks are in
+[`docs/P0.3-PLAN.md`](docs/P0.3-PLAN.md). These are planned capabilities;
+the P0.1/P0.2 verification records remain the evidence for the existing code.
+
+Development and verification can run in a project VM. Keep the mounted project
+scope explicit, prepare the Go/Bash toolchain first, and run
+`./scripts/check.sh` inside that environment. VM availability alone does not
+prove the worker restrictions required by FR07.
+
 ## Layout
 
 ```text

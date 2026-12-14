@@ -29,3 +29,17 @@ Both auxiliary agent delegation (A) and direct capability invocation (B) are req
 ## Start here
 
 Continue the managed feature mission (increment 1 in v0.6, previously called B) from P0.1 and P0.2. Preserve their code and verification records. P0.3 adds workspace supervision and recovery. Run bounded A and B integration spikes in disposable environments before committing to the provider bridge; do not block unrelated local supervision work. A fake host should establish deterministic behavior before real hosts. Compare with direct agent execution under matched conditions; one smoke run does not establish general improvement. Later increments retain the full capability vision.
+
+Use `docs/P0.3-PLAN.md` for the current behavioral slices and acceptance checks.
+Keep planned work distinct from observed results in the README and foundation
+record. A completed prerequisite does not establish completion of P0.3.
+
+## Execution environment
+
+Use the environment requested for the assignment. Before running checks,
+inspect its toolchain, available memory, mounted paths and credential access.
+Bound build/test concurrency to its resources. Install development tools
+without copying production or provider credentials into worker environments.
+Record the actual environment and failed setup attempts with the verification
+evidence. Run the common check entry point there; a host-side check does not
+substitute for a requested VM run.
