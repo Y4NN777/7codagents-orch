@@ -181,6 +181,7 @@ func copySnapshot(ctx context.Context, source, repo string) (string, error) {
 	hash := sha256.New()
 	var total int64
 	files := 0
+	entries := 0
 	err := filepath.WalkDir(source, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -190,6 +191,10 @@ func copySnapshot(ctx context.Context, source, repo string) (string, error) {
 		}
 		if path == source {
 			return nil
+		}
+		entries++
+		if entries > 1024 {
+			return errors.New("workspace: snapshot exceeds 1024 entries")
 		}
 		rel, err := filepath.Rel(source, path)
 		if err != nil {
@@ -204,6 +209,8 @@ func copySnapshot(ctx context.Context, source, repo string) (string, error) {
 		}
 		dest := filepath.Join(repo, rel)
 		if info.IsDir() {
+			name := filepath.ToSlash(rel)
+			fmt.Fprintf(hash, "D%d:%s\n", len(name), name)
 			return os.Mkdir(dest, 0o755)
 		}
 		if !info.Mode().IsRegular() {

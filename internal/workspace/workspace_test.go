@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -168,4 +169,36 @@ func TestPrepareCancelledAndOversizedInputs(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(spec.Root, spec.MissionID, spec.AssignmentID)); !os.IsNotExist(err) {
 		t.Fatalf("failed preparation left reservation: %v", err)
 	}
+}
+
+func TestPrepareAccountsForEmptyDirectories(t *testing.T) {
+	t.Run("input identity", func(t *testing.T) {
+		spec := input(t)
+		one, err := Prepare(context.Background(), spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(spec.Source, "empty"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		spec.AssignmentID = "A-2"
+		two, err := Prepare(context.Background(), spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if one.InputDigest == two.InputDigest {
+			t.Fatal("empty directory changed input without changing its digest")
+		}
+	})
+	t.Run("entry bound", func(t *testing.T) {
+		spec := input(t)
+		for i := 0; i < 1025; i++ {
+			if err := os.Mkdir(filepath.Join(spec.Source, "d"+strconv.Itoa(i)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := Prepare(context.Background(), spec); err == nil {
+			t.Fatal("unbounded directory entries accepted")
+		}
+	})
 }
