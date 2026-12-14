@@ -28,7 +28,7 @@ Both auxiliary agent delegation (A) and direct capability invocation (B) are req
 
 ## Start here
 
-Continue the managed feature mission (increment 1 in v0.6, previously called B) from P0.1 and P0.2. Preserve their code and verification records. P0.3 adds workspace supervision and recovery. Run bounded A and B integration spikes in disposable environments before committing to the provider bridge; do not block unrelated local supervision work. A fake host should establish deterministic behavior before real hosts. Compare with direct agent execution under matched conditions; one smoke run does not establish general improvement. Later increments retain the full capability vision.
+Continue the managed feature mission (increment 1 in v0.6, previously called B). Preserve P0.1/P0.2 and their verification records. P0.3 now provides trusted local fixture workspaces, supervision and crash reconciliation; read its evidence and limits before extending it. Next, P0.4 adds native host conformance. Run bounded A and B integration spikes in disposable environments before committing to a provider bridge; do not block unrelated native work. Keep deterministic fake-host and fixture checks before real hosts. Compare with direct agent execution under matched conditions; one smoke run does not establish general improvement. Later increments retain the full capability vision.
 
 Use `docs/P0.3-PLAN.md` for the current behavioral slices and acceptance checks.
 Keep planned work distinct from observed results in the README and foundation

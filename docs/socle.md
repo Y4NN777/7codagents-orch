@@ -1,6 +1,6 @@
 # Foundation (socle): scope and decisions
 
-Revision 0.2 — aligned with design v0.6 and repository baseline `78f6c85`. This file records decisions and implementation evidence, not claims of completed product behavior.
+Revision 0.3. Aligned with design v0.6 and local fixture artifact `644e69f`. This file records decisions and implementation evidence, not claims of completed product behavior.
 
 ## Scope of the socle
 
@@ -15,8 +15,10 @@ The socle supports the first managed feature mission (increment 1, previously ca
 - CI, contribution, security and AI-provenance rules;
 - responsibility directories documented until a slice consumes them;
 - SQLite mission store, optimistic state transitions, per-mission event journal and task DAG validation (P0.2).
+- Disposable exported-snapshot workspaces, bounded Linux fixture processes and durable run observations (P0.3).
+- Controller ownership, cancellation requests and crash reconciliation without automatic replay (P0.3).
 
-Not implemented at this baseline: disposable Git workspace management, process supervision, sandbox, real Claude/Codex adapters, policy engine, ontology, evaluations, external agent delegation or direct capabilities. The v0.6 design specifies these without asserting support.
+Not implemented: worker sandbox, real Claude/Codex adapters, dependency-aware task dispatch, approval policy, independent verifier receipts, ontology, evaluations, external agent delegation or direct capabilities. Local fixture execution is advisory and requires explicit consent; it does not establish a completed feature mission.
 
 ## Decisions
 
@@ -45,16 +47,18 @@ Not implemented at this baseline: disposable Git workspace management, process s
 | ADR-019 | Dedicated, version-pinned Docker environment for initial integration experiments. | provisional | Reuse existing distribution; measure isolation, resource use and lifecycle. No privileged host access by default. |
 | ADR-020 | Direct bridge protocol and implementation. | open | Compare supported runtime API, separately packaged extension and direct protocol access; prove no auxiliary model invocation. |
 | ADR-021 | External operation cancellation, isolation, leases and recovery guarantees. | open | Require negative and interruption tests; unsupported mandatory controls refuse execution. |
+| ADR-022 | P0.3 uses exported snapshot copies and independent Git repositories, Linux process groups, a kernel controller lock and SQLite run records. | accepted for trusted fixtures | Bounded copy avoids sharing repository state; process groups improve child cleanup over killing only the leader. Boot/PID/start identity is inspected before recovery signals. SQLite keeps mission changes and run observations in one authoritative transaction. Advisory consent is mandatory; unsupported isolation and task dispatch are refused. |
 
 ## Evidence
 
 - `docs/verification/P0.1.md`: bootstrap evidence and limits.
 - `docs/verification/P0.2.md`: 55 reported passing tests, race detector, CLI acceptance, driver spike and limitations; artifact `6fde9ae`.
-- `.github/workflows/check.yml`: invokes `scripts/check.sh`; latest inspected commit CI succeeded.
+- `docs/verification/P0.3.md`: independent per-commit snapshots in a 2 GiB devvm, actual controller SIGKILL, no-replay checks, common verification and race detector; code artifact `644e69f`.
+- `.github/workflows/check.yml`: invokes the common `scripts/check.sh` entry point.
 - `docs/ai-usage/`: provenance and unverified risks.
 
-No new implementation verification was performed for the v0.6 document revision. The existing P0.2 evidence is historical and does not cover external provider integration.
+The v0.6 document revision did not establish provider support. P0.3 adds local fixture evidence only; neither record covers external provider integration or improvement over direct agent execution.
 
 ## Next step
 
-Continue P0.3: workspace preparation, supervision, cancellation and crash reconciliation. Run disposable integration spikes A and B alongside this work; capture actual session and termination semantics, tool schemas, artifact exchange and provider version. Resolve ADR-020/021 from observed behavior. P0.4 integrates native and external adapters, P0.5 enforces policy and verification, P0.6 exercises the first mixed-mode mission. These identifiers retain the existing implementation sequence; adjust scope only when evidence warrants it.
+Continue with native host conformance in P0.4 using the local supervision and recovery boundary. Run disposable integration spikes A and B before selecting a provider bridge; capture actual session and termination semantics, tool schemas, artifact exchange and provider version. Resolve ADR-020/021 from those observations. P0.5 enforces policy and verification; P0.6 exercises the first mixed-mode mission. Retain the full capability vision and claim only observed guarantees.

@@ -1,6 +1,7 @@
 # Software requirements
 
-Revision 0.6 — proposed checks below have not been executed.
+Revision 0.6. Acceptance checks describe required behavior. Observed coverage
+and remaining limits are recorded under [`verification/`](verification/).
 
 ## Core behavior
 
