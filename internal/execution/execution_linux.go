@@ -83,6 +83,11 @@ func Run(ctx context.Context, spec Spec, observe Observe) (Record, error) {
 		r.Revision++
 		return r, observe(r)
 	}
+	if !spec.Deadline.After(time.Now()) {
+		r.State, r.Reason, r.TerminationConfirmed, r.CancellationRequested = "Finished", "timeout", true, true
+		r.Revision++
+		return r, observe(r)
+	}
 	overflow := make(chan struct{}, 1)
 	var once sync.Once
 	limitOut := &boundedWriter{file: stdout, left: spec.OutputLimit, overflow: overflow, once: &once}

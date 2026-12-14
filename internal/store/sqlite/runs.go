@@ -77,8 +77,10 @@ func (s *DB) SaveRun(ctx context.Context, expect int64, r execution.Record, now 
 		if old.State == "Finished" || r.State == "Intent" || (old.State == "Running" && r.State == "Running") || (old.State == "Uncertain" && r.State == "Running") {
 			return store.ErrRunState
 		}
-		if old.State == "Intent" && r.State == "Finished" && r.Reason != "launch_failed" && r.Reason != "cancelled" {
-			return store.ErrRunState
+		if old.State == "Intent" && r.State == "Finished" {
+			if r.Process != (execution.Identity{}) || (r.Reason != "launch_failed" && r.Reason != "cancelled" && r.Reason != "timeout") {
+				return store.ErrRunState
+			}
 		}
 		if old.State == "Uncertain" && r.State == "Finished" && old.Process.PID == 0 {
 			return store.ErrRunState

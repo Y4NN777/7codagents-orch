@@ -210,3 +210,25 @@ func TestRunIntentRefusesDeclaredTasks(t *testing.T) {
 		t.Fatal("direct run committed despite a declared task graph")
 	}
 }
+
+func TestExpiredIntentIsRecordedWithoutProcess(t *testing.T) {
+	db, _ := openTemp(t)
+	readyMission(t, db)
+	ctx := context.Background()
+	r := runIntent()
+	if err := db.BeginRun(ctx, 2, r, at); err != nil {
+		t.Fatal(err)
+	}
+	r.Revision = 2
+	r.State = "Finished"
+	r.Reason = "timeout"
+	r.CancellationRequested = true
+	r.TerminationConfirmed = true
+	if err := db.SaveRun(ctx, 1, r, at); err != nil {
+		t.Fatal(err)
+	}
+	m, err := db.LoadMission(ctx, "M-1")
+	if err != nil || m.State != mission.Interrupted || r.Process.PID != 0 {
+		t.Fatalf("expired intent: %+v %+v %v", m, r, err)
+	}
+}

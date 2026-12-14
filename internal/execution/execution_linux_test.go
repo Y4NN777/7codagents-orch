@@ -195,3 +195,30 @@ func TestControllerLockAndRunningPersistenceFailure(t *testing.T) {
 		t.Fatalf("failed persistence left worker: %s %v", status, err)
 	}
 }
+
+func TestExpiredLaunchIntentNeverStartsProcess(t *testing.T) {
+	spec := fixture(t, "touch launched")
+	spec.Deadline = time.Now().Add(500 * time.Millisecond)
+	started := false
+	r, err := Run(context.Background(), spec, func(r Record) error {
+		if r.State == "Intent" {
+			time.Sleep(time.Until(spec.Deadline) + 10*time.Millisecond)
+		}
+		if r.State == "Running" {
+			started = true
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started {
+		t.Fatal("process launched after its deadline expired during durable intent")
+	}
+	if r.Reason != "timeout" || !r.TerminationConfirmed {
+		t.Fatalf("record=%+v", r)
+	}
+	if _, err := os.Stat(filepath.Join(spec.Workspace, "launched")); !os.IsNotExist(err) {
+		t.Fatalf("expired launch executed: %v", err)
+	}
+}
