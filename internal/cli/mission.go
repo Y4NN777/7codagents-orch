@@ -41,12 +41,18 @@ func (a *App) missionCmd(args []string) (any, error) {
 		return missionTask(st, args[1:])
 	case "dag":
 		return missionDAG(st, args[1:])
+	case "run":
+		return a.missionRun(st, args[1:])
 	default:
 		return nil, usagef("unknown mission subcommand %q", args[0])
 	}
 }
 
 func (a *App) openStore() (store.Store, error) {
+	return sqlite.Open(a.databasePath())
+}
+
+func (a *App) databasePath() string {
 	path := a.DBPath
 	if path == "" {
 		path = os.Getenv("ORCH_DB")
@@ -54,7 +60,7 @@ func (a *App) openStore() (store.Store, error) {
 	if path == "" {
 		path = filepath.Join(".orch", "state.db")
 	}
-	return sqlite.Open(path)
+	return path
 }
 
 func newFlagSet(name string) *flag.FlagSet {
@@ -250,8 +256,12 @@ func missionDAG(st store.Store, args []string) (any, error) {
 // storeError maps port errors to stable exit codes and machine kinds.
 func storeError(err error) error {
 	switch {
+	case errors.Is(err, store.ErrTaskDispatchUnsupported):
+		return &codedError{code: ExitUnsupported, kind: "task_dispatch_unsupported", err: err}
 	case errors.Is(err, store.ErrStaleRevision):
 		return &codedError{code: ExitInconsistent, kind: "stale_revision", err: err}
+	case errors.Is(err, store.ErrRunExists), errors.Is(err, store.ErrRunState):
+		return &codedError{code: ExitInconsistent, kind: "run_state", err: err}
 	case errors.Is(err, store.ErrReasonRequired):
 		return &codedError{code: ExitUsage, kind: "reason_required", err: err}
 	case errors.Is(err, store.ErrInvalidTransition):
