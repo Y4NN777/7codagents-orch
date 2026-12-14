@@ -8,8 +8,13 @@ guidance for humans and coding agents. This file only adds tooling hooks.
 - Design and architecture: [`docs/SYSTEM_DESIGN.md`](docs/SYSTEM_DESIGN.md),
   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 - Foundation decisions: [`docs/socle.md`](docs/socle.md).
+- Current implementation slices: [`docs/P0.3-PLAN.md`](docs/P0.3-PLAN.md).
 - AI provenance: [`AI_USAGE.md`](AI_USAGE.md).
 
 Verify with the repository's own checks; do not invent a different command:
 
 gstack:verify: ./scripts/check.sh
+
+Run that command in the assignment's requested execution environment. Follow
+`AGENTS.md` for toolchain preparation, resource bounds and evidence; this file
+does not grant publication or provider authority.

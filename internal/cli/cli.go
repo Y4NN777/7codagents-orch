@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,6 +65,7 @@ func failf(kind string, err error) error {
 
 // App is the CLI composition root.
 type App struct {
+	Ctx    context.Context
 	Stdout io.Writer
 	Stderr io.Writer
 	Fake   host.Host
@@ -76,7 +78,7 @@ type App struct {
 
 // New returns an App wired with the fake host.
 func New(stdout, stderr io.Writer) *App {
-	return &App{Stdout: stdout, Stderr: stderr, Fake: fake.New(nil)}
+	return &App{Stdout: stdout, Stderr: stderr, Fake: fake.New(nil), Ctx: context.Background()}
 }
 
 // Run parses args (without the program name) and returns a process exit code.

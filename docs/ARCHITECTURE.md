@@ -201,6 +201,17 @@ For each run: validate dependencies and policy, reserve resources, record launch
 
 ### Execution sequence
 
+P0.3 implements the trusted local fixture path through `mission run`.
+SQLite schema 2 stores one versioned `runs` record per attempt, including
+workspace, argv, deadline and observed process identity. Launch intent and the
+mission transition commit together; later observations and outcomes also
+commit with their journal entries. A controller lock is tied to the canonical
+database path, and unresolved attempts block a new launch for the mission.
+Workspaces and capped logs are retained beside the database. See ADR-022 and
+the P0.3 verification record for the observed scope and limits. The Host port
+still exposes the deterministic fake adapter; this process backend is not a
+native coding-agent adapter or an enforced sandbox.
+
 ```mermaid
 sequenceDiagram
     participant C as Controller
