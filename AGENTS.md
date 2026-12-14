@@ -34,6 +34,12 @@ Use `docs/P0.3-PLAN.md` for the current behavioral slices and acceptance checks.
 Keep planned work distinct from observed results in the README and foundation
 record. A completed prerequisite does not establish completion of P0.3.
 
+The README is the user entry point: explain the purpose, useful outcomes and
+actual availability briefly. Keep command reference, implementation details,
+test transcripts and engineering plans in their respective documents. Avoid
+repeating the same status or presenting a technical walkthrough as the product
+experience.
+
 ## Execution environment
 
 Use the environment requested for the assignment. Before running checks,
