@@ -1,6 +1,6 @@
 # Foundation (socle): scope and decisions
 
-Revision 0.3. Aligned with design v0.6 and local fixture artifact `644e69f`. This file records decisions and implementation evidence, not claims of completed product behavior.
+Revision 0.3. Aligned with design v0.6 and local fixture artifact `49bb7c4`. This file records decisions and implementation evidence, not claims of completed product behavior.
 
 ## Scope of the socle
 
@@ -53,7 +53,7 @@ Not implemented: worker sandbox, real Claude/Codex adapters, dependency-aware ta
 
 - `docs/verification/P0.1.md`: bootstrap evidence and limits.
 - `docs/verification/P0.2.md`: 55 reported passing tests, race detector, CLI acceptance, driver spike and limitations; artifact `6fde9ae`.
-- `docs/verification/P0.3.md`: independent per-commit snapshots in a 2 GiB devvm, actual controller SIGKILL, no-replay checks, common verification and race detector; code artifact `644e69f`.
+- `docs/verification/P0.3.md`: independent per-commit snapshots in a 2 GiB devvm, actual controller SIGKILL, no-replay checks, common verification and race detector; code artifact `49bb7c4` includes the expired-intent regression fix.
 - `.github/workflows/check.yml`: invokes the common `scripts/check.sh` entry point.
 - `docs/ai-usage/`: provenance and unverified risks.
 
