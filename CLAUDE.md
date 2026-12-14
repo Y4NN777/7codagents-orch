@@ -5,8 +5,8 @@ guidance for humans and coding agents. This file only adds tooling hooks.
 
 - Product direction and requirements: [`docs/01-PRD.md`](docs/01-PRD.md),
   [`docs/02-SRS.md`](docs/02-SRS.md).
-- Design and architecture: [`docs/03-System-Design.md`](docs/03-System-Design.md),
-  [`docs/04-Software-Architecture.md`](docs/04-Software-Architecture.md).
+- Design and architecture: [`docs/SYSTEM_DESIGN.md`](docs/SYSTEM_DESIGN.md),
+  [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 - Foundation decisions: [`docs/socle.md`](docs/socle.md).
 - AI provenance: [`AI_USAGE.md`](AI_USAGE.md).
 
