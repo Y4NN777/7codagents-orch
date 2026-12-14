@@ -187,16 +187,17 @@ sequenceDiagram
     participant O as Orchestrator
     participant P as Provider
     participant V as Verifier
+
     C->>O: Request delegation A or invocation B
     O->>O: Resolve binding, scope, lease, reserve budget, record intent
     O->>P: Scoped request with session and deadline
     P-->>O: Native result, observations and artifact references
-    O->>O: Validate schema, scope and digests; record outcome
+    O->>O: Validate schema, scope and digests - record outcome
+
     O->>V: Check frozen input and output independently
     V-->>O: Evidence and limitations
     O-->>C: Result and evidence references
 ```
-
 ### Lifecycle and failure semantics
 
 Each external operation progresses from prepared to dispatched to observed outcome (success, failed, denied, unsupported, cancelled or uncertain). Cancellation is a request until termination is confirmed. A disconnect after dispatch enters uncertain; query native session/log state and inspect effects before retry. Session deletion and HTTP timeout are not proof of termination. If no safe reconciliation is possible, block the affected work, retain artifacts and require an authorized decision. A provider upgrade must not silently change an active binding's meaning. Shared sessions require an explicit lease and matching scope; otherwise use separate sessions. Provider memory is a scoped source, not the authority for project facts or policy.
