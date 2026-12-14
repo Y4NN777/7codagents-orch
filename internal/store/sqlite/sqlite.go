@@ -19,7 +19,7 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 // DB is an opened state database.
 type DB struct {
@@ -81,8 +81,10 @@ func migrate(db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
-	stmts := []string{
-		`CREATE TABLE missions (
+	var stmts []string
+	if version == 0 {
+		stmts = []string{
+			`CREATE TABLE missions (
 			mission_id TEXT PRIMARY KEY,
 			revision INTEGER NOT NULL CHECK (revision >= 1),
 			state TEXT NOT NULL,
@@ -91,14 +93,14 @@ func migrate(db *sql.DB) error {
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL
 		)`,
-		`CREATE TABLE tasks (
+			`CREATE TABLE tasks (
 			mission_id TEXT NOT NULL REFERENCES missions(mission_id) ON DELETE CASCADE,
 			task_id TEXT NOT NULL,
 			state TEXT NOT NULL,
 			contract_digest TEXT NOT NULL DEFAULT '',
 			PRIMARY KEY (mission_id, task_id)
 		)`,
-		`CREATE TABLE dependencies (
+			`CREATE TABLE dependencies (
 			mission_id TEXT NOT NULL,
 			task_id TEXT NOT NULL,
 			prerequisite_id TEXT NOT NULL,
@@ -108,7 +110,7 @@ func migrate(db *sql.DB) error {
 			FOREIGN KEY (mission_id, prerequisite_id) REFERENCES tasks(mission_id, task_id) ON DELETE CASCADE,
 			CHECK (task_id <> prerequisite_id)
 		)`,
-		`CREATE TABLE events (
+			`CREATE TABLE events (
 			global_id INTEGER PRIMARY KEY AUTOINCREMENT,
 			event_id TEXT NOT NULL UNIQUE,
 			mission_id TEXT NOT NULL REFERENCES missions(mission_id) ON DELETE CASCADE,
@@ -120,8 +122,19 @@ func migrate(db *sql.DB) error {
 			payload_json TEXT NOT NULL DEFAULT '{}',
 			UNIQUE (mission_id, sequence)
 		)`,
-		`CREATE INDEX events_by_mission_sequence ON events(mission_id, sequence)`,
+			`CREATE INDEX events_by_mission_sequence ON events(mission_id, sequence)`,
+		}
 	}
+	stmts = append(stmts,
+		`CREATE TABLE runs (
+			run_id TEXT PRIMARY KEY,
+			mission_id TEXT NOT NULL REFERENCES missions(mission_id),
+			revision INTEGER NOT NULL CHECK (revision >= 1),
+			state TEXT NOT NULL CHECK (state IN ('Intent','Running','Finished','Uncertain')),
+			record_json TEXT NOT NULL
+		)`,
+		`CREATE UNIQUE INDEX one_unresolved_run_per_mission ON runs(mission_id) WHERE state <> 'Finished'`,
+	)
 	for _, stmt := range stmts {
 		if _, err := tx.Exec(stmt); err != nil {
 			return fmt.Errorf("migrate: %w", err)

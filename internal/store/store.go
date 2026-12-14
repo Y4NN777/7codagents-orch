@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/Y4NN777/7codagents-orch/internal/execution"
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
 )
 
@@ -20,6 +21,9 @@ type Store interface {
 	Tasks(ctx context.Context, missionID string) ([]mission.Task, []mission.Dependency, error)
 	Events(ctx context.Context, missionID string, afterSequence int64) ([]mission.Event, error)
 	ValidateDAG(ctx context.Context, missionID string) ([]string, error)
+	BeginRun(ctx context.Context, expectMissionRevision int64, r execution.Record, now time.Time) error
+	SaveRun(ctx context.Context, expectRunRevision int64, r execution.Record, now time.Time) error
+	LoadRun(ctx context.Context, missionID, runID string) (execution.Record, error)
 	Close() error
 }
 
@@ -32,4 +36,6 @@ var (
 	ErrReasonRequired    = errors.New("reason required")
 	ErrMissionState      = errors.New("mission state does not allow this change")
 	ErrTaskExists        = errors.New("task already exists")
+	ErrRunExists         = errors.New("run ID or unresolved mission attempt already exists")
+	ErrRunState          = errors.New("run observation is invalid or unresolved")
 )
