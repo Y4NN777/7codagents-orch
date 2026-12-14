@@ -25,10 +25,10 @@ including browser, desktop, terminal, file and document capabilities.
 ## What works today
 
 **Early development: not yet ready to run a feature mission with a real agent.**
-The current CLI records missions, dependencies and history, and simulates host
-outcomes. Disposable workspace preparation has been implemented and tested.
-Process supervision and recovery are in progress. Real coding-agent adapters,
-approval enforcement and external tool integrations are still ahead.
+The current CLI records missions and dependencies, simulates agent outcomes,
+and runs trusted local fixtures in disposable workspaces with cancellation and
+crash reconciliation. Real coding-agent adapters, approval enforcement and
+external tool integrations are still ahead.
 
 ## Explore or contribute
 

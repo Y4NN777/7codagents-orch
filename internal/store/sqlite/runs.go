@@ -38,6 +38,13 @@ func (s *DB) BeginRun(ctx context.Context, expect int64, r execution.Record, now
 		if m.State != mission.Ready {
 			return store.ErrMissionState
 		}
+		var taskCount int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE mission_id=?`, r.MissionID).Scan(&taskCount); err != nil {
+			return err
+		}
+		if taskCount > 0 {
+			return store.ErrTaskDispatchUnsupported
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO runs(run_id,mission_id,revision,state,record_json) VALUES(?,?,?,?,?)`, r.ID, r.MissionID, r.Revision, r.State, string(data))
 		if err != nil {
 			if isUnique(err) {

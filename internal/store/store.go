@@ -29,13 +29,14 @@ type Store interface {
 
 // Store errors. Callers match them with errors.Is.
 var (
-	ErrNotFound          = errors.New("mission not found")
-	ErrMissionExists     = errors.New("mission already exists")
-	ErrStaleRevision     = errors.New("stale revision")
-	ErrInvalidTransition = errors.New("transition not allowed")
-	ErrReasonRequired    = errors.New("reason required")
-	ErrMissionState      = errors.New("mission state does not allow this change")
-	ErrTaskExists        = errors.New("task already exists")
-	ErrRunExists         = errors.New("run ID or unresolved mission attempt already exists")
-	ErrRunState          = errors.New("run observation is invalid or unresolved")
+	ErrNotFound                = errors.New("mission not found")
+	ErrMissionExists           = errors.New("mission already exists")
+	ErrStaleRevision           = errors.New("stale revision")
+	ErrInvalidTransition       = errors.New("transition not allowed")
+	ErrReasonRequired          = errors.New("reason required")
+	ErrMissionState            = errors.New("mission state does not allow this change")
+	ErrTaskExists              = errors.New("task already exists")
+	ErrRunExists               = errors.New("run ID or unresolved mission attempt already exists")
+	ErrRunState                = errors.New("run observation is invalid or unresolved")
+	ErrTaskDispatchUnsupported = errors.New("direct fixture execution cannot dispatch task graphs")
 )

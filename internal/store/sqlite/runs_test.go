@@ -198,3 +198,15 @@ func TestRunRejectsChangedInputsAndFalseCompletion(t *testing.T) {
 		t.Fatalf("unknown launch falsely reconciled: %v", err)
 	}
 }
+
+func TestRunIntentRefusesDeclaredTasks(t *testing.T) {
+	db, _ := openTemp(t)
+	readyMission(t, db)
+	ctx := context.Background()
+	if _, err := db.AddTask(ctx, "M-1", mission.Task{ID: "T-1"}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.BeginRun(ctx, 2, runIntent(), at); err == nil {
+		t.Fatal("direct run committed despite a declared task graph")
+	}
+}

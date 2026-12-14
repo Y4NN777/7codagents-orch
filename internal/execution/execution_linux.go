@@ -21,58 +21,6 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
 )
 
-var (
-	ErrUnsupported = errors.New("execution: mandatory isolation unsupported")
-	ErrAdvisory    = errors.New("execution: advisory execution requires explicit consent")
-	ErrUncertain   = errors.New("execution: process state uncertain")
-	ErrBusy        = errors.New("execution: controller already owns this state")
-)
-
-type Identity struct {
-	PID        int    `json:"pid"`
-	Group      int    `json:"group"`
-	BootID     string `json:"boot_id"`
-	StartTicks string `json:"start_ticks"`
-}
-
-type Record struct {
-	SchemaVersion         string    `json:"schema_version"`
-	Revision              int64     `json:"revision"`
-	ID                    string    `json:"run_id"`
-	MissionID             string    `json:"mission_id"`
-	AssignmentID          string    `json:"assignment_id"`
-	Workspace             string    `json:"workspace"`
-	StateDir              string    `json:"state_dir"`
-	State                 string    `json:"state"`
-	Reason                string    `json:"reason,omitempty"`
-	Process               Identity  `json:"process"`
-	Deadline              time.Time `json:"deadline"`
-	Argv                  []string  `json:"argv"`
-	ExitCode              *int      `json:"exit_code,omitempty"`
-	CancellationRequested bool      `json:"cancellation_requested"`
-	TerminationConfirmed  bool      `json:"termination_confirmed"`
-	OutputTruncated       bool      `json:"output_truncated"`
-}
-
-type Spec struct {
-	ID               string
-	MissionID        string
-	AssignmentID     string
-	Workspace        string
-	StateDir         string
-	Argv             []string
-	Deadline         time.Time
-	Grace            time.Duration
-	OutputLimit      int64
-	AllowAdvisory    bool
-	RequireIsolation bool
-	CancelFile       string
-}
-
-// Observe must durably persist each observation before returning. In
-// particular, launch intent must be committed before any process is created.
-type Observe func(Record) error
-
 func Run(ctx context.Context, spec Spec, observe Observe) (Record, error) {
 	if err := ctx.Err(); err != nil {
 		return Record{}, err
@@ -126,7 +74,7 @@ func Run(ctx context.Context, spec Spec, observe Observe) (Record, error) {
 		return Record{}, err
 	}
 	defer stderr.Close()
-	r := Record{SchemaVersion: "1", Revision: 1, ID: spec.ID, MissionID: spec.MissionID, AssignmentID: spec.AssignmentID, Workspace: spec.Workspace, StateDir: spec.StateDir, State: "Intent", Deadline: spec.Deadline, Argv: append([]string(nil), spec.Argv...)}
+	r := Record{SchemaVersion: "1", Revision: 1, ID: spec.ID, MissionID: spec.MissionID, AssignmentID: spec.AssignmentID, Workspace: spec.Workspace, StateDir: spec.StateDir, State: "Intent", Deadline: spec.Deadline, Argv: append([]string(nil), spec.Argv...), TerminationScope: "process_group"}
 	if err := observe(r); err != nil {
 		return r, err
 	}
@@ -425,7 +373,7 @@ func terminateGroup(ctx context.Context, id Identity, grace time.Duration) error
 // Lock excludes simultaneous controllers for the same durable store. Locks are
 // released by the kernel after a crash; process reconciliation is still needed.
 func Lock(path string) (func(), error) {
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, err
 	}
