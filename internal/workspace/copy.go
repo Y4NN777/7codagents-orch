@@ -1,0 +1,82 @@
+package workspace
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+)
+
+// Copy errors. Callers match them with errors.Is.
+var (
+	ErrSymlink         = errors.New("symlink in source tree")
+	ErrUnsupportedFile = errors.New("unsupported file type in source tree")
+)
+
+// CopyTree copies src into a new dest. Directory modes are normalised to 0755,
+// regular file modes are preserved, a .git directory is skipped and symlinks
+// or special files are rejected: a copied workspace must not escape its root.
+// On error the partial destination is removed.
+func CopyTree(src, dest string) error {
+	srcAbs, destAbs, err := ValidatePaths(src, dest)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(destAbs, 0o755); err != nil {
+		return err
+	}
+	err = filepath.WalkDir(srcAbs, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(srcAbs, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		if entry.IsDir() && entry.Name() == ".git" {
+			return fs.SkipDir
+		}
+		target := filepath.Join(destAbs, rel)
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		switch {
+		case entry.IsDir():
+			return os.MkdirAll(target, 0o755)
+		case info.Mode()&fs.ModeSymlink != 0:
+			return fmt.Errorf("%w: %s", ErrSymlink, rel)
+		case info.Mode().IsRegular():
+			return copyFile(path, target, info.Mode().Perm())
+		default:
+			return fmt.Errorf("%w: %s (%s)", ErrUnsupportedFile, rel, info.Mode().Type())
+		}
+	})
+	if err != nil {
+		os.RemoveAll(destAbs)
+		return err
+	}
+	return nil
+}
+
+func copyFile(src, dest string, perm fs.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
