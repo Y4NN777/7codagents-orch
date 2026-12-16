@@ -23,6 +23,8 @@ type Store interface {
 	BeginRun(ctx context.Context, missionID string, expectRevision int64, workspace string, argv []string, now time.Time) (mission.Mission, Attempt, mission.Event, error)
 	RecordProcess(ctx context.Context, missionID, runID string, pid int, pidStart string) error
 	FinishRun(ctx context.Context, missionID, runID string, result RunResult, now time.Time) (mission.Mission, Attempt, mission.Event, error)
+	Attempts(ctx context.Context, missionID string) ([]Attempt, error)
+	ListActiveAttempts(ctx context.Context) ([]Attempt, error)
 	Close() error
 }
 
