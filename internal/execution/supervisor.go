@@ -10,12 +10,18 @@ import (
 	"time"
 )
 
+const defaultGracePeriod = 2 * time.Second
+
 // Run starts the process, captures stdout and stderr to their files and waits
-// for it to end on its own. Timeout and cancellation arrive in a later slice:
-// this one only observes a process that terminates by itself.
-func Run(_ context.Context, spec Spec) (Result, error) {
+// for it to end. Cancellation of ctx and an elapsed Timeout terminate the
+// whole process group: SIGTERM first, then SIGKILL after the grace period.
+// Run returns once the direct child has been reaped.
+func Run(ctx context.Context, spec Spec) (Result, error) {
 	if err := spec.Validate(); err != nil {
 		return Result{}, err
+	}
+	if ctx.Err() != nil {
+		return Result{Outcome: Cancelled}, nil
 	}
 	stdout, err := os.OpenFile(spec.StdoutPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -48,24 +54,71 @@ func Run(_ context.Context, spec Spec) (Result, error) {
 		StdoutPath: spec.StdoutPath,
 		StderrPath: spec.StderrPath,
 	}
-	waitErr := cmd.Wait()
+	waitCh := make(chan error, 1)
+	go func() { waitCh <- cmd.Wait() }()
+
+	if spec.OnStart != nil {
+		if err := spec.OnStart(result.PID, ""); err != nil {
+			terminateGroup(result.PID, spec.GracePeriod, waitCh)
+			return Result{}, fmt.Errorf("on start: %w", err)
+		}
+	}
+
+	var timeoutCh <-chan time.Time
+	if spec.Timeout > 0 {
+		timer := time.NewTimer(spec.Timeout)
+		defer timer.Stop()
+		timeoutCh = timer.C
+	}
+
+	var waitErr error
+	select {
+	case waitErr = <-waitCh:
+	case <-ctx.Done():
+		result.Outcome = Cancelled
+		waitErr = terminateGroup(result.PID, spec.GracePeriod, waitCh)
+	case <-timeoutCh:
+		result.Outcome = TimedOut
+		waitErr = terminateGroup(result.PID, spec.GracePeriod, waitCh)
+	}
 
 	result.EndedAt = time.Now().UTC()
 	result.Duration = result.EndedAt.Sub(result.StartedAt)
 	result.ExitCode, result.Signal = exitStatus(waitErr)
-	switch {
-	case waitErr == nil:
-		result.Outcome = Exited
-	case result.Signal != 0:
-		result.Outcome = Signaled
-	default:
-		result.Outcome = Failed
+	if result.Outcome == "" {
+		switch {
+		case waitErr == nil:
+			result.Outcome = Exited
+		case result.Signal != 0:
+			result.Outcome = Signaled
+		default:
+			result.Outcome = Failed
+		}
 	}
 	var exitErr *exec.ExitError
 	if waitErr != nil && !errors.As(waitErr, &exitErr) {
 		return result, fmt.Errorf("wait: %w", waitErr)
 	}
 	return result, nil
+}
+
+// terminateGroup signals the process group, waits up to grace, then forces it.
+// Once the direct child is reaped, any straggler left in the group is killed.
+// It consumes the single wait result.
+func terminateGroup(pid int, grace time.Duration, waitCh <-chan error) error {
+	if grace <= 0 {
+		grace = defaultGracePeriod
+	}
+	_ = syscall.Kill(-pid, syscall.SIGTERM)
+	var waitErr error
+	select {
+	case waitErr = <-waitCh:
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		return waitErr
+	case <-time.After(grace):
+	}
+	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	return <-waitCh
 }
 
 func exitStatus(waitErr error) (code, signal int) {

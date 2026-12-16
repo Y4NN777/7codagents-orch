@@ -1,0 +1,162 @@
+package execution
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// waitGone polls until pid no longer exists or the deadline expires.
+func waitGone(t *testing.T, pid int, within time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for {
+		err := syscall.Kill(pid, 0)
+		if errors.Is(err, syscall.ESRCH) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("process %d still alive after %v (kill err=%v)", pid, within, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestRunTimeoutTerminates(t *testing.T) {
+	spec := shSpec(t, `sleep 30`)
+	spec.Timeout = 200 * time.Millisecond
+	spec.GracePeriod = 200 * time.Millisecond
+	start := time.Now()
+	res, err := Run(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != TimedOut {
+		t.Fatalf("outcome = %s", res.Outcome)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("timeout took %v", elapsed)
+	}
+	waitGone(t, res.PID, 2*time.Second)
+}
+
+func TestRunCancellationTerminates(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	time.AfterFunc(150*time.Millisecond, cancel)
+
+	spec := shSpec(t, `sleep 30`)
+	spec.GracePeriod = 200 * time.Millisecond
+	res, err := Run(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != Cancelled {
+		t.Fatalf("outcome = %s", res.Outcome)
+	}
+	waitGone(t, res.PID, 2*time.Second)
+}
+
+func TestRunTimeoutKillsProcessGroup(t *testing.T) {
+	spec := shSpec(t, `sleep 30 & echo $! > child.pid; wait`)
+	spec.Timeout = 200 * time.Millisecond
+	spec.GracePeriod = 300 * time.Millisecond
+	res, err := Run(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != TimedOut {
+		t.Fatalf("outcome = %s", res.Outcome)
+	}
+	data, err := os.ReadFile(filepath.Join(spec.Dir, "child.pid"))
+	if err != nil {
+		t.Fatalf("child pid not recorded: %v", err)
+	}
+	child, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatalf("child pid %q: %v", data, err)
+	}
+	waitGone(t, child, 2*time.Second)
+}
+
+func TestRunGracefulTermination(t *testing.T) {
+	spec := shSpec(t, `trap 'exit 0' TERM; while :; do sleep 0.02; done`)
+	spec.Timeout = 250 * time.Millisecond
+	spec.GracePeriod = 2 * time.Second
+	res, err := Run(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != TimedOut {
+		t.Fatalf("outcome = %s", res.Outcome)
+	}
+	if res.ExitCode != 0 {
+		t.Fatalf("exit code = %d, signal = %d", res.ExitCode, res.Signal)
+	}
+	if res.Duration >= 1500*time.Millisecond {
+		t.Fatalf("graceful stop took %v, grace was not honoured", res.Duration)
+	}
+}
+
+func TestRunForcedKillAfterGrace(t *testing.T) {
+	spec := shSpec(t, `trap '' TERM; while :; do sleep 0.02; done`)
+	spec.Timeout = 200 * time.Millisecond
+	spec.GracePeriod = 200 * time.Millisecond
+	res, err := Run(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != TimedOut {
+		t.Fatalf("outcome = %s", res.Outcome)
+	}
+	if res.Signal != int(syscall.SIGKILL) {
+		t.Fatalf("signal = %d, want SIGKILL", res.Signal)
+	}
+	if res.Duration < 200*time.Millisecond {
+		t.Fatalf("killed after %v, before the grace period", res.Duration)
+	}
+}
+
+func TestRunPreCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	spec := shSpec(t, `touch started`)
+	res, err := Run(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != Cancelled {
+		t.Fatalf("outcome = %s", res.Outcome)
+	}
+	if _, err := os.Stat(filepath.Join(spec.Dir, "started")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("worker ran despite a cancelled context: %v", err)
+	}
+	if _, err := os.Stat(spec.StdoutPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stdout created despite a cancelled context: %v", err)
+	}
+}
+
+func TestRunOnStartErrorTerminates(t *testing.T) {
+	boom := errors.New("boom")
+	spec := shSpec(t, `sleep 30`)
+	spec.GracePeriod = 200 * time.Millisecond
+	var startedPID int
+	spec.OnStart = func(pid int, startID string) error {
+		startedPID = pid
+		return boom
+	}
+	_, err := Run(context.Background(), spec)
+	if !errors.Is(err, boom) {
+		t.Fatalf("error = %v", err)
+	}
+	if startedPID <= 0 {
+		t.Fatalf("OnStart pid = %d", startedPID)
+	}
+	waitGone(t, startedPID, 2*time.Second)
+}
