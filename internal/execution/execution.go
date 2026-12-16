@@ -42,8 +42,9 @@ type Spec struct {
 	StdoutPath  string
 	StderrPath  string
 	GracePeriod time.Duration
-	// OnStart runs after the process starts and before it is awaited. An error
-	// terminates the process group and fails the run.
+	// OnStart runs after the process starts and before it is awaited. It
+	// receives the PID and its boot_id:starttime identity so the attempt can
+	// be reconciled. An error terminates the process group and fails the run.
 	OnStart func(pid int, startID string) error
 }
 

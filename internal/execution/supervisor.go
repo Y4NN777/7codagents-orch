@@ -54,11 +54,18 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 		StdoutPath: spec.StdoutPath,
 		StderrPath: spec.StderrPath,
 	}
+	identity, err := ProcessIdentity(result.PID)
+	if err != nil {
+		_ = syscall.Kill(-result.PID, syscall.SIGKILL)
+		_ = cmd.Wait()
+		return Result{}, fmt.Errorf("process identity: %w", err)
+	}
+	result.PIDStart = identity
 	waitCh := make(chan error, 1)
 	go func() { waitCh <- cmd.Wait() }()
 
 	if spec.OnStart != nil {
-		if err := spec.OnStart(result.PID, ""); err != nil {
+		if err := spec.OnStart(result.PID, identity); err != nil {
 			terminateGroup(result.PID, spec.GracePeriod, waitCh)
 			return Result{}, fmt.Errorf("on start: %w", err)
 		}
