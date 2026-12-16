@@ -1,0 +1,40 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/Y4NN777/7codagents-orch/internal/execution"
+	"github.com/Y4NN777/7codagents-orch/internal/store"
+)
+
+// missionReconcile declares an active attempt lost after an operator or a
+// restart has verified that its recorded process is gone. A live recorded
+// process is refused with exit 3 and nothing is written.
+func missionReconcile(st store.Store, args []string) (any, error) {
+	fs := newFlagSet("mission reconcile")
+	id := fs.String("id", "", "mission identifier")
+	attemptNumber := fs.Int("attempt", 0, "attempt number to reconcile")
+	if err := parseFlags(fs, args); err != nil {
+		return nil, err
+	}
+	if *id == "" || *attemptNumber < 1 {
+		return nil, usagef("mission reconcile requires --id and --attempt (>= 1)")
+	}
+	m, lost, event, err := st.ReconcileAttempt(context.Background(), *id, *attemptNumber, time.Now(), execution.Alive)
+	if err != nil {
+		return nil, storeError(err)
+	}
+	result := map[string]any{
+		"mission": m,
+		"attempt": lost,
+		"event":   event,
+		"outcome": string(lost.Outcome),
+	}
+	return result, &codedError{
+		code: ExitInconsistent,
+		kind: "attempt_lost",
+		err:  errors.New("attempt reconciled as lost; mission interrupted"),
+	}
+}

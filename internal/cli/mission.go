@@ -45,6 +45,8 @@ func (a *App) missionCmd(args []string) (any, error) {
 		return missionRun(st, args[1:])
 	case "attempts":
 		return missionAttempts(st, args[1:])
+	case "reconcile":
+		return missionReconcile(st, args[1:])
 	default:
 		return nil, usagef("unknown mission subcommand %q", args[0])
 	}
