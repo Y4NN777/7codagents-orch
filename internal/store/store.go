@@ -25,6 +25,7 @@ type Store interface {
 	FinishRun(ctx context.Context, missionID, runID string, result RunResult, now time.Time) (mission.Mission, Attempt, mission.Event, error)
 	Attempts(ctx context.Context, missionID string) ([]Attempt, error)
 	ListActiveAttempts(ctx context.Context) ([]Attempt, error)
+	ReconcileAttempt(ctx context.Context, missionID string, attemptNumber int, now time.Time, alive func(pid int, identity string) bool) (mission.Mission, Attempt, mission.Event, error)
 	Close() error
 }
 
@@ -40,4 +41,5 @@ var (
 	ErrInvalidRun        = errors.New("invalid run input")
 	ErrAttemptNotFound   = errors.New("attempt not found")
 	ErrAttemptNotActive  = errors.New("attempt is not active")
+	ErrAttemptAlive      = errors.New("attempt process is still alive")
 )
