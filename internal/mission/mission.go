@@ -134,6 +134,8 @@ type Event struct {
 	EventID       string         `json:"event_id"`
 	MissionID     string         `json:"mission_id"`
 	TaskID        string         `json:"task_id,omitempty"`
+	RunID         string         `json:"run_id,omitempty"`
+	Attempt       int            `json:"attempt,omitempty"`
 	Sequence      int64          `json:"sequence"`
 	Timestamp     time.Time      `json:"timestamp"`
 	Source        string         `json:"source"`

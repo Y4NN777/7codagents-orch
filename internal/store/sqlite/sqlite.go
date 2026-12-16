@@ -19,7 +19,7 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 // DB is an opened state database.
 type DB struct {
@@ -65,6 +65,83 @@ func Open(path string) (*DB, error) {
 	return &DB{db: db}, nil
 }
 
+// migration is one ordered schema step, applied in its own transaction.
+type migration struct {
+	version int
+	stmts   []string
+}
+
+var migrations = []migration{
+	{
+		version: 1,
+		stmts: []string{
+			`CREATE TABLE missions (
+				mission_id TEXT PRIMARY KEY,
+				revision INTEGER NOT NULL CHECK (revision >= 1),
+				state TEXT NOT NULL,
+				reason TEXT NOT NULL DEFAULT '',
+				goal_json TEXT NOT NULL,
+				created_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			)`,
+			`CREATE TABLE tasks (
+				mission_id TEXT NOT NULL REFERENCES missions(mission_id) ON DELETE CASCADE,
+				task_id TEXT NOT NULL,
+				state TEXT NOT NULL,
+				contract_digest TEXT NOT NULL DEFAULT '',
+				PRIMARY KEY (mission_id, task_id)
+			)`,
+			`CREATE TABLE dependencies (
+				mission_id TEXT NOT NULL,
+				task_id TEXT NOT NULL,
+				prerequisite_id TEXT NOT NULL,
+				required_output TEXT NOT NULL DEFAULT '',
+				PRIMARY KEY (mission_id, task_id, prerequisite_id),
+				FOREIGN KEY (mission_id, task_id) REFERENCES tasks(mission_id, task_id) ON DELETE CASCADE,
+				FOREIGN KEY (mission_id, prerequisite_id) REFERENCES tasks(mission_id, task_id) ON DELETE CASCADE,
+				CHECK (task_id <> prerequisite_id)
+			)`,
+			`CREATE TABLE events (
+				global_id INTEGER PRIMARY KEY AUTOINCREMENT,
+				event_id TEXT NOT NULL UNIQUE,
+				mission_id TEXT NOT NULL REFERENCES missions(mission_id) ON DELETE CASCADE,
+				task_id TEXT NOT NULL DEFAULT '',
+				sequence INTEGER NOT NULL,
+				type TEXT NOT NULL,
+				source TEXT NOT NULL,
+				timestamp TEXT NOT NULL,
+				payload_json TEXT NOT NULL DEFAULT '{}',
+				UNIQUE (mission_id, sequence)
+			)`,
+			`CREATE INDEX events_by_mission_sequence ON events(mission_id, sequence)`,
+		},
+	},
+	{
+		version: 2,
+		stmts: []string{
+			`ALTER TABLE events ADD COLUMN run_id TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE events ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0`,
+			`CREATE TABLE attempts (
+				mission_id TEXT NOT NULL REFERENCES missions(mission_id) ON DELETE CASCADE,
+				attempt INTEGER NOT NULL CHECK (attempt >= 1),
+				run_id TEXT NOT NULL UNIQUE,
+				workspace TEXT NOT NULL DEFAULT '',
+				argv_json TEXT NOT NULL DEFAULT '[]',
+				pid INTEGER NOT NULL DEFAULT 0,
+				pid_start TEXT NOT NULL DEFAULT '',
+				outcome TEXT NOT NULL DEFAULT '',
+				exit_code INTEGER NOT NULL DEFAULT 0,
+				signal INTEGER NOT NULL DEFAULT 0,
+				reason TEXT NOT NULL DEFAULT '',
+				started_at TEXT NOT NULL,
+				ended_at TEXT NOT NULL DEFAULT '',
+				PRIMARY KEY (mission_id, attempt)
+			)`,
+			`CREATE INDEX attempts_open ON attempts(mission_id, attempt) WHERE ended_at = ''`,
+		},
+	},
+}
+
 func migrate(db *sql.DB) error {
 	var version int
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
@@ -73,61 +150,29 @@ func migrate(db *sql.DB) error {
 	if version > schemaVersion {
 		return fmt.Errorf("state schema version %d is newer than supported %d", version, schemaVersion)
 	}
-	if version == schemaVersion {
-		return nil
+	for _, m := range migrations {
+		if m.version <= version {
+			continue
+		}
+		if err := applyMigration(db, m); err != nil {
+			return fmt.Errorf("migrate to schema v%d: %w", m.version, err)
+		}
 	}
+	return nil
+}
+
+func applyMigration(db *sql.DB, m migration) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	stmts := []string{
-		`CREATE TABLE missions (
-			mission_id TEXT PRIMARY KEY,
-			revision INTEGER NOT NULL CHECK (revision >= 1),
-			state TEXT NOT NULL,
-			reason TEXT NOT NULL DEFAULT '',
-			goal_json TEXT NOT NULL,
-			created_at TEXT NOT NULL,
-			updated_at TEXT NOT NULL
-		)`,
-		`CREATE TABLE tasks (
-			mission_id TEXT NOT NULL REFERENCES missions(mission_id) ON DELETE CASCADE,
-			task_id TEXT NOT NULL,
-			state TEXT NOT NULL,
-			contract_digest TEXT NOT NULL DEFAULT '',
-			PRIMARY KEY (mission_id, task_id)
-		)`,
-		`CREATE TABLE dependencies (
-			mission_id TEXT NOT NULL,
-			task_id TEXT NOT NULL,
-			prerequisite_id TEXT NOT NULL,
-			required_output TEXT NOT NULL DEFAULT '',
-			PRIMARY KEY (mission_id, task_id, prerequisite_id),
-			FOREIGN KEY (mission_id, task_id) REFERENCES tasks(mission_id, task_id) ON DELETE CASCADE,
-			FOREIGN KEY (mission_id, prerequisite_id) REFERENCES tasks(mission_id, task_id) ON DELETE CASCADE,
-			CHECK (task_id <> prerequisite_id)
-		)`,
-		`CREATE TABLE events (
-			global_id INTEGER PRIMARY KEY AUTOINCREMENT,
-			event_id TEXT NOT NULL UNIQUE,
-			mission_id TEXT NOT NULL REFERENCES missions(mission_id) ON DELETE CASCADE,
-			task_id TEXT NOT NULL DEFAULT '',
-			sequence INTEGER NOT NULL,
-			type TEXT NOT NULL,
-			source TEXT NOT NULL,
-			timestamp TEXT NOT NULL,
-			payload_json TEXT NOT NULL DEFAULT '{}',
-			UNIQUE (mission_id, sequence)
-		)`,
-		`CREATE INDEX events_by_mission_sequence ON events(mission_id, sequence)`,
-	}
-	for _, stmt := range stmts {
+	for _, stmt := range m.stmts {
 		if _, err := tx.Exec(stmt); err != nil {
-			return fmt.Errorf("migrate: %w", err)
+			return err
 		}
 	}
-	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version=%d", schemaVersion)); err != nil {
+	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version=%d", m.version)); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -182,9 +227,9 @@ func insertEvent(ctx context.Context, tx *sql.Tx, ev mission.Event) error {
 		return err
 	}
 	_, err = tx.ExecContext(ctx,
-		`INSERT INTO events(event_id, mission_id, task_id, sequence, type, source, timestamp, payload_json)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		ev.EventID, ev.MissionID, ev.TaskID, ev.Sequence, ev.Type, ev.Source, formatTime(ev.Timestamp), string(payload))
+		`INSERT INTO events(event_id, mission_id, task_id, run_id, attempt, sequence, type, source, timestamp, payload_json)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		ev.EventID, ev.MissionID, ev.TaskID, ev.RunID, ev.Attempt, ev.Sequence, ev.Type, ev.Source, formatTime(ev.Timestamp), string(payload))
 	if err != nil {
 		return fmt.Errorf("append event: %w", err)
 	}
@@ -490,7 +535,7 @@ func (s *DB) Events(ctx context.Context, missionID string, afterSequence int64) 
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT event_id, task_id, sequence, type, source, timestamp, payload_json
+		`SELECT event_id, task_id, run_id, attempt, sequence, type, source, timestamp, payload_json
 		 FROM events WHERE mission_id = ? AND sequence > ? ORDER BY sequence`,
 		missionID, afterSequence)
 	if err != nil {
@@ -502,15 +547,21 @@ func (s *DB) Events(ctx context.Context, missionID string, afterSequence int64) 
 		var (
 			ev          mission.Event
 			taskID      sql.NullString
+			runID       string
+			attempt     int
 			timestamp   string
 			payloadJSON string
 		)
-		if err := rows.Scan(&ev.EventID, &taskID, &ev.Sequence, &ev.Type, &ev.Source, &timestamp, &payloadJSON); err != nil {
+		if err := rows.Scan(&ev.EventID, &taskID, &runID, &attempt, &ev.Sequence, &ev.Type, &ev.Source, &timestamp, &payloadJSON); err != nil {
 			return nil, err
 		}
 		ev.SchemaVersion = "1"
 		ev.MissionID = missionID
 		ev.TaskID = taskID.String
+		ev.RunID = runID
+		if attempt > 0 {
+			ev.Attempt = attempt
+		}
 		at, err := parseTime(timestamp)
 		if err != nil {
 			return nil, err
