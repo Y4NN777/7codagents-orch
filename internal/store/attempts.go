@@ -64,3 +64,11 @@ type Attempt struct {
 
 // Active reports whether the attempt has no recorded end yet.
 func (a Attempt) Active() bool { return a.EndedAt == nil }
+
+// RunResult is the observed end of a supervised run, passed to FinishRun.
+type RunResult struct {
+	Outcome  RunOutcome
+	ExitCode int
+	Signal   int
+	Reason   string
+}

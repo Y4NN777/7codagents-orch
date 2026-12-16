@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -171,5 +172,233 @@ func TestRecordProcess(t *testing.T) {
 	}
 	if pid != 4242 || pidStart != "boot-1:99" {
 		t.Fatalf("refusals changed the row: pid = %d, start = %q", pid, pidStart)
+	}
+}
+
+func loadAttempt(t *testing.T, db *DB, missionID, runID string) store.Attempt {
+	t.Helper()
+	a, err := scanAttempt(db.db.QueryRow(
+		`SELECT `+attemptColumns+` FROM attempts WHERE mission_id = ? AND run_id = ?`, missionID, runID))
+	if err != nil {
+		t.Fatalf("load attempt %s: %v", runID, err)
+	}
+	return a
+}
+
+func TestFinishRunExited(t *testing.T) {
+	db, _ := openTemp(t)
+	ctx := context.Background()
+	readyMission(t, db, "M-001")
+	_, attempt, _, err := db.BeginRun(ctx, "M-001", 2, "/tmp/ws", []string{"sh", "-c", "true"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordProcess(ctx, "M-001", attempt.RunID, 123, "boot:1"); err != nil {
+		t.Fatal(err)
+	}
+	finishAt := at.Add(2 * time.Minute)
+	m, done, ev, err := db.FinishRun(ctx, "M-001", attempt.RunID, store.RunResult{Outcome: store.RunExited}, finishAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.State != mission.Verifying || m.Revision != 4 || m.Reason != "" {
+		t.Fatalf("mission = %+v", m)
+	}
+	if done.Outcome != store.RunExited || done.Active() || done.EndedAt == nil || !done.EndedAt.Equal(finishAt) {
+		t.Fatalf("attempt = %+v", done)
+	}
+	if done.ExitCode != 0 || done.Signal != 0 || done.PID != 123 || done.PIDStart != "boot:1" {
+		t.Fatalf("attempt result = %+v", done)
+	}
+	if ev.Type != "run.terminated" || ev.RunID != attempt.RunID || ev.Attempt != 1 || ev.Sequence != 6 {
+		t.Fatalf("event = %+v", ev)
+	}
+	if ev.Payload["outcome"] != string(store.RunExited) {
+		t.Fatalf("payload = %+v", ev.Payload)
+	}
+	events, err := db.Events(ctx, "M-001", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 6 {
+		t.Fatalf("events = %d, want 6", len(events))
+	}
+	if events[4].Type != "mission.transitioned" || events[4].Payload["to"] != string(mission.Verifying) {
+		t.Fatalf("transition event = %+v", events[4])
+	}
+	if events[5].Type != "run.terminated" || events[5].RunID != attempt.RunID || events[5].Attempt != 1 {
+		t.Fatalf("terminated event = %+v", events[5])
+	}
+	reloaded := loadAttempt(t, db, "M-001", attempt.RunID)
+	if reloaded.Outcome != store.RunExited || reloaded.EndedAt == nil || !reloaded.EndedAt.Equal(finishAt) {
+		t.Fatalf("reloaded = %+v", reloaded)
+	}
+}
+
+func TestFinishRunOutcomes(t *testing.T) {
+	cases := []struct {
+		name       string
+		result     store.RunResult
+		wantState  mission.State
+		wantReason string
+	}{
+		{"failed", store.RunResult{Outcome: store.RunFailed, ExitCode: 7}, mission.Failed, ""},
+		{"timed out", store.RunResult{Outcome: store.RunTimedOut, ExitCode: -1, Signal: 15}, mission.Failed, ""},
+		{"signaled", store.RunResult{Outcome: store.RunSignaled, ExitCode: -1, Signal: 9}, mission.Failed, ""},
+		{"cancelled with reason", store.RunResult{Outcome: store.RunCancelled, ExitCode: -1, Signal: 15, Reason: "interrupted by user"}, mission.Cancelled, "interrupted by user"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db, _ := openTemp(t)
+			ctx := context.Background()
+			readyMission(t, db, "M-001")
+			_, attempt, _, err := db.BeginRun(ctx, "M-001", 2, "/tmp/ws", []string{"true"}, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, done, ev, err := db.FinishRun(ctx, "M-001", attempt.RunID, tc.result, at.Add(time.Minute))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.State != tc.wantState || m.Revision != 4 {
+				t.Fatalf("mission = %+v", m)
+			}
+			wantReason := tc.wantReason
+			if wantReason == "" {
+				wantReason = fmt.Sprintf("run %s ended %s", attempt.RunID, tc.result.Outcome)
+			}
+			if m.Reason != wantReason || done.Reason != wantReason || ev.Payload["reason"] != wantReason {
+				t.Fatalf("reason mission=%q attempt=%q event=%v, want %q", m.Reason, done.Reason, ev.Payload["reason"], wantReason)
+			}
+			if done.Outcome != tc.result.Outcome || done.ExitCode != tc.result.ExitCode || done.Signal != tc.result.Signal {
+				t.Fatalf("attempt result = %+v", done)
+			}
+			if ev.Type != "run.terminated" || ev.RunID != attempt.RunID || ev.Attempt != 1 {
+				t.Fatalf("event = %+v", ev)
+			}
+		})
+	}
+}
+
+func TestFinishRunRefusalsLeaveNoTrace(t *testing.T) {
+	db, _ := openTemp(t)
+	ctx := context.Background()
+	readyMission(t, db, "M-001")
+	_, attempt, _, err := db.BeginRun(ctx, "M-001", 2, "/tmp/ws", []string{"true"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := db.FinishRun(ctx, "M-001", attempt.RunID, store.RunResult{Outcome: store.RunLost}, at); !errors.Is(err, store.ErrInvalidRun) {
+		t.Fatalf("lost outcome error = %v", err)
+	}
+	if _, _, _, err := db.FinishRun(ctx, "M-001", attempt.RunID, store.RunResult{Outcome: "bogus"}, at); !errors.Is(err, store.ErrInvalidRun) {
+		t.Fatalf("unknown outcome error = %v", err)
+	}
+	if _, _, _, err := db.FinishRun(ctx, "M-001", "M-001-run-9", store.RunResult{Outcome: store.RunExited}, at); !errors.Is(err, store.ErrAttemptNotFound) {
+		t.Fatalf("unknown run error = %v", err)
+	}
+	events, err := db.Events(ctx, "M-001", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 4 {
+		t.Fatalf("events after refusals = %d, want 4", len(events))
+	}
+	m, err := db.LoadMission(ctx, "M-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.State != mission.Running || m.Revision != 3 {
+		t.Fatalf("mission after refusals = %+v", m)
+	}
+	if reloaded := loadAttempt(t, db, "M-001", attempt.RunID); !reloaded.Active() {
+		t.Fatalf("attempt after refusals = %+v", reloaded)
+	}
+
+	if _, _, _, err := db.FinishRun(ctx, "M-001", attempt.RunID, store.RunResult{Outcome: store.RunExited}, at.Add(time.Minute)); err != nil {
+		t.Fatalf("first finish: %v", err)
+	}
+	if _, _, _, err := db.FinishRun(ctx, "M-001", attempt.RunID, store.RunResult{Outcome: store.RunFailed, ExitCode: 1}, at.Add(2*time.Minute)); !errors.Is(err, store.ErrAttemptNotActive) {
+		t.Fatalf("second finish error = %v", err)
+	}
+	if err := db.RecordProcess(ctx, "M-001", attempt.RunID, 55, "boot:5"); !errors.Is(err, store.ErrAttemptNotActive) {
+		t.Fatalf("record on finished attempt error = %v", err)
+	}
+	eventsAfter, err := db.Events(ctx, "M-001", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(eventsAfter) != 6 {
+		t.Fatalf("events after second finish = %d, want 6", len(eventsAfter))
+	}
+	if reloaded := loadAttempt(t, db, "M-001", attempt.RunID); reloaded.Outcome != store.RunExited {
+		t.Fatalf("second finish changed the attempt: %+v", reloaded)
+	}
+}
+
+func TestFinishRunRefusedWhenMissionCannotMove(t *testing.T) {
+	db, _ := openTemp(t)
+	ctx := context.Background()
+	readyMission(t, db, "M-001")
+	_, attempt, _, err := db.BeginRun(ctx, "M-001", 2, "/tmp/ws", []string{"true"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.Transition(ctx, "M-001", 3, mission.Interrupted, "operator stop", at); err != nil {
+		t.Fatal(err)
+	}
+	eventsBefore, err := db.Events(ctx, "M-001", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := db.FinishRun(ctx, "M-001", attempt.RunID, store.RunResult{Outcome: store.RunExited}, at.Add(time.Minute)); !errors.Is(err, store.ErrInvalidTransition) {
+		t.Fatalf("error = %v", err)
+	}
+	eventsAfter, err := db.Events(ctx, "M-001", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(eventsAfter) != len(eventsBefore) {
+		t.Fatalf("events changed: %d → %d", len(eventsBefore), len(eventsAfter))
+	}
+	if reloaded := loadAttempt(t, db, "M-001", attempt.RunID); !reloaded.Active() {
+		t.Fatalf("attempt changed: %+v", reloaded)
+	}
+	m, err := db.LoadMission(ctx, "M-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.State != mission.Interrupted || m.Revision != 4 {
+		t.Fatalf("mission changed: %+v", m)
+	}
+}
+
+func TestSecondAttemptNumbering(t *testing.T) {
+	db, _ := openTemp(t)
+	ctx := context.Background()
+	readyMission(t, db, "M-001")
+	_, first, _, err := db.BeginRun(ctx, "M-001", 2, "/tmp/ws1", []string{"true"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, _, err := db.FinishRun(ctx, "M-001", first.RunID, store.RunResult{Outcome: store.RunExited}, at.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.State != mission.Verifying || m.Revision != 4 {
+		t.Fatalf("mission after first run = %+v", m)
+	}
+	m, second, ev, err := db.BeginRun(ctx, "M-001", m.Revision, "/tmp/ws2", []string{"sh", "-c", "true"}, at.Add(2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.State != mission.Running || m.Revision != 5 {
+		t.Fatalf("mission after second begin = %+v", m)
+	}
+	if second.Attempt != 2 || second.RunID != "M-001-run-2" {
+		t.Fatalf("second attempt = %+v", second)
+	}
+	if ev.Type != "run.started" || ev.Attempt != 2 || ev.RunID != "M-001-run-2" || ev.Sequence != 8 {
+		t.Fatalf("second run.started = %+v", ev)
 	}
 }

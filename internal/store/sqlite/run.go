@@ -175,3 +175,131 @@ func (s *DB) RecordProcess(ctx context.Context, missionID, runID string, pid int
 		return fmt.Errorf("%w: %q", store.ErrAttemptNotActive, runID)
 	})
 }
+
+const attemptColumns = `mission_id, attempt, run_id, workspace, argv_json, pid, pid_start,
+	outcome, exit_code, signal, reason, started_at, ended_at`
+
+func scanAttempt(row rowScanner) (store.Attempt, error) {
+	var (
+		a                  store.Attempt
+		argvJSON, outcome  string
+		startedAt, endedAt string
+	)
+	if err := row.Scan(&a.MissionID, &a.Attempt, &a.RunID, &a.Workspace, &argvJSON,
+		&a.PID, &a.PIDStart, &outcome, &a.ExitCode, &a.Signal, &a.Reason,
+		&startedAt, &endedAt); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return store.Attempt{}, store.ErrAttemptNotFound
+		}
+		return store.Attempt{}, err
+	}
+	if err := json.Unmarshal([]byte(argvJSON), &a.Argv); err != nil {
+		return store.Attempt{}, fmt.Errorf("attempt %s argv: %w", a.RunID, err)
+	}
+	a.Outcome = store.RunOutcome(outcome)
+	if a.Outcome != "" && !a.Outcome.Valid() {
+		return store.Attempt{}, fmt.Errorf("attempt %s: unknown outcome %q", a.RunID, outcome)
+	}
+	started, err := parseTime(startedAt)
+	if err != nil {
+		return store.Attempt{}, err
+	}
+	a.StartedAt = started
+	if endedAt != "" {
+		ended, err := parseTime(endedAt)
+		if err != nil {
+			return store.Attempt{}, err
+		}
+		a.EndedAt = &ended
+	}
+	return a, nil
+}
+
+// FinishRun records the observed end of the active attempt, moves the mission
+// to the state its outcome implies and appends the events in one transaction.
+// A run that is not active, or a mission that cannot move to that state, is
+// refused without writing anything. RunLost is not accepted here: only
+// reconciliation can declare a worker lost.
+func (s *DB) FinishRun(ctx context.Context, missionID, runID string, result store.RunResult, now time.Time) (mission.Mission, store.Attempt, mission.Event, error) {
+	if !result.Outcome.Valid() || result.Outcome == store.RunLost {
+		return mission.Mission{}, store.Attempt{}, mission.Event{}, fmt.Errorf("%w: outcome %q cannot finish a run", store.ErrInvalidRun, result.Outcome)
+	}
+	target, ok := store.MissionStateFor(result.Outcome)
+	if !ok {
+		return mission.Mission{}, store.Attempt{}, mission.Event{}, fmt.Errorf("%w: outcome %q", store.ErrInvalidRun, result.Outcome)
+	}
+	var (
+		m          mission.Mission
+		attempt    store.Attempt
+		terminated mission.Event
+	)
+	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
+		row := tx.QueryRowContext(ctx,
+			`SELECT revision, state, reason, goal_json, created_at, updated_at
+			 FROM missions WHERE mission_id = ?`, missionID)
+		current, err := scanMission(missionID, row)
+		if err != nil {
+			return err
+		}
+		attempt, err = scanAttempt(tx.QueryRowContext(ctx,
+			`SELECT `+attemptColumns+` FROM attempts WHERE mission_id = ? AND run_id = ?`,
+			missionID, runID))
+		if err != nil {
+			return err
+		}
+		if !attempt.Active() {
+			return fmt.Errorf("%w: %q", store.ErrAttemptNotActive, runID)
+		}
+		at := now.UTC()
+		reason := strings.TrimSpace(result.Reason)
+		if reason == "" && mission.RequiresReason(target) {
+			reason = fmt.Sprintf("run %s ended %s", runID, result.Outcome)
+		}
+		current, _, err = transitionTx(ctx, tx, current, target, reason, at)
+		if err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx,
+			`UPDATE attempts SET outcome = ?, exit_code = ?, signal = ?, reason = ?, ended_at = ?
+			 WHERE mission_id = ? AND attempt = ? AND ended_at = ''`,
+			string(result.Outcome), result.ExitCode, result.Signal, reason, formatTime(at),
+			missionID, attempt.Attempt)
+		if err != nil {
+			return err
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected != 1 {
+			return fmt.Errorf("%w: %q", store.ErrAttemptNotActive, runID)
+		}
+		attempt.Outcome = result.Outcome
+		attempt.ExitCode = result.ExitCode
+		attempt.Signal = result.Signal
+		attempt.Reason = reason
+		ended := at
+		attempt.EndedAt = &ended
+		seq, err := nextSequence(ctx, tx, missionID)
+		if err != nil {
+			return err
+		}
+		terminated = makeEvent(missionID, seq, "run.terminated", "", at, map[string]any{
+			"outcome":   string(result.Outcome),
+			"exit_code": result.ExitCode,
+			"signal":    result.Signal,
+			"reason":    reason,
+		})
+		terminated.RunID = runID
+		terminated.Attempt = attempt.Attempt
+		if err := insertEvent(ctx, tx, terminated); err != nil {
+			return err
+		}
+		m = current
+		return nil
+	})
+	if err != nil {
+		return mission.Mission{}, store.Attempt{}, mission.Event{}, err
+	}
+	return m, attempt, terminated, nil
+}
