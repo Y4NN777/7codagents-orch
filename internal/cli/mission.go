@@ -20,7 +20,7 @@ import (
 // state database for the duration of the command.
 func (a *App) missionCmd(args []string) (any, error) {
 	if len(args) == 0 {
-		return nil, usagef("mission requires a subcommand: create | show | transition | events | task | dag")
+		return nil, usagef("mission requires a subcommand: create | show | transition | events | task | dag | run")
 	}
 	st, err := a.openStore()
 	if err != nil {
@@ -41,6 +41,8 @@ func (a *App) missionCmd(args []string) (any, error) {
 		return missionTask(st, args[1:])
 	case "dag":
 		return missionDAG(st, args[1:])
+	case "run":
+		return missionRun(st, args[1:])
 	default:
 		return nil, usagef("unknown mission subcommand %q", args[0])
 	}
@@ -264,6 +266,14 @@ func storeError(err error) error {
 		return &codedError{code: ExitFailed, kind: "task_exists", err: err}
 	case errors.Is(err, store.ErrNotFound):
 		return &codedError{code: ExitFailed, kind: "not_found", err: err}
+	case errors.Is(err, store.ErrInvalidRun):
+		return &codedError{code: ExitUsage, kind: "invalid_run", err: err}
+	case errors.Is(err, store.ErrAttemptNotFound):
+		return &codedError{code: ExitFailed, kind: "attempt_not_found", err: err}
+	case errors.Is(err, store.ErrAttemptNotActive):
+		return &codedError{code: ExitFailed, kind: "attempt_not_active", err: err}
+	case errors.Is(err, store.ErrAttemptAlive):
+		return &codedError{code: ExitBlocked, kind: "attempt_alive", err: err}
 	case errors.Is(err, mission.ErrCycle),
 		errors.Is(err, mission.ErrMissingTask),
 		errors.Is(err, mission.ErrSelfDependency),
