@@ -124,3 +124,52 @@ func TestBeginRunRefusalsLeaveNoTrace(t *testing.T) {
 		t.Fatalf("mission changed after refusals: %+v", m)
 	}
 }
+
+func TestRecordProcess(t *testing.T) {
+	db, _ := openTemp(t)
+	ctx := context.Background()
+	readyMission(t, db, "M-001")
+	_, attempt, _, err := db.BeginRun(ctx, "M-001", 2, "/tmp/ws", []string{"true"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordProcess(ctx, "M-001", attempt.RunID, 4242, "boot-1:99"); err != nil {
+		t.Fatal(err)
+	}
+	var (
+		pid      int
+		pidStart string
+	)
+	if err := db.db.QueryRow(
+		`SELECT pid, pid_start FROM attempts WHERE mission_id = 'M-001' AND run_id = ?`, attempt.RunID,
+	).Scan(&pid, &pidStart); err != nil {
+		t.Fatal(err)
+	}
+	if pid != 4242 || pidStart != "boot-1:99" {
+		t.Fatalf("recorded pid = %d, start = %q", pid, pidStart)
+	}
+	events, err := db.Events(ctx, "M-001", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 4 {
+		t.Fatalf("RecordProcess appended an event: %d events", len(events))
+	}
+	if err := db.RecordProcess(ctx, "M-001", attempt.RunID, 0, "boot-1:99"); !errors.Is(err, store.ErrInvalidRun) {
+		t.Fatalf("pid 0 error = %v", err)
+	}
+	if err := db.RecordProcess(ctx, "M-001", attempt.RunID, 5, "  "); !errors.Is(err, store.ErrInvalidRun) {
+		t.Fatalf("empty identity error = %v", err)
+	}
+	if err := db.RecordProcess(ctx, "M-001", "M-001-run-9", 5, "boot-1:99"); !errors.Is(err, store.ErrAttemptNotFound) {
+		t.Fatalf("unknown run error = %v", err)
+	}
+	if err := db.db.QueryRow(
+		`SELECT pid, pid_start FROM attempts WHERE mission_id = 'M-001' AND run_id = ?`, attempt.RunID,
+	).Scan(&pid, &pidStart); err != nil {
+		t.Fatal(err)
+	}
+	if pid != 4242 || pidStart != "boot-1:99" {
+		t.Fatalf("refusals changed the row: pid = %d, start = %q", pid, pidStart)
+	}
+}

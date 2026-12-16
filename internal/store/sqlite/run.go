@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -137,4 +138,40 @@ func (s *DB) BeginRun(ctx context.Context, missionID string, expectRevision int6
 		return mission.Mission{}, store.Attempt{}, mission.Event{}, err
 	}
 	return m, attempt, started, nil
+}
+
+// RecordProcess stores the process identity of an active attempt so a later
+// reconciliation can tell whether the worker is still the one that was started.
+// It appends no event: run.started already carries run_id and attempt.
+func (s *DB) RecordProcess(ctx context.Context, missionID, runID string, pid int, pidStart string) error {
+	pidStart = strings.TrimSpace(pidStart)
+	if pid <= 0 || pidStart == "" {
+		return fmt.Errorf("%w: pid and start identity are required", store.ErrInvalidRun)
+	}
+	return inTx(ctx, s.db, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			`UPDATE attempts SET pid = ?, pid_start = ?
+			 WHERE mission_id = ? AND run_id = ? AND ended_at = ''`,
+			pid, pidStart, missionID, runID)
+		if err != nil {
+			return err
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected == 1 {
+			return nil
+		}
+		var exists int
+		err = tx.QueryRowContext(ctx,
+			`SELECT 1 FROM attempts WHERE mission_id = ? AND run_id = ?`, missionID, runID).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: %q", store.ErrAttemptNotFound, runID)
+		}
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("%w: %q", store.ErrAttemptNotActive, runID)
+	})
 }
