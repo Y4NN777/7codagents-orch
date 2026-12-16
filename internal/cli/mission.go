@@ -20,7 +20,7 @@ import (
 // state database for the duration of the command.
 func (a *App) missionCmd(args []string) (any, error) {
 	if len(args) == 0 {
-		return nil, usagef("mission requires a subcommand: create | show | transition | events | task | dag | run")
+		return nil, usagef("mission requires a subcommand: create | show | transition | events | task | dag | run | attempts | reconcile")
 	}
 	st, err := a.openStore()
 	if err != nil {
@@ -43,6 +43,8 @@ func (a *App) missionCmd(args []string) (any, error) {
 		return missionDAG(st, args[1:])
 	case "run":
 		return missionRun(st, args[1:])
+	case "attempts":
+		return missionAttempts(st, args[1:])
 	default:
 		return nil, usagef("unknown mission subcommand %q", args[0])
 	}
@@ -247,6 +249,40 @@ func missionDAG(st store.Store, args []string) (any, error) {
 		order = []string{}
 	}
 	return map[string]any{"mission_id": *id, "valid": true, "order": order}, nil
+}
+
+func missionAttempts(st store.Store, args []string) (any, error) {
+	fs := newFlagSet("mission attempts")
+	id := fs.String("id", "", "mission identifier")
+	active := fs.Bool("active", false, "list open attempts across all missions")
+	if err := parseFlags(fs, args); err != nil {
+		return nil, err
+	}
+	if *id == "" && !*active {
+		return nil, usagef("mission attempts requires --id or --active")
+	}
+	if *id != "" && *active {
+		return nil, usagef("mission attempts takes either --id or --active, not both")
+	}
+	ctx := context.Background()
+	if *active {
+		attempts, err := st.ListActiveAttempts(ctx)
+		if err != nil {
+			return nil, storeError(err)
+		}
+		if attempts == nil {
+			attempts = []store.Attempt{}
+		}
+		return map[string]any{"active": true, "attempts": attempts}, nil
+	}
+	attempts, err := st.Attempts(ctx, *id)
+	if err != nil {
+		return nil, storeError(err)
+	}
+	if attempts == nil {
+		attempts = []store.Attempt{}
+	}
+	return map[string]any{"mission_id": *id, "attempts": attempts}, nil
 }
 
 // storeError maps port errors to stable exit codes and machine kinds.
