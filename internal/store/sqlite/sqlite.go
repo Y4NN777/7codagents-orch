@@ -330,10 +330,8 @@ func (s *DB) Transition(ctx context.Context, id string, expectRevision int64, to
 	}
 
 	var (
-		m      mission.Mission
-		event  mission.Event
-		from   mission.State
-		newRev int64
+		m     mission.Mission
+		event mission.Event
 	)
 	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
 		row := tx.QueryRowContext(ctx,
@@ -347,45 +345,8 @@ func (s *DB) Transition(ctx context.Context, id string, expectRevision int64, to
 			return fmt.Errorf("%w: mission %q is at revision %d, expected %d",
 				store.ErrStaleRevision, id, current.Revision, expectRevision)
 		}
-		if !mission.CanTransition(current.State, to) {
-			return fmt.Errorf("%w: %s → %s", store.ErrInvalidTransition, current.State, to)
-		}
-		from = current.State
-		newRev = current.Revision + 1
-		at := now.UTC()
-		res, err := tx.ExecContext(ctx,
-			`UPDATE missions SET state = ?, reason = ?, revision = ?, updated_at = ?
-			 WHERE mission_id = ? AND revision = ?`,
-			string(to), reason, newRev, formatTime(at), id, expectRevision)
-		if err != nil {
-			return err
-		}
-		affected, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if affected != 1 {
-			return fmt.Errorf("%w: mission %q changed during the transition", store.ErrStaleRevision, id)
-		}
-		seq, err := nextSequence(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		event = makeEvent(id, seq, "mission.transitioned", "", at, map[string]any{
-			"from":     string(from),
-			"to":       string(to),
-			"revision": newRev,
-			"reason":   reason,
-		})
-		if err := insertEvent(ctx, tx, event); err != nil {
-			return err
-		}
-		current.State = to
-		current.Reason = reason
-		current.Revision = newRev
-		current.UpdatedAt = at
-		m = current
-		return nil
+		m, event, err = transitionTx(ctx, tx, current, to, reason, now)
+		return err
 	})
 	if err != nil {
 		return mission.Mission{}, mission.Event{}, err

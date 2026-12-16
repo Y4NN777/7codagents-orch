@@ -20,6 +20,7 @@ type Store interface {
 	Tasks(ctx context.Context, missionID string) ([]mission.Task, []mission.Dependency, error)
 	Events(ctx context.Context, missionID string, afterSequence int64) ([]mission.Event, error)
 	ValidateDAG(ctx context.Context, missionID string) ([]string, error)
+	BeginRun(ctx context.Context, missionID string, expectRevision int64, workspace string, argv []string, now time.Time) (mission.Mission, Attempt, mission.Event, error)
 	Close() error
 }
 
@@ -32,4 +33,5 @@ var (
 	ErrReasonRequired    = errors.New("reason required")
 	ErrMissionState      = errors.New("mission state does not allow this change")
 	ErrTaskExists        = errors.New("task already exists")
+	ErrInvalidRun        = errors.New("invalid run input")
 )
