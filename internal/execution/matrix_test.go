@@ -11,7 +11,7 @@ func TestRunExternalKill(t *testing.T) {
 	spec := shSpec(t, `sleep 30`)
 	spec.GracePeriod = 200 * time.Millisecond
 	started := make(chan int, 1)
-	spec.OnStart = func(pid int, identity string) error {
+	spec.OnStart = func(ctx context.Context, pid int, identity string) error {
 		started <- pid
 		return nil
 	}

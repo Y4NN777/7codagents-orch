@@ -123,7 +123,7 @@ func TestRunRecordsIdentity(t *testing.T) {
 		hookPID      int
 		hookIdentity string
 	)
-	spec.OnStart = func(pid int, identity string) error {
+	spec.OnStart = func(ctx context.Context, pid int, identity string) error {
 		hookPID, hookIdentity = pid, identity
 		return nil
 	}

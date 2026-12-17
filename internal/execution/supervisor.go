@@ -54,9 +54,25 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 		StdoutPath: spec.StdoutPath,
 		StderrPath: spec.StderrPath,
 	}
+	// The timeout covers identity lookup, OnStart and the whole process life.
+	var timer *time.Timer
+	var timeoutCh <-chan time.Time
+	if spec.Timeout > 0 {
+		timer = time.NewTimer(spec.Timeout)
+		defer timer.Stop()
+		timeoutCh = timer.C
+	}
+	hookCtx, cancelHook := context.WithCancel(ctx)
+	if spec.Timeout > 0 {
+		cancelHook()
+		hookCtx, cancelHook = context.WithTimeout(ctx, spec.Timeout)
+	}
+	defer cancelHook()
+
 	identity, err := ProcessIdentity(result.PID)
 	if err != nil {
 		_ = syscall.Kill(-result.PID, syscall.SIGKILL)
+		_ = syscall.Kill(result.PID, syscall.SIGKILL)
 		_ = cmd.Wait()
 		return Result{}, fmt.Errorf("process identity: %w", err)
 	}
@@ -64,32 +80,82 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 	waitCh := make(chan error, 1)
 	go func() { waitCh <- cmd.Wait() }()
 
+	var onStartCh chan error
 	if spec.OnStart != nil {
-		if err := spec.OnStart(result.PID, identity); err != nil {
-			terminateGroup(result.PID, spec.GracePeriod, waitCh)
-			return Result{}, fmt.Errorf("on start: %w", err)
+		onStartCh = make(chan error, 1)
+		go func() {
+			onStartCh <- spec.OnStart(hookCtx, result.PID, identity)
+		}()
+	}
+
+	var (
+		waitErr     error
+		processDone bool
+	)
+loop:
+	for {
+		if processDone && onStartCh == nil {
+			break
 		}
-	}
-
-	var timeoutCh <-chan time.Time
-	if spec.Timeout > 0 {
-		timer := time.NewTimer(spec.Timeout)
-		defer timer.Stop()
-		timeoutCh = timer.C
-	}
-
-	var waitErr error
-	select {
-	case waitErr = <-waitCh:
-		// The direct child is reaped; kill any background member it left in
-		// its process group so a clean exit does not leak workers.
-		_ = syscall.Kill(-result.PID, syscall.SIGKILL)
-	case <-ctx.Done():
-		result.Outcome = Cancelled
-		waitErr = terminateGroup(result.PID, spec.GracePeriod, waitCh)
-	case <-timeoutCh:
-		result.Outcome = TimedOut
-		waitErr = terminateGroup(result.PID, spec.GracePeriod, waitCh)
+		var ctxDone <-chan struct{}
+		var tCh <-chan time.Time
+		if !processDone {
+			ctxDone = ctx.Done()
+			tCh = timeoutCh
+		}
+		select {
+		case err := <-onStartCh:
+			onStartCh = nil
+			if err != nil && hookCtx.Err() == nil {
+				if !processDone {
+					select {
+					case waitErr = <-waitCh:
+						processDone = true
+						_ = syscall.Kill(-result.PID, syscall.SIGKILL)
+					default:
+						waitErr = terminateGroup(result.PID, spec.GracePeriod, waitCh)
+						processDone = true
+					}
+				}
+				return Result{}, fmt.Errorf("on start: %w", err)
+			}
+		case waitErr = <-waitCh:
+			waitCh = nil
+			processDone = true
+			_ = syscall.Kill(-result.PID, syscall.SIGKILL)
+		case <-ctxDone:
+			// If the process already exited, its observed exit wins over a
+			// simultaneous cancellation.
+			select {
+			case waitErr = <-waitCh:
+				waitCh = nil
+				processDone = true
+				_ = syscall.Kill(-result.PID, syscall.SIGKILL)
+				continue
+			default:
+			}
+			result.Outcome = Cancelled
+			waitErr = terminateGroup(result.PID, spec.GracePeriod, waitCh)
+			processDone = true
+			cancelHook()
+			break loop
+		case <-tCh:
+			// If the process already exited, its observed exit wins over a
+			// simultaneous timeout.
+			select {
+			case waitErr = <-waitCh:
+				waitCh = nil
+				processDone = true
+				_ = syscall.Kill(-result.PID, syscall.SIGKILL)
+				continue
+			default:
+			}
+			result.Outcome = TimedOut
+			waitErr = terminateGroup(result.PID, spec.GracePeriod, waitCh)
+			processDone = true
+			cancelHook()
+			break loop
+		}
 	}
 
 	result.EndedAt = time.Now().UTC()

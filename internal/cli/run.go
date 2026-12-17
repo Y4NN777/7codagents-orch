@@ -80,8 +80,8 @@ func missionRun(st store.Store, args []string) (any, error) {
 		StdoutPath: stdoutPath,
 		StderrPath: stderrPath,
 		Timeout:    *timeout,
-		OnStart: func(pid int, identity string) error {
-			return st.RecordProcess(ctx, *id, attempt.RunID, pid, identity)
+		OnStart: func(hookCtx context.Context, pid int, identity string) error {
+			return st.RecordProcess(hookCtx, *id, attempt.RunID, pid, identity)
 		},
 	}
 	res, runErr := execution.Run(runCtx, spec)

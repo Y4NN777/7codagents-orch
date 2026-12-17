@@ -3,6 +3,7 @@
 package execution
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -43,9 +44,10 @@ type Spec struct {
 	StderrPath  string
 	GracePeriod time.Duration
 	// OnStart runs after the process starts and before it is awaited. It
-	// receives the PID and its boot_id:starttime identity so the attempt can
-	// be reconciled. An error terminates the process group and fails the run.
-	OnStart func(pid int, startID string) error
+	// receives a context canceled at timeout/cancellation, the PID and its
+	// boot_id:starttime identity so the attempt can be reconciled. An error
+	// terminates the process group and fails the run.
+	OnStart func(ctx context.Context, pid int, startID string) error
 }
 
 // ErrInvalidSpec is returned for a spec that cannot be supervised safely.

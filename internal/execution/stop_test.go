@@ -214,12 +214,123 @@ func TestTerminateGroupBoundsWaitAfterKill(t *testing.T) {
 	}
 }
 
+func TestRunTimeoutBoundsSlowOnStart(t *testing.T) {
+	spec := shSpec(t, `sleep 30`)
+	spec.Timeout = 100 * time.Millisecond
+	spec.GracePeriod = 100 * time.Millisecond
+	spec.OnStart = func(ctx context.Context, pid int, startID string) error {
+		time.Sleep(1500 * time.Millisecond)
+		return nil
+	}
+	start := time.Now()
+	res, err := Run(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != TimedOut {
+		t.Fatalf("outcome = %s, want %s", res.Outcome, TimedOut)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("slow OnStart delayed timeout: %v", elapsed)
+	}
+	waitGone(t, res.PID, 2*time.Second)
+}
+
+func TestRunCancelableContextReachesOnStart(t *testing.T) {
+	spec := shSpec(t, `sleep 30`)
+	spec.Timeout = 100 * time.Millisecond
+	spec.GracePeriod = 100 * time.Millisecond
+	done := make(chan struct{})
+	var hookErr error
+	spec.OnStart = func(ctx context.Context, pid int, startID string) error {
+		<-ctx.Done()
+		hookErr = ctx.Err()
+		close(done)
+		return ctx.Err()
+	}
+	res, err := Run(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != TimedOut {
+		t.Fatalf("outcome = %s, want %s", res.Outcome, TimedOut)
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("OnStart never observed its context cancellation")
+	}
+	if !errors.Is(hookErr, context.DeadlineExceeded) {
+		t.Fatalf("OnStart context error = %v, want DeadlineExceeded", hookErr)
+	}
+	waitGone(t, res.PID, 2*time.Second)
+}
+
+func TestRunExitWinsOverSimultaneousCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	spec := shSpec(t, `exit 0`)
+	entered := make(chan int, 1)
+	release := make(chan struct{})
+	released := false
+	defer func() {
+		if !released {
+			close(release)
+		}
+	}()
+	spec.OnStart = func(hookCtx context.Context, pid int, startID string) error {
+		entered <- pid
+		<-release
+		return nil
+	}
+	type outcome struct {
+		res Result
+		err error
+	}
+	outcomes := make(chan outcome, 1)
+	go func() {
+		res, err := Run(ctx, spec)
+		outcomes <- outcome{res, err}
+	}()
+	var pid int
+	select {
+	case pid = <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("OnStart was not called")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		err := syscall.Kill(pid, 0)
+		if errors.Is(err, syscall.ESRCH) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("worker %d did not exit", pid)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	released = true
+	close(release)
+	select {
+	case got := <-outcomes:
+		if got.err != nil {
+			t.Fatal(got.err)
+		}
+		if got.res.Outcome != Exited || got.res.ExitCode != 0 {
+			t.Fatalf("outcome = %s, exit = %d; an observed exit must win over cancellation", got.res.Outcome, got.res.ExitCode)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return")
+	}
+}
+
 func TestRunOnStartErrorTerminates(t *testing.T) {
 	boom := errors.New("boom")
 	spec := shSpec(t, `sleep 30`)
 	spec.GracePeriod = 200 * time.Millisecond
 	var startedPID int
-	spec.OnStart = func(pid int, startID string) error {
+	spec.OnStart = func(ctx context.Context, pid int, startID string) error {
 		startedPID = pid
 		return boom
 	}
