@@ -19,7 +19,14 @@ func run(t *testing.T, args ...string) (int, Envelope, string) {
 	app.Root = root
 	code := app.Run(args)
 	var env Envelope
-	if stdout.Len() > 0 {
+	jsonOut := false
+	for _, arg := range args {
+		if arg == "--json" {
+			jsonOut = true
+			break
+		}
+	}
+	if jsonOut && stdout.Len() > 0 {
 		if err := json.Unmarshal(stdout.Bytes(), &env); err != nil {
 			t.Fatalf("stdout is not one JSON envelope: %v\n%s", err, stdout.String())
 		}

@@ -134,10 +134,13 @@ func (a *App) finish(jsonOut bool, result any, err error) int {
 			fmt.Fprintf(a.Stderr, "orch: encode output: %v\n", encodeErr)
 			return ExitFailed
 		}
-	} else if err != nil {
-		fmt.Fprintf(a.Stderr, "orch: %v\n", err)
-	} else if text, ok := result.(string); ok && text != "" {
-		fmt.Fprintln(a.Stdout, text)
+	} else {
+		if result != nil {
+			fmt.Fprint(a.Stdout, renderHuman(result))
+		}
+		if err != nil {
+			fmt.Fprintf(a.Stderr, "orch: %v\n", err)
+		}
 	}
 
 	return code
