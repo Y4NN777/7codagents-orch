@@ -40,8 +40,6 @@ func missionRun(open storeOpener, args []string) (any, error) {
 		return nil, usagef("mission run: --timeout must not be negative")
 	}
 	return withStore(open, func(st store.Store) (any, error) {
-		runCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
 		ctx := context.Background()
 
 		current, err := st.LoadMission(ctx, *id)
@@ -61,6 +59,12 @@ func missionRun(open storeOpener, args []string) (any, error) {
 			return nil, workspaceError(err)
 		}
 		discardWorkspace := func() { _ = ws.Remove() }
+
+		// Handle cancellation only once the copy exists: a signal during
+		// materialisation uses the default handler instead of starting a run
+		// that would immediately record a synthetic cancellation.
+		runCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
 
 		// Prepare the run metadata and stream files before opening the
 		// attempt, so a filesystem failure cannot leave the mission Running.
