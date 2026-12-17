@@ -31,12 +31,23 @@ func ValidatePaths(src, dest string) (string, string, error) {
 	if err != nil {
 		return "", "", fmt.Errorf("%w: %v", ErrInvalidSource, err)
 	}
+	srcInfo, err := os.Lstat(srcAbs)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: %v", ErrInvalidSource, err)
+	}
+	if srcInfo.Mode()&os.ModeSymlink != 0 {
+		return "", "", fmt.Errorf("%w: source root %s is a symlink", ErrInvalidSource, srcAbs)
+	}
 	info, err := os.Stat(srcAbs)
 	if err != nil {
 		return "", "", fmt.Errorf("%w: %v", ErrInvalidSource, err)
 	}
 	if !info.IsDir() {
 		return "", "", fmt.Errorf("%w: %s is not a directory", ErrInvalidSource, srcAbs)
+	}
+	srcReal, err := filepath.EvalSymlinks(srcAbs)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: %v", ErrInvalidSource, err)
 	}
 	destAbs, err := filepath.Abs(dest)
 	if err != nil {
@@ -47,10 +58,45 @@ func ValidatePaths(src, dest string) (string, string, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", "", fmt.Errorf("inspect destination: %w", err)
 	}
-	if within(srcAbs, destAbs) || within(destAbs, srcAbs) {
-		return "", "", fmt.Errorf("%w: %s and %s", ErrOverlappingPaths, srcAbs, destAbs)
+	destReal, err := resolveSymlinks(destAbs)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve destination: %w", err)
 	}
-	return srcAbs, destAbs, nil
+	if _, err := os.Lstat(destReal); err == nil {
+		return "", "", fmt.Errorf("%w: %s", ErrDestinationExists, destReal)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", "", fmt.Errorf("inspect destination: %w", err)
+	}
+	if within(srcReal, destReal) || within(destReal, srcReal) {
+		return "", "", fmt.Errorf("%w: %s and %s", ErrOverlappingPaths, srcReal, destReal)
+	}
+	return srcReal, destReal, nil
+}
+
+// resolveSymlinks resolves symlinks in the existing prefix of an absolute
+// path and reattaches its missing suffix, so a destination reached through a
+// symlinked parent is compared and created at its real location.
+func resolveSymlinks(path string) (string, error) {
+	cur := path
+	var missing []string
+	for {
+		resolved, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			for i := len(missing) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, missing[i])
+			}
+			return resolved, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", err
+		}
+		missing = append(missing, filepath.Base(cur))
+		cur = parent
+	}
 }
 
 // within reports whether child is parent or inside parent.
