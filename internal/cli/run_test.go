@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"os/exec"
@@ -341,5 +342,52 @@ func TestMissionRunAgainFromVerifying(t *testing.T) {
 	}
 	if got := resultMap(t, env)["attempts"].([]any); len(got) != 2 {
 		t.Fatalf("attempts = %+v", got)
+	}
+}
+
+func TestMissionRunCleansWorkspaceWhenBeginRunFails(t *testing.T) {
+	db := dbPath(t)
+	readyCLI(t, db, "M-001")
+	src := newSource(t)
+	sh := requireSh(t)
+	ws := filepath.Join(t.TempDir(), "workspace")
+
+	// A foreign active attempt makes BeginRun fail after the workspace has
+	// been materialised: the unique open-attempt index rejects the insert and
+	// the transaction rolls back.
+	raw, err := sql.Open("sqlite", db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if _, err := raw.Exec(
+		`INSERT INTO attempts(mission_id, attempt, run_id, workspace, argv_json, pid, pid_start,
+			outcome, exit_code, signal, reason, started_at, ended_at)
+		 VALUES ('M-001', 1, 'M-001-run-1', '/tmp/foreign', '["true"]', 0, '',
+			'', 0, 0, '', ?, '')`, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+
+	code, env := runDB(t, db, "mission", "run", "--id", "M-001", "--source", src, "--workspace", ws,
+		"--", sh, "-c", "true")
+	if code == ExitOK || env.OK {
+		t.Fatalf("run with conflicting active attempt succeeded: %+v", env)
+	}
+	if env.Error == nil || env.Error.Kind != "store" {
+		t.Fatalf("error = %+v", env.Error)
+	}
+	if _, err := os.Stat(ws); !os.IsNotExist(err) {
+		t.Fatalf("fresh workspace left behind after BeginRun failure: %v", err)
+	}
+	code, env = runDB(t, db, "mission", "show", "--id", "M-001")
+	if code != ExitOK || resultMap(t, env)["state"] != "Ready" || resultMap(t, env)["revision"] != float64(2) {
+		t.Fatalf("mission changed by failed BeginRun: %+v", env)
+	}
+	code, env = runDB(t, db, "mission", "events", "--id", "M-001")
+	if code != ExitOK {
+		t.Fatal("events failed")
+	}
+	if events := resultMap(t, env)["events"].([]any); len(events) != 2 {
+		t.Fatalf("failed BeginRun wrote events: %d", len(events))
 	}
 }

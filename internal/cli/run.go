@@ -40,8 +40,6 @@ func missionRun(open storeOpener, args []string) (any, error) {
 		return nil, usagef("mission run: --timeout must not be negative")
 	}
 	return withStore(open, func(st store.Store) (any, error) {
-		// SIGINT/SIGTERM cancel the supervised worker group. Store writes use a
-		// background context so the outcome can still be recorded after a signal.
 		runCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		ctx := context.Background()
@@ -62,18 +60,29 @@ func missionRun(open storeOpener, args []string) (any, error) {
 		if err != nil {
 			return nil, workspaceError(err)
 		}
+		discardWorkspace := func() { _ = ws.Remove() }
+
+		// Prepare the run metadata and stream files before opening the
+		// attempt, so a filesystem failure cannot leave the mission Running.
+		runDir := filepath.Join(ws.Root, ".orch")
+		stdoutPath := filepath.Join(runDir, "stdout.log")
+		stderrPath := filepath.Join(runDir, "stderr.log")
+		if err := prepareRunDir(runDir, stdoutPath, stderrPath); err != nil {
+			discardWorkspace()
+			return nil, failf("workspace", err)
+		}
+		if runCtx.Err() != nil {
+			discardWorkspace()
+			return nil, &codedError{code: ExitBlocked, kind: "worker_cancelled", err: errors.New("run cancelled before start")}
+		}
 
 		m, attempt, _, err := st.BeginRun(ctx, *id, current.Revision, ws.Root, argv, time.Now())
 		if err != nil {
+			// The attempt was never opened; do not leave a fresh workspace
+			// behind for a run that does not exist in the journal.
+			discardWorkspace()
 			return nil, storeError(err)
 		}
-
-		runDir := filepath.Join(ws.Root, ".orch")
-		if err := os.MkdirAll(runDir, 0o755); err != nil {
-			return nil, failf("workspace", err)
-		}
-		stdoutPath := filepath.Join(runDir, "stdout.log")
-		stderrPath := filepath.Join(runDir, "stderr.log")
 
 		spec := execution.Spec{
 			Argv:       argv,
@@ -97,13 +106,21 @@ func missionRun(open storeOpener, args []string) (any, error) {
 		} else {
 			outcome, ok := storeOutcome(res.Outcome)
 			if !ok {
-				return nil, failf("execution", fmt.Errorf("unknown outcome %q", res.Outcome))
-			}
-			runResult = store.RunResult{
-				Outcome:  outcome,
-				ExitCode: res.ExitCode,
-				Signal:   res.Signal,
-				Reason:   runReason(res, *timeout),
+				// Never return with an open attempt: close it as failed so the
+				// mission does not stay Running without a supervisor.
+				runErr = fmt.Errorf("execution returned unknown outcome %q", res.Outcome)
+				runResult = store.RunResult{
+					Outcome:  store.RunFailed,
+					ExitCode: -1,
+					Reason:   "worker could not run: " + runErr.Error(),
+				}
+			} else {
+				runResult = store.RunResult{
+					Outcome:  outcome,
+					ExitCode: res.ExitCode,
+					Signal:   res.Signal,
+					Reason:   runReason(res, *timeout),
+				}
 			}
 		}
 
@@ -126,6 +143,24 @@ func missionRun(open storeOpener, args []string) (any, error) {
 		}
 		return result, runExitError(finished)
 	})
+}
+
+// prepareRunDir creates the per-run metadata directory and verifies that both
+// stream logs can be opened before an attempt is recorded.
+func prepareRunDir(runDir, stdoutPath, stderrPath string) error {
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		return err
+	}
+	for _, path := range []string{stdoutPath, stderrPath} {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			return err
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func storeOutcome(o execution.Outcome) (store.RunOutcome, bool) {
