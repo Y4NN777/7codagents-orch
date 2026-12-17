@@ -316,6 +316,12 @@ func storeError(err error) error {
 		return &codedError{code: ExitBlocked, kind: "attempt_active", err: err}
 	case errors.Is(err, store.ErrAttemptUnverifiable):
 		return &codedError{code: ExitInconsistent, kind: "attempt_unverifiable", err: err}
+	case errors.Is(err, mission.ErrInvalidMission):
+		return &codedError{code: ExitUsage, kind: "invalid_mission", err: err}
+	case errors.Is(err, mission.ErrInvalidTask), errors.Is(err, mission.ErrInvalidDependency):
+		return &codedError{code: ExitUsage, kind: "invalid_task", err: err}
+	case errors.Is(err, mission.ErrInvalidTaskState):
+		return &codedError{code: ExitUsage, kind: "invalid_task_state", err: err}
 	case errors.Is(err, mission.ErrCycle),
 		errors.Is(err, mission.ErrMissingTask),
 		errors.Is(err, mission.ErrSelfDependency),

@@ -31,7 +31,7 @@
             "required": ["criterion_id", "statement"],
             "additionalProperties": false,
             "properties": {
-              "criterion_id": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$"},
+              "criterion_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},
               "statement": {"type": "string", "minLength": 1},
               "mandatory": {"type": "boolean", "default": true}
             }

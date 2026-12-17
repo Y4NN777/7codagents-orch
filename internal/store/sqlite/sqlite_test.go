@@ -367,3 +367,58 @@ func TestTaskRejections(t *testing.T) {
 		t.Fatalf("Running error = %v", err)
 	}
 }
+
+func TestCreateMissionBoundaryValidation(t *testing.T) {
+	db, _ := openTemp(t)
+	ctx := context.Background()
+	valid := newMission(t, "M-001")
+	cases := map[string]func(m *mission.Mission){
+		"empty id":      func(m *mission.Mission) { m.ID = "" },
+		"bad id":        func(m *mission.Mission) { m.ID = "-M" },
+		"bad state":     func(m *mission.Mission) { m.State = mission.Ready },
+		"revision 0":    func(m *mission.Mission) { m.Revision = 0 },
+		"revision 2":    func(m *mission.Mission) { m.Revision = 2 },
+		"schema":        func(m *mission.Mission) { m.SchemaVersion = "2" },
+		"empty goal":    func(m *mission.Mission) { m.Goal.Statement = "" },
+		"no criteria":   func(m *mission.Mission) { m.Goal.Criteria = nil },
+		"bad criterion": func(m *mission.Mission) { m.Goal.Criteria[0].ID = ".C" },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			m := valid
+			m.Goal.Criteria = append([]mission.Criterion(nil), valid.Goal.Criteria...)
+			mutate(&m)
+			if _, err := db.CreateMission(ctx, m); !errors.Is(err, mission.ErrInvalidMission) {
+				t.Fatalf("error = %v, want ErrInvalidMission", err)
+			}
+		})
+	}
+	if n := countRows(t, db, `SELECT COUNT(*) FROM missions`); n != 0 {
+		t.Fatalf("invalid missions stored: %d", n)
+	}
+	if n := countRows(t, db, `SELECT COUNT(*) FROM events`); n != 0 {
+		t.Fatalf("invalid missions wrote events: %d", n)
+	}
+}
+
+func TestAddTaskBoundaryErrorsAreTyped(t *testing.T) {
+	db, _ := openTemp(t)
+	ctx := context.Background()
+	create(t, db, "M-001")
+	if _, err := db.AddTask(ctx, "M-001", mission.Task{ID: "-T"}, nil, at); !errors.Is(err, mission.ErrInvalidTask) {
+		t.Fatalf("bad task id error = %v", err)
+	}
+	if _, err := db.AddTask(ctx, "M-001", mission.Task{ID: "T-0", State: "done"}, nil, at); !errors.Is(err, mission.ErrInvalidTaskState) {
+		t.Fatalf("bad task state error = %v", err)
+	}
+	if _, err := db.AddTask(ctx, "M-001", mission.Task{ID: "T-0"},
+		[]mission.Dependency{{TaskID: "T-1", PrerequisiteID: "T-0"}}, at); !errors.Is(err, mission.ErrInvalidDependency) {
+		t.Fatalf("mismatched dependency error = %v", err)
+	}
+	if n := countRows(t, db, `SELECT COUNT(*) FROM tasks`); n != 0 {
+		t.Fatalf("invalid task stored: %d", n)
+	}
+	if n := countRows(t, db, `SELECT COUNT(*) FROM events WHERE type = 'task.created'`); n != 0 {
+		t.Fatalf("invalid task wrote events: %d", n)
+	}
+}

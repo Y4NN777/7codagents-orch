@@ -191,6 +191,11 @@ func TestMissionDAGOverCLI(t *testing.T) {
 	if env.Error == nil || env.Error.Kind != "invalid_dag" {
 		t.Fatalf("error = %+v", env.Error)
 	}
+
+	code, env = runDB(t, db, "mission", "task", "add", "--id", "M-002", "--task", "-T")
+	if code != ExitUsage || env.Error == nil || env.Error.Kind != "invalid_task" {
+		t.Fatalf("invalid task id: exit = %d, env = %+v", code, env)
+	}
 }
 
 func TestMissionStateSurvivesProcessRestart(t *testing.T) {

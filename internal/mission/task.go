@@ -29,6 +29,9 @@ var (
 	ErrSelfDependency      = errors.New("task depends on itself")
 	ErrDuplicateTask       = errors.New("duplicate task")
 	ErrDuplicateDependency = errors.New("duplicate dependency")
+	ErrInvalidTask         = errors.New("invalid task")
+	ErrInvalidTaskState    = errors.New("invalid task state")
+	ErrInvalidDependency   = errors.New("invalid dependency")
 )
 
 // ValidateDAG checks that tasks and dependencies form a directed acyclic
@@ -37,7 +40,7 @@ func ValidateDAG(tasks []Task, deps []Dependency) ([]string, error) {
 	known := make(map[string]bool, len(tasks))
 	for _, task := range tasks {
 		if !ValidID(task.ID) {
-			return nil, fmt.Errorf("invalid task_id %q", task.ID)
+			return nil, fmt.Errorf("%w: invalid task_id %q", ErrInvalidTask, task.ID)
 		}
 		if known[task.ID] {
 			return nil, fmt.Errorf("%w: %q", ErrDuplicateTask, task.ID)

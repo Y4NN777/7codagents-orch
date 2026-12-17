@@ -145,6 +145,13 @@ type Event struct {
 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
+// ErrInvalidMission reports a mission that violates the domain contract.
+var ErrInvalidMission = errors.New("invalid mission")
+
+// IDPattern returns the canonical identifier pattern shared with the mission
+// schema; tests compare the schema against it.
+func IDPattern() string { return idPattern.String() }
+
 // ValidID reports whether id satisfies the mission/task identifier pattern.
 func ValidID(id string) bool { return idPattern.MatchString(id) }
 
@@ -176,7 +183,7 @@ func ValidateGoal(goal Goal) error {
 // New builds a Draft mission at revision 1.
 func New(id string, goal Goal, now time.Time) (Mission, error) {
 	if !ValidID(id) {
-		return Mission{}, fmt.Errorf("invalid mission_id %q", id)
+		return Mission{}, fmt.Errorf("%w: invalid mission_id %q", ErrInvalidMission, id)
 	}
 	if err := ValidateGoal(goal); err != nil {
 		return Mission{}, err

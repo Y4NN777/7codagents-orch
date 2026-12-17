@@ -284,8 +284,20 @@ func insertEvent(ctx context.Context, tx *sql.Tx, ev mission.Event) error {
 
 // CreateMission stores a new Draft mission and its creation event atomically.
 func (s *DB) CreateMission(ctx context.Context, m mission.Mission) (mission.Event, error) {
+	if !mission.ValidID(m.ID) {
+		return mission.Event{}, fmt.Errorf("%w: invalid mission_id %q", mission.ErrInvalidMission, m.ID)
+	}
+	if m.SchemaVersion != "1" {
+		return mission.Event{}, fmt.Errorf("%w: unsupported schema_version %q", mission.ErrInvalidMission, m.SchemaVersion)
+	}
+	if m.Revision != 1 {
+		return mission.Event{}, fmt.Errorf("%w: new mission revision must be 1, got %d", mission.ErrInvalidMission, m.Revision)
+	}
+	if m.State != mission.Draft {
+		return mission.Event{}, fmt.Errorf("%w: new mission must be Draft, got %q", mission.ErrInvalidMission, m.State)
+	}
 	if err := mission.ValidateGoal(m.Goal); err != nil {
-		return mission.Event{}, err
+		return mission.Event{}, fmt.Errorf("%w: %v", mission.ErrInvalidMission, err)
 	}
 	goalJSON, err := json.Marshal(m.Goal)
 	if err != nil {
@@ -416,10 +428,13 @@ func (s *DB) Transition(ctx context.Context, id string, expectRevision int64, to
 // unknown prerequisite, a self dependency or a cycle.
 func (s *DB) AddTask(ctx context.Context, missionID string, task mission.Task, deps []mission.Dependency, now time.Time) (mission.Event, error) {
 	if !mission.ValidID(task.ID) {
-		return mission.Event{}, fmt.Errorf("invalid task_id %q", task.ID)
+		return mission.Event{}, fmt.Errorf("%w: invalid task_id %q", mission.ErrInvalidTask, task.ID)
 	}
 	if task.State == "" {
 		task.State = "Pending"
+	}
+	if task.State != "Pending" {
+		return mission.Event{}, fmt.Errorf("%w: %q", mission.ErrInvalidTaskState, task.State)
 	}
 	var event mission.Event
 	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
@@ -444,7 +459,7 @@ func (s *DB) AddTask(ctx context.Context, missionID string, task mission.Task, d
 		}
 		for _, dep := range deps {
 			if dep.TaskID != task.ID {
-				return fmt.Errorf("%w: dependency target %q does not match task %q", mission.ErrMissingTask, dep.TaskID, task.ID)
+				return fmt.Errorf("%w: dependency target %q does not match task %q", mission.ErrInvalidDependency, dep.TaskID, task.ID)
 			}
 			if dep.PrerequisiteID == task.ID {
 				return fmt.Errorf("%w: %q", mission.ErrSelfDependency, task.ID)
