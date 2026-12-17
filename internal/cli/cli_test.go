@@ -166,6 +166,41 @@ func TestHumanOutputHasNoJSON(t *testing.T) {
 	}
 }
 
+func TestUnexpectedTrailingArgumentsAreUsage(t *testing.T) {
+	for name, args := range map[string][]string{
+		"version --json":        {"version", "--json"},
+		"version extra":         {"version", "extra"},
+		"doctor extra":          {"doctor", "extra"},
+		"host list extra":       {"host", "list", "extra"},
+		"host probe extra":      {"host", "probe", "extra"},
+		"simulate stray arg":    {"host", "simulate", "--mission", "M-001", "--assignment", "A-001", "extra"},
+		"simulate unknown flag": {"host", "simulate", "--mission", "M-001", "--assignment", "A-001", "--nope"},
+		"simulate empty argv":   {"host", "simulate", "--mission", "M-001", "--assignment", "A-001", "--"},
+	} {
+		code, env, _ := run(t, append([]string{"--json"}, args...)...)
+		if code != ExitUsage {
+			t.Errorf("%s: exit = %d, want %d", name, code, ExitUsage)
+		}
+		if env.Error == nil || env.Error.Kind != "usage" {
+			t.Errorf("%s: error = %+v", name, env.Error)
+		}
+	}
+}
+
+func TestSimulateRecordsArgvAfterSeparator(t *testing.T) {
+	code, env, _ := run(t, "--json", "host", "simulate", "--mission", "M-001",
+		"--assignment", "A-001", "--scenario=success", "--", "custom-agent", "--flag")
+	if code != ExitOK || !env.OK {
+		t.Fatalf("exit = %d, envelope = %+v", code, env)
+	}
+	events := env.Result.(map[string]any)["events"].([]any)
+	started := events[0].(map[string]any)["payload"].(map[string]any)
+	argv := started["argv"].([]any)
+	if len(argv) != 2 || argv[0] != "custom-agent" || argv[1] != "--flag" {
+		t.Fatalf("argv = %+v", argv)
+	}
+}
+
 func TestUsageErrorsDoNotCreateDatabase(t *testing.T) {
 	cases := map[string][]string{
 		"no mission subcommand":     {"mission"},

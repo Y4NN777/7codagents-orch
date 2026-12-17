@@ -152,8 +152,14 @@ func (a *App) dispatch(args []string) (any, error) {
 	}
 	switch args[0] {
 	case "version":
+		if len(args) > 1 {
+			return nil, usagef("version: unexpected argument %q", args[1])
+		}
 		return a.version()
 	case "doctor":
+		if len(args) > 1 {
+			return nil, usagef("doctor: unexpected argument %q", args[1])
+		}
 		return a.doctor()
 	case "host":
 		return a.host(args[1:])
@@ -224,8 +230,14 @@ func (a *App) host(args []string) (any, error) {
 	}
 	switch args[0] {
 	case "list":
+		if len(args) > 1 {
+			return nil, usagef("host list: unexpected argument %q", args[1])
+		}
 		return []host.Capabilities{a.Fake.Probe()}, nil
 	case "probe":
+		if len(args) > 1 {
+			return nil, usagef("host probe: unexpected argument %q", args[1])
+		}
 		return a.Fake.Probe(), nil
 	case "simulate":
 		return a.simulate(args[1:])
@@ -237,36 +249,42 @@ func (a *App) host(args []string) (any, error) {
 func (a *App) simulate(args []string) (any, error) {
 	scenario, mission, assignment, workspace := fake.ScenarioSuccess, "", "", ""
 	argv := []string{"fake-agent", "--noop"}
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--scenario":
-			if i+1 >= len(args) {
-				return nil, usagef("--scenario requires a value")
+	for len(args) > 0 {
+		arg := args[0]
+		if arg == "--" {
+			args = args[1:]
+			if len(args) == 0 {
+				return nil, usagef("host simulate: -- requires a simulated argv")
 			}
-			scenario = args[i+1]
-			i++
-		case "--mission":
-			if i+1 >= len(args) {
-				return nil, usagef("--mission requires a value")
-			}
-			mission = args[i+1]
-			i++
-		case "--assignment":
-			if i+1 >= len(args) {
-				return nil, usagef("--assignment requires a value")
-			}
-			assignment = args[i+1]
-			i++
-		case "--workspace":
-			if i+1 >= len(args) {
-				return nil, usagef("--workspace requires a value")
-			}
-			workspace = args[i+1]
-			i++
-		default:
-			argv = append(argv[:0], args[i:]...)
-			i = len(args)
+			argv = append([]string(nil), args...)
+			break
 		}
+		if !strings.HasPrefix(arg, "--") {
+			return nil, usagef("host simulate: unexpected argument %q (pass simulated argv after --)", arg)
+		}
+		name, value, hasValue := strings.Cut(arg, "=")
+		var target *string
+		switch name {
+		case "--scenario":
+			target = &scenario
+		case "--mission":
+			target = &mission
+		case "--assignment":
+			target = &assignment
+		case "--workspace":
+			target = &workspace
+		default:
+			return nil, usagef("host simulate: unknown flag %q", name)
+		}
+		if !hasValue {
+			if len(args) < 2 {
+				return nil, usagef("%s requires a value", name)
+			}
+			value = args[1]
+			args = args[1:]
+		}
+		*target = value
+		args = args[1:]
 	}
 
 	handle, events, err := a.Fake.Start(host.LaunchSpec{
