@@ -18,9 +18,10 @@ mission) can build on without rework:
 - CI, contribution, security and AI-provenance rules;
 - named responsibility directories that hold a README until a slice uses them.
 
-Explicit non-goals for now: SQLite store, supervisor, sandbox, real
-Claude/Codex adapters, policy engine, ontology, evaluations. They are described
-in `docs/` and must not be scaffolded empty.
+The socle itself does not implement a sandbox, real Claude/Codex adapters, a
+policy engine, ontology or evaluations. The SQLite store and the disposable
+workspace supervisor arrived in P0.2–P0.3 (ADR-013 to ADR-016); the remaining
+items are described in `docs/` and must not be scaffolded empty.
 
 ## Decisions
 
@@ -43,14 +44,15 @@ consumer exists), **provisional** (accepted for the socle, revisit with evidence
 | ADR-012 | Exit status is not evidence: a verification record must name commands, revision and observed output. | accepted | AGENTS.md work protocol 5; applies to AI output too. |
 | ADR-013 | A mission transition and its event commit in one transaction, guarded by an optimistic revision; a rejected write leaves no state or journal trace. Event sequences are per mission. | accepted | Makes FR01/FR13 restart and stale-write behavior testable; one local writer keeps ordering simple. |
 | ADR-014 | Tasks and their dependencies are stored with the mission; the graph is validated on insert and on demand, returning a deterministic topological order. | accepted | P0.2 acceptance needs FR03; workflow representation (ADR-004) stays open beyond this minimal graph. |
-| ADR-015 | A disposable workspace is a Git-initialised copy of an explicit source tree at an explicit path (`--source`, `--workspace`); it is kept after every outcome and never removed automatically. It is file coordination, not a sandbox: it does not isolate processes, network or credentials. A worker runs synchronously in its own process group with a minimal environment; timeout and SIGINT/SIGTERM terminate the group with SIGTERM, then SIGKILL after a grace period. Identity is `boot_id:starttime` from `/proc`; missing, mismatched or zombie processes are dead. Outcomes `exited`, `failed`, `timed_out`, `cancelled`, `signaled` map to `Verifying`, `Failed`, `Failed`, `Cancelled`, `Failed`; `lost` is only set by reconciliation and maps to `Interrupted`. Reconciliation refuses while the recorded process is alive, and the CLI exits 0 for a clean exit, 1 for failed/timed_out/signaled, 2 for usage, 3 for refusal/cancellation and 5 for lost/stale state. | accepted | Keeps P0.3 honest and testable without claiming isolation; the store owns its outcome type so persistence does not import process supervision. |
+| ADR-015 | A disposable workspace is a Git-initialised copy of an explicit source tree at an explicit path (`--source`, `--workspace`); it is kept after every recorded outcome (ADR-016 removes a fresh copy only when setup fails before an attempt exists). It is file coordination, not a sandbox: it does not isolate processes, network or credentials. A worker runs synchronously in its own process group with a minimal environment; timeout and SIGINT/SIGTERM terminate the group with SIGTERM, then SIGKILL after a grace period. Identity is `boot_id:starttime` from `/proc`; missing, mismatched or zombie processes are dead, and unreadable process state is unknown. Outcomes `exited`, `failed`, `timed_out`, `cancelled`, `signaled` map to `Verifying`, `Failed`, `Failed`, `Cancelled`, `Failed`; `lost` is only set by reconciliation and maps to `Interrupted`. Liveness checks and `--force` follow ADR-016; the CLI exits 0 for a clean exit, 1 for failed/timed_out/signaled, 2 for usage, 3 for refusal/cancellation and 5 for lost/unverifiable/stale state. | accepted | Keeps P0.3 honest and testable without claiming isolation; the store owns its outcome type so persistence does not import process supervision. |
 | ADR-016 | P0.3 audit hardening: Git baseline commands use a clean allowlisted environment; canonical paths reject symlinked roots and overlap; `.orch` and `.orch-workspace` are reserved; all copied files are force-added and modes are restored after umask; the workspace marker is verified before removal. The supervisor arms its timeout at spawn, passes a context to `OnStart`, signals the direct child as well as its group, bounds the post-SIGKILL wait, and cleans remaining group members after any exit. Liveness is tri-state (`alive`, `dead`, `unknown`); reconciliation refuses `alive` (exit 3) and `unknown` or an unrecorded PID (exit 5 `attempt_unverifiable`) unless `--force` is explicit, and never force-closes a live process. At most one attempt is active per mission: generic transitions are refused while an attempt is active, and `mission run` accepts any state with an edge to `Running` (`Ready`, `Verifying`). Results are validated for outcome/code/signal consistency and schema v3 enforces integrity. Human mode prints a minimal text rendering for every command; `--json` is unchanged. | accepted | Closes the concrete P0.1–P0.3 audit findings without claiming a sandbox, workload isolation or worker-output verification. |
 
 ## Evidence
 
 - `docs/verification/P0.1.md` — bootstrap evidence, SHAs, observed results,
   limits.
-- `scripts/check.sh` — gofmt, `go vet`, `go test`, build, `doctor`, shell
+- `docs/verification/P0.3-audit.md` — post-P0.3 audit hardening evidence.
+- `scripts/check.sh` — gofmt, `go vet`, `go test -race`, build, `doctor`, shell
   syntax, fixture acceptance and regression, AI index freshness.
 - `.github/workflows/check.yml` — runs the same script on push and pull
   request.
@@ -65,4 +67,5 @@ lives in the gstack state root, not in this repository.
 P0.2 is implemented and verified in `docs/verification/P0.2.md`: mission store,
 optimistic transitions, append-only event journal and DAG validation. ADR-004
 (workflow representation) remains open. P0.3 adds the disposable Git
-workspace, the supervisor, cancellation and crash reconciliation.
+workspace, the supervisor, cancellation and crash reconciliation; its audit
+hardening is verified in `docs/verification/P0.3-audit.md`.

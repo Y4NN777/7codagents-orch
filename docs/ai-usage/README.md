@@ -1,6 +1,6 @@
 # AI-use records, one file per record
 
-Add a record here as a new file, never by editing [`AI_USAGE.md`](../AI_USAGE.md)
+Add a record here as a new file, never by editing [`AI_USAGE.md`](../../AI_USAGE.md)
 or an existing record. Two pull requests then never touch the same lines.
 
 **File name:** `YYYY-MM-DD-short-slug.md`, lower case, digits and dashes only
@@ -8,7 +8,7 @@ or an existing record. Two pull requests then never touch the same lines.
 (this README, notes, drafts) are not records.
 
 **Content:** a `## Title` heading, then the YAML block defined in
-[`AI_USAGE.md`](../AI_USAGE.md) ("Required fields"), with at least `date` and
+[`AI_USAGE.md`](../../AI_USAGE.md) ("Required fields"), with at least `date` and
 `contributor` (GitHub login when available).
 
 **Closing:** the owner closes a record, never its own contributor. A later

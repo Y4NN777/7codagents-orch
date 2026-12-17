@@ -12,8 +12,8 @@ real credentials or private data.
 
 ## Current boundaries (honest status)
 
-- No sandbox or OS isolation is implemented or claimed. Git worktrees coordinate
-  changes; they are not a security boundary.
+- No sandbox or OS isolation is implemented or claimed. Disposable Git copies
+  coordinate files for one run; they are not a security boundary.
 - No real Claude/Codex host adapter is connected. The fake host executes nothing.
 - Policy enforcement, approvals and independent verification are not
   implemented (P0.5). Missing enforcement must block, not degrade silently.

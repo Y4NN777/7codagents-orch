@@ -27,7 +27,7 @@ internal/mission/         lifecycle states, transitions, goal and DAG rules
 internal/workspace/       disposable Git copy: validate, copy, baseline, safe remove
 internal/execution/       synchronous supervisor: streams, timeout, cancel, /proc identity
 internal/store/           durable state port and attempt/outcome types
-internal/store/sqlite/    SQLite adapter (pure-Go driver, ADR-001), schema v2
+internal/store/sqlite/    SQLite adapter (pure-Go driver, ADR-001), schema v3
 internal/host/            host port and normalized events
 internal/host/fake/       deterministic fake host (success/failure/crash/timeout)
 schemas/                  versioned JSON contracts (mission, event, receipt)
@@ -52,7 +52,7 @@ per [`SECURITY.md`](SECURITY.md).
 
 ```bash
 ./scripts/bootstrap.sh      # preflight toolchain and build var/bin/orch
-./scripts/check.sh          # gofmt, vet, tests, build, doctor, shell syntax, fixtures
+./scripts/check.sh          # gofmt, vet, race tests, build, doctor, shell syntax, fixtures
 ./var/bin/orch version
 ./var/bin/orch doctor
 ./var/bin/orch host list
@@ -75,30 +75,41 @@ per [`SECURITY.md`](SECURITY.md).
 ./var/bin/orch mission reconcile --id M-001 --attempt 1
 ```
 
-Add `--json` before the command for the machine envelope:
+By default commands print a minimal human text rendering on stdout. Add
+`--json` before the command for the machine envelope:
 
 ```json
 {"schema_version":"1","ok":true,"result":{}}
 ```
 
-stdout is machine output; diagnostics go to stderr. Exit codes: `0` success,
-`1` operation failed, `2` invalid usage/config, `3` blocked/approval required
-or worker cancelled / reconciliation refused while alive, `4` unsupported
-capability, `5` inconsistent/uncertain state, stale revision, or an attempt
-declared lost. A simulated fake-host scenario still exits `0` because the
-simulation succeeded; the run outcome is reported separately.
+In JSON mode stdout is one envelope and diagnostics go to stderr; in human
+mode diagnostics go to stderr and a failure that recorded a result (for example
+a failed run or a reconciled lost attempt) still prints that result on stdout.
+Unexpected trailing arguments are usage errors, including `version --json`
+(the global `--json` goes before the command). Exit codes: `0` success,
+`1` operation failed, `2` invalid usage/config, `3` blocked/approval required,
+an active attempt refusing a generic transition, worker cancelled or
+reconciliation refused while alive, `4` unsupported capability, `5`
+inconsistent/uncertain state, stale revision, unverifiable liveness or an
+attempt declared lost. A simulated fake-host scenario still exits `0` because
+the simulation succeeded; the run outcome is reported separately.
 
 `mission run` exits `0` on a clean worker exit (`Verifying`), `1` on
 `failed`/`timed_out`/`signaled`, and `3` when cancelled by SIGINT/SIGTERM
-(`Cancelled`). `mission reconcile` exits `3` if the recorded worker is still
-alive, and `5` after it marks the attempt `lost` and the mission `Interrupted`.
+(`Cancelled`). `mission reconcile` exits `3` if the recorded worker is alive,
+`5` without writing if liveness is unknown (`attempt_unverifiable`) and
+`--force` was not given, and `5` after it marks the attempt `lost` and the
+mission `Interrupted`.
 
 ## Fake host scenarios
 
 `success`, `failure`, `crash`, `timeout`. The adapter reports `resume` as
 `unsupported` and returns a typed error, rather than pretending a safe resume.
 Timestamps and sequences are deterministic, so tests compare exact values.
-The fake host executes nothing: it returns normalized events only.
+The fake host executes nothing: it returns normalized events only. After the
+`host simulate` flags, `--` may introduce a simulated argv (recorded in
+`run.started`, never executed); stray arguments or unknown flags are usage
+errors.
 
 ## Fixture repository
 
@@ -106,7 +117,9 @@ The fake host executes nothing: it returns normalized events only.
 prewritten acceptance checks (`tests/acceptance.sh`) and an unrelated
 regression check (`tests/regression.sh`). `mission run` copies and
 `git init`s a disposable instance when given it as `--source`; the copy is
-kept after every outcome for inspection and is removed manually.
+kept after every recorded outcome for inspection and is removed manually. A
+fresh copy is removed only when preparation or `BeginRun` fails before an
+attempt is recorded.
 
 ## Mission state
 
@@ -117,32 +130,40 @@ Failed, Cancelled}`, with the documented returns. Entering `Interrupted`,
 `mission.transitioned` event commit together; `--expect` is an optimistic
 revision check and a stale write exits `5` without touching state or journal.
 Task dependencies must form a DAG, validated when a task is added and by
-`mission dag`.
+`mission dag`. While an attempt is active, a generic transition is refused
+without writing (`attempt_active`, exit `3`); only run completion or
+reconciliation may close that attempt.
 
 ## Workspace, supervision and reconciliation
 
 `mission run --id ID --source SRC --workspace DEST [--timeout D] -- ARGV...`
-requires a `Ready` mission and an explicit destination that does not exist.
-It copies `SRC` to `DEST`, initialises a Git baseline commit, moves the mission
-`Ready → Running`, opens the next attempt (`run_id`, `attempt`), and runs the
-command synchronously in `DEST` with its stdout/stderr captured under
-`DEST/.orch/`. The workspace is kept after every outcome; it is file
-coordination, **not a sandbox**. A clean exit moves the mission to `Verifying`
-(a state, not a pass); failure, timeout and signals move it to `Failed`;
+accepts a mission in `Ready` or `Verifying` and an explicit destination that
+does not exist. It copies `SRC` to `DEST`, initialises a Git baseline commit,
+prepares `DEST/.orch/`, moves the mission to `Running`, opens the next attempt
+(`run_id`, `attempt`), and runs the command synchronously in `DEST` with its
+stdout/stderr captured under `DEST/.orch/`. The copy is file coordination,
+**not a sandbox**. Once an attempt is recorded, the workspace is kept after
+every outcome; if preparation or `BeginRun` fails, the fresh copy is removed
+and no attempt is recorded. A clean exit moves the mission to `Verifying` (a
+state, not a pass); failure, timeout and signals move it to `Failed`;
 SIGINT/SIGTERM cancellation moves it to `Cancelled`. Timeout and cancellation
-send SIGTERM to the worker's process group, wait the grace period, then
-SIGKILL, and kill stragglers left in the group. The attempt records the
-worker's PID and its `boot_id:starttime` identity from `/proc`; a missing,
-mismatched or zombie process is considered dead.
+send SIGTERM to the worker's process group and the direct child, wait the
+grace period, then SIGKILL, and kill stragglers left in the group. The attempt
+records the worker's PID and its `boot_id:starttime` identity from `/proc`; a
+missing, mismatched or zombie process is considered dead, while unreadable
+process state is unknown.
 
 `mission attempts --id ID` lists the mission's attempts; `--active` lists
-open attempts across missions. `mission reconcile --id ID --attempt N`
-refuses while the recorded process is alive (`attempt_alive`, exit `3`), and
-otherwise marks the attempt `lost`, moves the mission to `Interrupted`, emits
-`run.reconciled` with `run_id` and `attempt`, and exits `5`. The journal
-carries `run.started`, `run.terminated` and `run.reconciled`; schema v2 adds
-the attempts table and `run_id`/`attempt` event columns, migrating v1
-databases in place.
+open attempts across missions. `mission reconcile --id ID --attempt N` checks
+recorded liveness: a live process is always refused without writing
+(`attempt_alive`, exit `3`), even with `--force`; a dead process is marked
+`lost`, moves the mission to `Interrupted`, emits `run.reconciled` with
+`run_id`, `attempt`, `liveness` and `forced`, and exits `5`; unknown liveness
+(including an unrecorded PID) is refused without writing (`attempt_unverifiable`,
+exit `5`) unless `--force` is passed, which still refuses a live process. The
+journal carries `run.started`, `run.terminated` and `run.reconciled`; schema v3
+adds attempt integrity constraints and one active attempt per mission, and
+migrates v1 and v2 databases in place.
 
 ## Non-goals in this increment
 
@@ -152,7 +173,9 @@ databases in place.
   verifier receipts; `Verifying` is a state, not a pass (P0.5).
 - No sandbox claim: workspaces are Git copies for file coordination and do not
   isolate processes, network or credentials.
-- No automatic workspace deletion; keeping the copy preserves the trace.
+- No automatic workspace deletion after a recorded outcome and no cleanup
+  command; keeping the copy preserves the trace. Only a copy whose setup failed
+  before an attempt existed is removed.
 - No parallel tasks, publication, push, merge or deployment.
 
 ## AI use and provenance
@@ -161,8 +184,8 @@ Material AI assistance is disclosed per [`AI_USAGE.md`](AI_USAGE.md): level 1
 in the pull request, or level 2 as a dated record under
 [`docs/ai-usage/`](docs/ai-usage/). `scripts/ai-usage.sh` regenerates the record
 index and `scripts/check.sh` fails when it is stale. AI output is an untrusted
-proposal: only observed commands and evidence support a claim. The first record
-covers the P0.1 bootstrap.
+proposal: only observed commands and evidence support a claim. Records cover
+the foundation, P0.1–P0.3 and the P0.3 audit hardening.
 
 ## License
 
