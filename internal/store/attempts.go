@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
@@ -82,4 +83,40 @@ type RunResult struct {
 	ExitCode int
 	Signal   int
 	Reason   string
+}
+
+// Validate checks that a result can finish a run and that its outcome, exit
+// code and signal agree. RunLost is reserved for ReconcileAttempt.
+func (r RunResult) Validate() error {
+	if !r.Outcome.Valid() || r.Outcome == RunLost {
+		return fmt.Errorf("%w: outcome %q cannot finish a run", ErrInvalidRun, r.Outcome)
+	}
+	if r.ExitCode < -1 || r.ExitCode > 255 {
+		return fmt.Errorf("%w: exit code %d out of range", ErrInvalidRun, r.ExitCode)
+	}
+	if r.Signal < 0 || r.Signal > 64 {
+		return fmt.Errorf("%w: signal %d out of range", ErrInvalidRun, r.Signal)
+	}
+	if r.Signal > 0 && r.ExitCode != -1 {
+		return fmt.Errorf("%w: signaled result must use exit code -1", ErrInvalidRun)
+	}
+	switch r.Outcome {
+	case RunExited:
+		if r.ExitCode != 0 || r.Signal != 0 {
+			return fmt.Errorf("%w: exited result requires code 0 and no signal", ErrInvalidRun)
+		}
+	case RunFailed:
+		if r.Signal != 0 || r.ExitCode == 0 {
+			return fmt.Errorf("%w: failed result requires a non-zero code and no signal", ErrInvalidRun)
+		}
+	case RunSignaled:
+		if r.Signal == 0 {
+			return fmt.Errorf("%w: signaled result requires a signal", ErrInvalidRun)
+		}
+	case RunTimedOut, RunCancelled:
+		if r.Signal == 0 && r.ExitCode < 0 {
+			return fmt.Errorf("%w: %s result requires a signal or an exit code", ErrInvalidRun, r.Outcome)
+		}
+	}
+	return nil
 }

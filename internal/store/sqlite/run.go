@@ -221,8 +221,8 @@ func scanAttempt(row rowScanner) (store.Attempt, error) {
 // refused without writing anything. RunLost is not accepted here: only
 // reconciliation can declare a worker lost.
 func (s *DB) FinishRun(ctx context.Context, missionID, runID string, result store.RunResult, now time.Time) (mission.Mission, store.Attempt, mission.Event, error) {
-	if !result.Outcome.Valid() || result.Outcome == store.RunLost {
-		return mission.Mission{}, store.Attempt{}, mission.Event{}, fmt.Errorf("%w: outcome %q cannot finish a run", store.ErrInvalidRun, result.Outcome)
+	if err := result.Validate(); err != nil {
+		return mission.Mission{}, store.Attempt{}, mission.Event{}, err
 	}
 	target, ok := store.MissionStateFor(result.Outcome)
 	if !ok {

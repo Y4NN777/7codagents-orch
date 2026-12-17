@@ -243,7 +243,10 @@ func TestFinishRunOutcomes(t *testing.T) {
 		wantReason string
 	}{
 		{"failed", store.RunResult{Outcome: store.RunFailed, ExitCode: 7}, mission.Failed, ""},
+		{"failed to start", store.RunResult{Outcome: store.RunFailed, ExitCode: -1}, mission.Failed, ""},
 		{"timed out", store.RunResult{Outcome: store.RunTimedOut, ExitCode: -1, Signal: 15}, mission.Failed, ""},
+		{"timed out after clean exit", store.RunResult{Outcome: store.RunTimedOut, ExitCode: 0}, mission.Failed, ""},
+		{"cancelled before start", store.RunResult{Outcome: store.RunCancelled, ExitCode: 0}, mission.Cancelled, ""},
 		{"signaled", store.RunResult{Outcome: store.RunSignaled, ExitCode: -1, Signal: 9}, mission.Failed, ""},
 		{"cancelled with reason", store.RunResult{Outcome: store.RunCancelled, ExitCode: -1, Signal: 15, Reason: "interrupted by user"}, mission.Cancelled, "interrupted by user"},
 	}
@@ -293,6 +296,25 @@ func TestFinishRunRefusalsLeaveNoTrace(t *testing.T) {
 	}
 	if _, _, _, err := db.FinishRun(ctx, "M-001", attempt.RunID, store.RunResult{Outcome: "bogus"}, at); !errors.Is(err, store.ErrInvalidRun) {
 		t.Fatalf("unknown outcome error = %v", err)
+	}
+	invalid := []store.RunResult{
+		{Outcome: store.RunExited, ExitCode: 1},
+		{Outcome: store.RunExited, ExitCode: -1, Signal: 9},
+		{Outcome: store.RunFailed, ExitCode: 0},
+		{Outcome: store.RunFailed, ExitCode: -1, Signal: 9},
+		{Outcome: store.RunSignaled, ExitCode: -1},
+		{Outcome: store.RunSignaled, ExitCode: 1, Signal: 9},
+		{Outcome: store.RunTimedOut, ExitCode: -1},
+		{Outcome: store.RunCancelled, ExitCode: -1},
+		{Outcome: store.RunFailed, ExitCode: -2},
+		{Outcome: store.RunFailed, ExitCode: 256},
+		{Outcome: store.RunFailed, ExitCode: -1, Signal: -1},
+		{Outcome: store.RunFailed, ExitCode: -1, Signal: 65},
+	}
+	for _, result := range invalid {
+		if _, _, _, err := db.FinishRun(ctx, "M-001", attempt.RunID, result, at); !errors.Is(err, store.ErrInvalidRun) {
+			t.Fatalf("invalid result %+v error = %v", result, err)
+		}
 	}
 	if _, _, _, err := db.FinishRun(ctx, "M-001", "M-001-run-9", store.RunResult{Outcome: store.RunExited}, at); !errors.Is(err, store.ErrAttemptNotFound) {
 		t.Fatalf("unknown run error = %v", err)
