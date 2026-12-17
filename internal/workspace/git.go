@@ -79,14 +79,36 @@ func git(dir string, args ...string) error {
 func gitOutput(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
-		"GIT_AUTHOR_DATE=2000-01-01T00:00:00Z",
-		"GIT_COMMITTER_DATE=2000-01-01T00:00:00Z",
-		"GIT_TERMINAL_PROMPT=0",
-	)
+	cmd.Env = gitEnv()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("%w: git %s: %v: %s", ErrGitBaseline, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return string(out), nil
+}
+
+// gitEnv builds a clean environment for baseline commands. Inherited GIT_*
+// variables could redirect the repository, index or configuration to an
+// unrelated checkout, so none are passed through.
+func gitEnv() []string {
+	path := os.Getenv("PATH")
+	if path == "" {
+		path = "/usr/local/bin:/usr/bin:/bin"
+	}
+	tmp := os.Getenv("TMPDIR")
+	if tmp == "" {
+		tmp = os.TempDir()
+	}
+	return []string{
+		"PATH=" + path,
+		"HOME=/nonexistent",
+		"XDG_CONFIG_HOME=/nonexistent",
+		"TMPDIR=" + tmp,
+		"LANG=C",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_AUTHOR_DATE=2000-01-01T00:00:00Z",
+		"GIT_COMMITTER_DATE=2000-01-01T00:00:00Z",
+	}
 }
