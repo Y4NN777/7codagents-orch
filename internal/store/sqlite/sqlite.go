@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,7 +38,22 @@ func Open(path string) (*DB, error) {
 			return nil, fmt.Errorf("create state directory: %w", err)
 		}
 	}
-	db, err := sql.Open("sqlite", path)
+	// Pragmas travel in the DSN so every pooled connection, including one
+	// reopened after a transient close, gets busy_timeout, foreign keys and
+	// the write-ahead journal. busy_timeout is applied first by the driver and
+	// _txlock=immediate makes every transaction acquire the write lock up
+	// front, so concurrent openers serialize cleanly during migration.
+	params := url.Values{}
+	for _, pragma := range []string{
+		"busy_timeout(5000)",
+		"journal_mode(WAL)",
+		"synchronous(FULL)",
+		"foreign_keys(ON)",
+	} {
+		params.Add("_pragma", pragma)
+	}
+	params.Set("_txlock", "immediate")
+	db, err := sql.Open("sqlite", path+"?"+params.Encode())
 	if err != nil {
 		return nil, err
 	}
@@ -46,18 +62,6 @@ func Open(path string) (*DB, error) {
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 
-	pragmas := []string{
-		"PRAGMA journal_mode=WAL",
-		"PRAGMA synchronous=FULL",
-		"PRAGMA foreign_keys=ON",
-		"PRAGMA busy_timeout=5000",
-	}
-	for _, pragma := range pragmas {
-		if _, err := db.Exec(pragma); err != nil {
-			db.Close()
-			return nil, fmt.Errorf("%s: %w", pragma, err)
-		}
-	}
 	if err := migrate(db); err != nil {
 		db.Close()
 		return nil, err
@@ -188,40 +192,56 @@ var migrations = []migration{
 	},
 }
 
+// migrate applies missing schema steps, one transaction per step. Each step
+// begins with BEGIN IMMEDIATE (via the DSN) and re-reads user_version inside
+// the transaction, so concurrent Open calls on the same file serialize and a
+// late opener sees the work already done instead of replaying it.
 func migrate(db *sql.DB) error {
-	var version int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
-		return err
-	}
-	if version > schemaVersion {
-		return fmt.Errorf("state schema version %d is newer than supported %d", version, schemaVersion)
-	}
-	for _, m := range migrations {
-		if m.version <= version {
-			continue
-		}
-		if err := applyMigration(db, m); err != nil {
-			return fmt.Errorf("migrate to schema v%d: %w", m.version, err)
-		}
-	}
-	return nil
-}
-
-func applyMigration(db *sql.DB, m migration) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, stmt := range m.stmts {
-		if _, err := tx.Exec(stmt); err != nil {
+	for {
+		tx, err := db.Begin()
+		if err != nil {
 			return err
 		}
+		var version int
+		if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if version > schemaVersion {
+			tx.Rollback()
+			return fmt.Errorf("state schema version %d is newer than supported %d", version, schemaVersion)
+		}
+		if version == schemaVersion {
+			if err := tx.Commit(); err != nil {
+				return err
+			}
+			return nil
+		}
+		var next *migration
+		for i := range migrations {
+			if migrations[i].version == version+1 {
+				next = &migrations[i]
+				break
+			}
+		}
+		if next == nil {
+			tx.Rollback()
+			return fmt.Errorf("no migration from schema version %d", version)
+		}
+		for _, stmt := range next.stmts {
+			if _, err := tx.Exec(stmt); err != nil {
+				tx.Rollback()
+				return fmt.Errorf("migrate to schema v%d: %w", next.version, err)
+			}
+		}
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version=%d", next.version)); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("migrate to schema v%d: %w", next.version, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("migrate to schema v%d: %w", next.version, err)
+		}
 	}
-	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version=%d", m.version)); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 // Close releases the database.
