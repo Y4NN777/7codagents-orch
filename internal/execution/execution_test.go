@@ -16,14 +16,16 @@ func TestSpecValidate(t *testing.T) {
 	}
 
 	cases := map[string]Spec{
-		"empty argv":       {Dir: dir, StdoutPath: stdout, StderrPath: stderr},
-		"blank argv":       {Argv: []string{" "}, Dir: dir, StdoutPath: stdout, StderrPath: stderr},
-		"empty dir":        {Argv: []string{"true"}, StdoutPath: stdout, StderrPath: stderr},
-		"missing dir":      {Argv: []string{"true"}, Dir: filepath.Join(dir, "nope"), StdoutPath: stdout, StderrPath: stderr},
-		"negative timeout": {Argv: []string{"true"}, Dir: dir, Timeout: -1, StdoutPath: stdout, StderrPath: stderr},
-		"missing stdout":   {Argv: []string{"true"}, Dir: dir, StderrPath: stderr},
-		"missing stderr":   {Argv: []string{"true"}, Dir: dir, StdoutPath: stdout},
-		"negative grace":   {Argv: []string{"true"}, Dir: dir, GracePeriod: -1, StdoutPath: stdout, StderrPath: stderr},
+		"empty argv":        {Dir: dir, StdoutPath: stdout, StderrPath: stderr},
+		"blank argv":        {Argv: []string{" "}, Dir: dir, StdoutPath: stdout, StderrPath: stderr},
+		"empty dir":         {Argv: []string{"true"}, StdoutPath: stdout, StderrPath: stderr},
+		"missing dir":       {Argv: []string{"true"}, Dir: filepath.Join(dir, "nope"), StdoutPath: stdout, StderrPath: stderr},
+		"negative timeout":  {Argv: []string{"true"}, Dir: dir, Timeout: -1, StdoutPath: stdout, StderrPath: stderr},
+		"missing stdout":    {Argv: []string{"true"}, Dir: dir, StderrPath: stderr},
+		"missing stderr":    {Argv: []string{"true"}, Dir: dir, StdoutPath: stdout},
+		"same log path":     {Argv: []string{"true"}, Dir: dir, StdoutPath: stdout, StderrPath: stdout},
+		"same cleaned path": {Argv: []string{"true"}, Dir: dir, StdoutPath: stdout, StderrPath: filepath.Join(dir, ".", "out.log")},
+		"negative grace":    {Argv: []string{"true"}, Dir: dir, GracePeriod: -1, StdoutPath: stdout, StderrPath: stderr},
 	}
 	for name, spec := range cases {
 		t.Run(name, func(t *testing.T) {

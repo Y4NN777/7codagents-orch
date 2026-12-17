@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -73,6 +74,17 @@ func (s Spec) Validate() error {
 	}
 	if strings.TrimSpace(s.StdoutPath) == "" || strings.TrimSpace(s.StderrPath) == "" {
 		return fmt.Errorf("%w: stdout and stderr paths are required", ErrInvalidSpec)
+	}
+	stdoutAbs, err := filepath.Abs(s.StdoutPath)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidSpec, err)
+	}
+	stderrAbs, err := filepath.Abs(s.StderrPath)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidSpec, err)
+	}
+	if stdoutAbs == stderrAbs {
+		return fmt.Errorf("%w: stdout and stderr must use different paths", ErrInvalidSpec)
 	}
 	if s.GracePeriod < 0 {
 		return fmt.Errorf("%w: negative grace period", ErrInvalidSpec)
