@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Independent verification for the current increment. Runs formatting, vet,
-# tests, build, schema doctor, shell syntax and the fixture checks.
+# tests, build, schema doctor, shell syntax, fixture checks and smoke scripts.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -45,6 +45,12 @@ if tests/mission-smoke.sh; then
   note "mission smoke ok"
 else
   bad "mission smoke"
+fi
+
+if tests/run-smoke.sh; then
+  note "run smoke ok"
+else
+  bad "run smoke"
 fi
 
 if tests/fixtures/feature-repo/tests/acceptance.sh; then
