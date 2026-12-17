@@ -13,6 +13,7 @@ import (
 var (
 	ErrSymlink         = errors.New("symlink in source tree")
 	ErrUnsupportedFile = errors.New("unsupported file type in source tree")
+	ErrReservedName    = errors.New("reserved name in source tree")
 )
 
 // CopyTree copies src into a new dest. Directory modes are normalised to 0755,
@@ -37,6 +38,9 @@ func CopyTree(src, dest string) error {
 		}
 		if rel == "." {
 			return nil
+		}
+		if rel == ".orch" || rel == MarkerName {
+			return fmt.Errorf("%w: %w: %s", ErrInvalidSource, ErrReservedName, rel)
 		}
 		if entry.IsDir() && entry.Name() == ".git" {
 			return fs.SkipDir

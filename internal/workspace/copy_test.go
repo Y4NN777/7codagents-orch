@@ -49,6 +49,50 @@ func TestCopyTreePreservesContentAndModes(t *testing.T) {
 	}
 }
 
+func TestCopyTreeRejectsReservedRootNames(t *testing.T) {
+	for _, name := range []string{".orch", MarkerName} {
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			src := filepath.Join(base, "source")
+			if err := os.MkdirAll(filepath.Join(src, "sub"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(src, "sub", name), []byte("nested is allowed"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(src, name), []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			dest := filepath.Join(base, "dest")
+			err := CopyTree(src, dest)
+			if !errors.Is(err, ErrReservedName) || !errors.Is(err, ErrInvalidSource) {
+				t.Fatalf("error = %v, want ErrReservedName and ErrInvalidSource", err)
+			}
+			if _, statErr := os.Stat(dest); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("partial destination left behind: %v", statErr)
+			}
+		})
+	}
+}
+
+func TestCopyTreeAllowsNestedReservedNames(t *testing.T) {
+	base := t.TempDir()
+	src := filepath.Join(base, "source")
+	if err := os.MkdirAll(filepath.Join(src, "sub", ".orch"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "sub", ".orch", "data"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(base, "dest")
+	if err := CopyTree(src, dest); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dest, "sub", ".orch", "data")); err != nil || string(data) != "ok" {
+		t.Fatalf("nested reserved name not copied: %q, %v", data, err)
+	}
+}
+
 func TestCopyTreeRejectsSymlinkAndCleansUp(t *testing.T) {
 	base := t.TempDir()
 	src := filepath.Join(base, "source")
