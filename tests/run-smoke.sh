@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Independent P0.3 acceptance: disposable workspace, supervised run, timeout,
-# SIGINT cancellation, attempts and worker-loss reconciliation through the CLI.
+# SIGINT/SIGTERM cancellation, attempts and worker-loss reconciliation through
+# the CLI.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -12,15 +13,22 @@ fi
 fixture=$root/tests/fixtures/feature-repo
 work=$(mktemp -d "${TMPDIR:-/tmp}/orch-run.XXXXXX")
 db=$work/state.db
-extra_pids=()
+tracked_pids=()
 cleanup() {
   local pid
-  for pid in "${extra_pids[@]:-}"; do
-    [[ -n $pid ]] && kill -KILL "$pid" 2>/dev/null || true
-  done
+  if (( ${#tracked_pids[@]} )); then
+    for pid in "${tracked_pids[@]}"; do
+      [[ -n $pid ]] && kill -KILL "$pid" 2>/dev/null || true
+    done
+    for pid in "${tracked_pids[@]}"; do
+      [[ -n $pid ]] && wait "$pid" 2>/dev/null || true
+    done
+  fi
   rm -rf -- "$work"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 fail() { printf 'run smoke: FAIL: %s\n' "$*" >&2; exit 1; }
 orch() { "$bin" --json --db "$db" "$@"; }
@@ -50,10 +58,17 @@ has() { # has TEXT -- needle...
 first_number() { # first_number FIELD JSON
   printf '%s' "$2" | grep -oE "\"$1\": [0-9]+" | head -1 | grep -oE '[0-9]+' || true
 }
-wait_gone() { # wait_gone PID
-  local deadline=$(( $(date +%s) + 10 ))
-  while (( $(date +%s) < deadline )); do
-    if ! kill -0 "$1" 2>/dev/null; then return 0; fi
+wait_gone() { # wait_gone PID -- also accepts an unreaped zombie as gone
+  local pid=$1 deadline=$(( SECONDS + 10 )) stat state
+  while (( SECONDS < deadline )); do
+    if ! kill -0 "$pid" 2>/dev/null; then return 0; fi
+    if [[ -r /proc/$pid/stat ]] && read -r stat <"/proc/$pid/stat" 2>/dev/null; then
+      # Field 3 (state) follows the parenthesised command name, which may
+      # itself contain spaces or parentheses, so strip through the last ") ".
+      stat=${stat##*) }
+      state=${stat%% *}
+      if [[ $state == Z ]]; then return 0; fi
+    fi
     sleep 0.05
   done
   return 1
@@ -61,6 +76,47 @@ wait_gone() { # wait_gone PID
 ready() { # ready ID
   expect 0 mission create --id "$1" --goal "run smoke" --criterion "C-1:fixture acceptance"
   expect 0 mission transition --id "$1" --to Ready --expect 1
+}
+
+cancel_case() { # cancel_case SIGNAL ID -- TERM or INT cancels the worker group
+  local signal=$1 id=$2 ws=$work/ws-cancel-$2
+  ready "$id"
+  if [[ $signal == INT ]]; then
+    # Non-interactive Bash starts background jobs with SIGINT ignored; reset
+    # the disposition before exec so orch gets a catchable SIGINT.
+    env --default-signal=SIGINT "$bin" --json --db "$db" mission run --id "$id" \
+      --source "$fixture" --workspace "$ws" -- \
+      sh -c 'sleep 30 & echo $! > child.pid; wait' >"$work/cancel-$id.out" 2>&1 &
+  else
+    "$bin" --json --db "$db" mission run --id "$id" --source "$fixture" --workspace "$ws" -- \
+      sh -c 'sleep 30 & echo $! > child.pid; wait' >"$work/cancel-$id.out" 2>&1 &
+  fi
+  local supervisor=$!
+  tracked_pids+=("$supervisor")
+  local deadline=$(( SECONDS + 10 )) worker_pid=
+  while (( SECONDS < deadline )); do
+    worker_pid=$(first_number pid "$("$bin" --json --db "$db" mission attempts --id "$id" 2>/dev/null || true)")
+    if [[ -n $worker_pid && $worker_pid != 0 && -s $ws/child.pid ]]; then break; fi
+    sleep 0.05
+  done
+  [[ -n $worker_pid && $worker_pid != 0 ]] || fail "$id attempt never recorded its pid"
+  local child_pid
+  child_pid=$(cat "$ws/child.pid" 2>/dev/null || true)
+  [[ -n $child_pid ]] || fail "$id worker never started a grandchild"
+  tracked_pids+=("$worker_pid" "$child_pid")
+  kill -"$signal" "$supervisor"
+  local status
+  set +e
+  wait "$supervisor"
+  status=$?
+  set -e
+  (( status == 3 )) || fail "$id run exit $status want 3: $(cat "$work/cancel-$id.out")"
+  local out
+  out=$(cat "$work/cancel-$id.out")
+  has "$out" '"outcome": "cancelled"' '"state": "Cancelled"' '"kind": "worker_cancelled"'
+  wait_gone "$worker_pid" || fail "$id worker still alive after cancellation"
+  wait_gone "$child_pid" || fail "$id grandchild still alive after cancellation"
+  [[ -d $ws/.git ]] || fail "$id cancelled workspace not kept"
 }
 
 # 1. Clean exit: workspace, Git baseline, captured stream, Verifying, exit 0.
@@ -102,35 +158,9 @@ has "$OUT" '"outcome": "timed_out"' '"state": "Failed"' \
 (( SECONDS - start < 5 )) || fail "timeout run took $((SECONDS - start))s"
 [[ -d $ws_timeout/.git ]] || fail "timed-out workspace not kept"
 
-# 4. SIGINT cancels the whole process group, mission Cancelled, exit 3.
-ready M-CANCEL
-ws_cancel=$work/ws-cancel
-"$bin" --json --db "$db" mission run --id M-CANCEL --source "$fixture" --workspace "$ws_cancel" -- \
-  sh -c 'sleep 30 & echo $! > child.pid; wait' >"$work/cancel.out" 2>&1 &
-cancel_pid=$!
-deadline=$(( $(date +%s) + 10 ))
-worker_pid=
-while (( $(date +%s) < deadline )); do
-  worker_pid=$(first_number pid "$("$bin" --json --db "$db" mission attempts --id M-CANCEL 2>/dev/null || true)")
-  if [[ -n $worker_pid && $worker_pid != 0 && -s $ws_cancel/child.pid ]]; then break; fi
-  sleep 0.05
-done
-[[ -n $worker_pid && $worker_pid != 0 ]] || fail "cancelled attempt never recorded its pid"
-child_pid=$(cat "$ws_cancel/child.pid")
-[[ -n $child_pid ]] || fail "worker never started a grandchild"
-extra_pids+=("$worker_pid" "$child_pid")
-kill -TERM "$cancel_pid"
-set +e
-wait "$cancel_pid"
-status=$?
-set -e
-(( status == 3 )) || fail "cancelled run exit $status want 3: $(cat "$work/cancel.out")"
-OUT=$(cat "$work/cancel.out")
-has "$OUT" '"outcome": "cancelled"' '"state": "Cancelled"' '"kind": "worker_cancelled"'
-wait_gone "$worker_pid" || fail "worker still alive after cancellation"
-wait_gone "$child_pid" || fail "grandchild still alive after cancellation"
-extra_pids=()
-[[ -d $ws_cancel/.git ]] || fail "cancelled workspace not kept"
+# 4. SIGTERM and SIGINT cancel the whole process group, mission Cancelled, exit 3.
+cancel_case TERM M-CANCEL
+cancel_case INT M-CANCEL-INT
 
 # 5. Worker disappears: reconcile refuses while alive, marks lost once dead, exit 5.
 ready M-CRASH
@@ -138,6 +168,7 @@ ws_crash=$work/ws-crash
 "$bin" --json --db "$db" mission run --id M-CRASH --source "$fixture" --workspace "$ws_crash" -- \
   sleep 30 >"$work/crash.out" 2>&1 &
 crash_pid=$!
+tracked_pids+=("$crash_pid")
 deadline=$(( $(date +%s) + 10 ))
 worker_pid=
 while (( $(date +%s) < deadline )); do
@@ -146,7 +177,7 @@ while (( $(date +%s) < deadline )); do
   sleep 0.05
 done
 [[ -n $worker_pid && $worker_pid != 0 ]] || fail "crash attempt never recorded its pid"
-extra_pids+=("$worker_pid")
+tracked_pids+=("$worker_pid")
 kill -KILL "$crash_pid"
 set +e
 wait "$crash_pid" 2>/dev/null
@@ -162,7 +193,6 @@ has "$OUT" '"mission_id": "M-CRASH"'
 
 kill -KILL "$worker_pid"
 wait_gone "$worker_pid" || fail "worker still alive after kill"
-extra_pids=()
 expect 5 mission reconcile --id M-CRASH --attempt 1
 has "$OUT" '"outcome": "lost"' '"state": "Interrupted"' '"revision": 4' \
   '"type": "run.reconciled"' '"run_id": "M-CRASH-run-1"' '"attempt": 1' \
@@ -174,8 +204,29 @@ has "$OUT" '"attempts": []'
 expect 1 mission reconcile --id M-CRASH --attempt 1
 has "$OUT" '"kind": "attempt_not_active"'
 
-# 6. Usage error stays exit 2 and writes nothing.
+# 6. Usage errors stay exit 2 and write nothing, in JSON and human mode.
+usage_db=$work/usage/state.db
+set +e
+OUT=$("$bin" --json --db "$usage_db" mission run --id M-OK --source "$fixture" -- sh -c true 2>&1)
+status=$?
+set -e
+(( status == 2 )) || fail "usage error exit $status want 2: $OUT"
+has "$OUT" '"kind": "usage"'
+[[ ! -e $usage_db && ! -d $work/usage ]] || fail "usage error created state"
+
+usage_human_db=$work/usage-human/state.db
+set +e
+OUT=$("$bin" --db "$usage_human_db" mission run --id M-OK --source "$fixture" -- sh -c true 2>&1)
+status=$?
+set -e
+(( status == 2 )) || fail "human usage error exit $status want 2: $OUT"
+has "$OUT" 'requires'
+[[ ! -e $usage_human_db && ! -d $work/usage-human ]] || fail "human usage error created state"
+
+before=$(cksum "$db")
 expect 2 mission run --id M-OK --source "$fixture" -- sh -c true
 has "$OUT" '"kind": "usage"'
+after=$(cksum "$db")
+[[ $before == "$after" ]] || fail "usage error modified existing database"
 
 printf 'run smoke: PASSED\n'
