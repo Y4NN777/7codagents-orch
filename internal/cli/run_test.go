@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -309,5 +310,36 @@ func TestMissionRunRefusals(t *testing.T) {
 	}
 	if _, err := os.Stat(wsReady); !os.IsNotExist(err) {
 		t.Fatalf("workspace created by a refused run: %v", err)
+	}
+}
+
+func TestMissionRunAgainFromVerifying(t *testing.T) {
+	db := dbPath(t)
+	readyCLI(t, db, "M-001")
+	src := newSource(t)
+	sh := requireSh(t)
+	for i, wantRevision := range []float64{4, 6} {
+		ws := filepath.Join(t.TempDir(), "workspace")
+		code, env := runDB(t, db, "mission", "run", "--id", "M-001", "--source", src, "--workspace", ws,
+			"--", sh, "-c", "cp input.txt output.txt")
+		if code != ExitOK || !env.OK {
+			t.Fatalf("run %d: exit = %d, env = %+v", i+1, code, env)
+		}
+		res := resultMap(t, env)
+		m := res["mission"].(map[string]any)
+		if m["state"] != "Verifying" || m["revision"] != wantRevision {
+			t.Fatalf("run %d mission = %+v", i+1, m)
+		}
+		att := res["attempt"].(map[string]any)
+		if att["attempt"] != float64(i+1) || att["run_id"] != fmt.Sprintf("M-001-run-%d", i+1) {
+			t.Fatalf("run %d attempt = %+v", i+1, att)
+		}
+	}
+	code, env := runDB(t, db, "mission", "attempts", "--id", "M-001")
+	if code != ExitOK {
+		t.Fatalf("attempts: exit = %d", code)
+	}
+	if got := resultMap(t, env)["attempts"].([]any); len(got) != 2 {
+		t.Fatalf("attempts = %+v", got)
 	}
 }

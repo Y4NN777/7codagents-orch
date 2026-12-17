@@ -50,7 +50,7 @@ func missionRun(open storeOpener, args []string) (any, error) {
 		if err != nil {
 			return nil, storeError(err)
 		}
-		if current.State != mission.Ready {
+		if current.State != mission.Ready && current.State != mission.Verifying {
 			return nil, &codedError{
 				code: ExitFailed,
 				kind: "invalid_transition",
