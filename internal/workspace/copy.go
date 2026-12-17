@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // Copy errors. Callers match them with errors.Is.
@@ -63,7 +64,7 @@ func CopyTree(src, dest string) error {
 		case info.Mode()&fs.ModeSymlink != 0:
 			return fmt.Errorf("%w: %s", ErrSymlink, rel)
 		case info.Mode().IsRegular():
-			return copyFile(path, target, info.Mode().Perm())
+			return copyFile(path, target)
 		default:
 			return fmt.Errorf("%w: %s (%s)", ErrUnsupportedFile, rel, info.Mode().Type())
 		}
@@ -75,12 +76,26 @@ func CopyTree(src, dest string) error {
 	return nil
 }
 
-func copyFile(src, dest string, perm fs.FileMode) error {
-	in, err := os.Open(src)
+func copyFile(src, dest string) error {
+	in, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return fmt.Errorf("%w: %s", ErrSymlink, src)
+		}
 		return err
 	}
 	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%w: %s", ErrSymlink, src)
+		}
+		return fmt.Errorf("%w: %s (%s)", ErrUnsupportedFile, src, info.Mode().Type())
+	}
+	perm := info.Mode().Perm()
 	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return err

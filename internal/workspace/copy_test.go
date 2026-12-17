@@ -141,6 +141,32 @@ func TestCopyTreePreservesModesDespiteUmask(t *testing.T) {
 	}
 }
 
+func TestCopyFileRefusesSymlinkAndSpecialFile(t *testing.T) {
+	base := t.TempDir()
+	target := filepath.Join(base, "target.txt")
+	if err := os.WriteFile(target, []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link.txt")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	dest := filepath.Join(base, "dest.txt")
+	if err := copyFile(link, dest); !errors.Is(err, ErrSymlink) {
+		t.Fatalf("symlink error = %v, want %v", err, ErrSymlink)
+	}
+	if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("destination created from symlink: %v", err)
+	}
+	fifo := filepath.Join(base, "fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Skipf("mkfifo unsupported: %v", err)
+	}
+	if err := copyFile(fifo, filepath.Join(base, "from-fifo.txt")); !errors.Is(err, ErrUnsupportedFile) {
+		t.Fatalf("fifo error = %v, want %v", err, ErrUnsupportedFile)
+	}
+}
+
 func TestCopyTreeRejectsSymlinkAndCleansUp(t *testing.T) {
 	base := t.TempDir()
 	src := filepath.Join(base, "source")
