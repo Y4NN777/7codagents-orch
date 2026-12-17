@@ -50,7 +50,7 @@ func Materialize(src, dest string) (Workspace, error) {
 	if err := git(destAbs, "init", "-q", "-b", "main"); err != nil {
 		return cleanup(err)
 	}
-	if err := git(destAbs, "add", "-A"); err != nil {
+	if err := git(destAbs, "add", "-A", "-f"); err != nil {
 		return cleanup(err)
 	}
 	if err := git(destAbs, "-c", "user.name=orch workspace",

@@ -114,6 +114,46 @@ func TestMaterializeIgnoresInheritedGitEnvironment(t *testing.T) {
 	}
 }
 
+func TestMaterializeForceAddsIgnoredSourceFiles(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	base := t.TempDir()
+	src := filepath.Join(base, "source")
+	if err := os.Mkdir(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, ".gitignore"), []byte("*\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "tracked.txt"), []byte("tracked"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := Materialize(src, filepath.Join(base, "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(ws.Root) })
+	cmd := exec.Command("git", "-C", ws.Root, "ls-files")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := strings.Fields(string(out))
+	for _, want := range []string{".gitignore", "tracked.txt", MarkerName} {
+		found := false
+		for _, got := range files {
+			if got == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("baseline missing %s; files = %v", want, files)
+		}
+	}
+}
+
 func TestMaterializeCleansUpOnFailure(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
