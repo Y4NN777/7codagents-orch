@@ -81,6 +81,9 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 	var waitErr error
 	select {
 	case waitErr = <-waitCh:
+		// The direct child is reaped; kill any background member it left in
+		// its process group so a clean exit does not leak workers.
+		_ = syscall.Kill(-result.PID, syscall.SIGKILL)
 	case <-ctx.Done():
 		result.Outcome = Cancelled
 		waitErr = terminateGroup(result.PID, spec.GracePeriod, waitCh)

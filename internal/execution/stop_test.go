@@ -86,6 +86,27 @@ func TestRunTimeoutKillsProcessGroup(t *testing.T) {
 	waitGone(t, child, 2*time.Second)
 }
 
+func TestRunKillsGroupStragglersAfterNormalExit(t *testing.T) {
+	spec := shSpec(t, `sleep 30 & echo $! > child.pid; exit 0`)
+	res, err := Run(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != Exited || res.ExitCode != 0 {
+		t.Fatalf("outcome = %s, exit = %d", res.Outcome, res.ExitCode)
+	}
+	data, err := os.ReadFile(filepath.Join(spec.Dir, "child.pid"))
+	if err != nil {
+		t.Fatalf("child pid not recorded: %v", err)
+	}
+	child, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatalf("child pid %q: %v", data, err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	waitGone(t, child, 2*time.Second)
+}
+
 func TestRunGracefulTermination(t *testing.T) {
 	spec := shSpec(t, `trap 'exit 0' TERM; while :; do sleep 0.02; done`)
 	spec.Timeout = 250 * time.Millisecond
