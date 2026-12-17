@@ -298,7 +298,9 @@ func TestReconcileRefusedWhenMissionCannotMove(t *testing.T) {
 	if _, _, _, err := db.BeginRun(ctx, "M-001", 2, "/tmp/ws", []string{"true"}, at); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := db.Transition(ctx, "M-001", 3, mission.Interrupted, "operator stop", at); err != nil {
+	// Simulate a corrupted state where the mission left Running while the
+	// attempt is still active; reconcile must still refuse the transition.
+	if _, err := db.db.Exec(`UPDATE missions SET state = ?, revision = revision + 1 WHERE mission_id = ?`, string(mission.Interrupted), "M-001"); err != nil {
 		t.Fatal(err)
 	}
 	eventsBefore, err := db.Events(ctx, "M-001", 0)
@@ -321,5 +323,43 @@ func TestReconcileRefusedWhenMissionCannotMove(t *testing.T) {
 	}
 	if len(got) != 1 || !got[0].Active() || got[0].Outcome != "" {
 		t.Fatalf("attempt changed: %+v", got)
+	}
+}
+
+func TestTransitionRefusesWhileAttemptActive(t *testing.T) {
+	db, _ := openTemp(t)
+	ctx := context.Background()
+	create(t, db, "M-001")
+	if _, _, err := db.Transition(ctx, "M-001", 1, mission.Ready, "", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := db.BeginRun(ctx, "M-001", 2, "/tmp/ws", []string{"true"}, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := db.Transition(ctx, "M-001", 3, mission.Cancelled, "operator stop", at.Add(time.Second)); !errors.Is(err, store.ErrAttemptActive) {
+		t.Fatalf("transition error = %v, want ErrAttemptActive", err)
+	}
+	m, err := db.LoadMission(ctx, "M-001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.State != mission.Running || m.Revision != 3 {
+		t.Fatalf("mission changed after refusal: %+v", m)
+	}
+	active, err := db.ListActiveAttempts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(active) != 1 {
+		t.Fatalf("active attempts = %+v, want the attempt still active", active)
+	}
+	events, err := db.Events(ctx, "M-001", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// mission.created, mission.transitioned (Ready), mission.transitioned
+	// (Running), run.started: the refused transition added nothing.
+	if len(events) != 4 {
+		t.Fatalf("events after refusal = %d, want 4", len(events))
 	}
 }

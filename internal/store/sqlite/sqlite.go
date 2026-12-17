@@ -345,6 +345,18 @@ func (s *DB) Transition(ctx context.Context, id string, expectRevision int64, to
 			return fmt.Errorf("%w: mission %q is at revision %d, expected %d",
 				store.ErrStaleRevision, id, current.Revision, expectRevision)
 		}
+		// A generic transition must not strand an active attempt in a state
+		// other than Running. FinishRun and ReconcileAttempt close the attempt
+		// atomically with their own transition.
+		var active int
+		err = tx.QueryRowContext(ctx,
+			`SELECT 1 FROM attempts WHERE mission_id = ? AND ended_at = '' LIMIT 1`, id).Scan(&active)
+		if err == nil && current.State == mission.Running {
+			return fmt.Errorf("%w: mission %q has an active attempt", store.ErrAttemptActive, id)
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		m, event, err = transitionTx(ctx, tx, current, to, reason, now)
 		return err
 	})

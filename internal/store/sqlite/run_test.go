@@ -344,7 +344,9 @@ func TestFinishRunRefusedWhenMissionCannotMove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := db.Transition(ctx, "M-001", 3, mission.Interrupted, "operator stop", at); err != nil {
+	// Simulate a corrupted state where the mission left Running while the
+	// attempt is still active; FinishRun must still refuse to move it.
+	if _, err := db.db.Exec(`UPDATE missions SET state = ?, revision = revision + 1 WHERE mission_id = ?`, string(mission.Interrupted), "M-001"); err != nil {
 		t.Fatal(err)
 	}
 	eventsBefore, err := db.Events(ctx, "M-001", 0)
