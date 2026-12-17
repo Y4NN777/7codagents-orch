@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -90,6 +91,53 @@ func TestCopyTreeAllowsNestedReservedNames(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(dest, "sub", ".orch", "data")); err != nil || string(data) != "ok" {
 		t.Fatalf("nested reserved name not copied: %q, %v", data, err)
+	}
+}
+
+func TestCopyTreePreservesModesDespiteUmask(t *testing.T) {
+	base := t.TempDir()
+	src := filepath.Join(base, "source")
+	if err := os.MkdirAll(filepath.Join(src, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeMode := func(path string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeMode(filepath.Join(src, "rw.txt"), 0o666)
+	writeMode(filepath.Join(src, "exec.sh"), 0o777)
+	writeMode(filepath.Join(src, "sub", "group.txt"), 0o640)
+
+	for _, mask := range []int{0o077, 0o002} {
+		t.Run(os.FileMode(mask).String(), func(t *testing.T) {
+			dest := filepath.Join(base, "dest-"+os.FileMode(mask).String())
+			old := syscall.Umask(mask)
+			err := CopyTree(src, dest)
+			syscall.Umask(old)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checks := map[string]os.FileMode{
+				"rw.txt":                          0o666,
+				"exec.sh":                         0o777,
+				filepath.Join("sub", "group.txt"): 0o640,
+				"sub":                             0o755,
+			}
+			for name, want := range checks {
+				info, err := os.Stat(filepath.Join(dest, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if info.Mode().Perm() != want {
+					t.Fatalf("%s mode = %v, want %v", name, info.Mode().Perm(), want)
+				}
+			}
+		})
 	}
 }
 

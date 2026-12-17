@@ -28,6 +28,10 @@ func CopyTree(src, dest string) error {
 	if err := os.MkdirAll(destAbs, 0o755); err != nil {
 		return err
 	}
+	if err := os.Chmod(destAbs, 0o755); err != nil {
+		os.RemoveAll(destAbs)
+		return err
+	}
 	err = filepath.WalkDir(srcAbs, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -52,7 +56,10 @@ func CopyTree(src, dest string) error {
 		}
 		switch {
 		case entry.IsDir():
-			return os.MkdirAll(target, 0o755)
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+			return os.Chmod(target, 0o755)
 		case info.Mode()&fs.ModeSymlink != 0:
 			return fmt.Errorf("%w: %s", ErrSymlink, rel)
 		case info.Mode().IsRegular():
@@ -76,6 +83,10 @@ func copyFile(src, dest string, perm fs.FileMode) error {
 	defer in.Close()
 	out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
+		return err
+	}
+	if err := out.Chmod(perm); err != nil {
+		out.Close()
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
