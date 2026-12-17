@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
+	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
 // v1Schema is the historical schema exactly as shipped by P0.2. It is kept
@@ -101,7 +102,7 @@ func TestOpenFreshDatabaseUsesLatestSchema(t *testing.T) {
 	}
 }
 
-func TestMigrateV1ToV2(t *testing.T) {
+func TestMigrateV1ToLatest(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	createV1Database(t, path)
 
@@ -116,8 +117,8 @@ func TestMigrateV1ToV2(t *testing.T) {
 	if err := db.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 2 {
-		t.Fatalf("user_version = %d, want 2", version)
+	if version != schemaVersion {
+		t.Fatalf("user_version = %d, want %d", version, schemaVersion)
 	}
 
 	m, err := db.LoadMission(ctx, "M-LEGACY")
@@ -191,5 +192,139 @@ func TestOpenRejectsNewerSchema(t *testing.T) {
 	raw.Close()
 	if _, err := Open(path); err == nil || !strings.Contains(err.Error(), "newer than supported") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+// v2AttemptsSchema is the historical attempts table as shipped by P0.3
+// before schema v3 added integrity constraints.
+const v2AttemptsMigration = `
+CREATE TABLE attempts (
+	mission_id TEXT NOT NULL REFERENCES missions(mission_id) ON DELETE CASCADE,
+	attempt INTEGER NOT NULL CHECK (attempt >= 1),
+	run_id TEXT NOT NULL UNIQUE,
+	workspace TEXT NOT NULL DEFAULT '',
+	argv_json TEXT NOT NULL DEFAULT '[]',
+	pid INTEGER NOT NULL DEFAULT 0,
+	pid_start TEXT NOT NULL DEFAULT '',
+	outcome TEXT NOT NULL DEFAULT '',
+	exit_code INTEGER NOT NULL DEFAULT 0,
+	signal INTEGER NOT NULL DEFAULT 0,
+	reason TEXT NOT NULL DEFAULT '',
+	started_at TEXT NOT NULL,
+	ended_at TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (mission_id, attempt)
+);
+CREATE INDEX attempts_open ON attempts(mission_id, attempt) WHERE ended_at = '';
+ALTER TABLE events ADD COLUMN run_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE events ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0;
+PRAGMA user_version=2;
+`
+
+func createV2Database(t *testing.T, path string) {
+	t.Helper()
+	createV1Database(t, path)
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if _, err := raw.Exec(v2AttemptsMigration); err != nil {
+		t.Fatalf("v2 fixture: %v", err)
+	}
+	ts := formatTime(at)
+	if _, err := raw.Exec(`UPDATE missions SET state = 'Running', revision = 3 WHERE mission_id = 'M-LEGACY'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(
+		`INSERT INTO attempts(mission_id, attempt, run_id, workspace, argv_json, pid, pid_start,
+			outcome, exit_code, signal, reason, started_at, ended_at)
+		 VALUES ('M-LEGACY', 1, 'M-LEGACY-run-1', '/tmp/ws1', '["true"]', 42, 'boot:1',
+			'exited', 0, 0, '', ?, ?)`, ts, ts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(
+		`INSERT INTO attempts(mission_id, attempt, run_id, workspace, argv_json, pid, pid_start,
+			outcome, exit_code, signal, reason, started_at, ended_at)
+		 VALUES ('M-LEGACY', 2, 'M-LEGACY-run-2', '/tmp/ws2', '["true"]', 0, '',
+			'', 0, 0, '', ?, '')`, ts); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMigrateV2ToV3PreservesAttemptsAndEnforcesIntegrity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy-v2.db")
+	createV2Database(t, path)
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+
+	var version int
+	if err := db.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != 3 {
+		t.Fatalf("user_version = %d, want 3", version)
+	}
+	attempts, err := db.Attempts(ctx, "M-LEGACY")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(attempts) != 2 || attempts[0].RunID != "M-LEGACY-run-1" || attempts[0].Outcome != store.RunExited ||
+		!attempts[1].Active() || attempts[1].Workspace != "/tmp/ws2" {
+		t.Fatalf("migrated attempts = %+v", attempts)
+	}
+	if active, err := db.ListActiveAttempts(ctx); err != nil || len(active) != 1 || active[0].Attempt != 2 {
+		t.Fatalf("active = %+v, err = %v", active, err)
+	}
+
+	// The unique partial index forbids a second active attempt for a mission.
+	if _, err := db.db.Exec(
+		`INSERT INTO attempts(mission_id, attempt, run_id, started_at) VALUES ('M-LEGACY', 3, 'M-LEGACY-run-3', ?)`,
+		formatTime(at)); err == nil {
+		t.Fatal("second active attempt was accepted")
+	}
+	// Integrity checks reject inconsistent finished attempts and identity pairs.
+	badStatements := []string{
+		`INSERT INTO attempts(mission_id, attempt, run_id, started_at) VALUES ('M-LEGACY', 4, 'M-LEGACY-run-4', '')`,
+		`INSERT INTO attempts(mission_id, attempt, run_id, started_at, argv_json) VALUES ('M-LEGACY', 5, 'M-LEGACY-run-5', '2026-12-13T10:00:00Z', 'nope')`,
+		`INSERT INTO attempts(mission_id, attempt, run_id, started_at, pid, pid_start) VALUES ('M-LEGACY', 6, 'M-LEGACY-run-6', '2026-12-13T10:00:00Z', 7, '')`,
+	}
+	for _, stmt := range badStatements {
+		if _, err := db.db.Exec(stmt); err == nil {
+			t.Fatalf("invalid attempt row accepted: %s", stmt)
+		}
+	}
+	if _, err := db.db.Exec(
+		`UPDATE attempts SET outcome = 'exited', exit_code = 3, ended_at = ? WHERE mission_id = 'M-LEGACY' AND attempt = 2`,
+		formatTime(at)); err == nil {
+		t.Fatal("inconsistent finished attempt was accepted")
+	}
+}
+
+func TestSchemaConstraintsRejectInvalidRows(t *testing.T) {
+	db, _ := openTemp(t)
+	ctx := context.Background()
+	readyMission(t, db, "M-001")
+	_, attempt, _, err := db.BeginRun(ctx, "M-001", 2, "/tmp/ws", []string{"true"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.db.Exec(
+		`UPDATE attempts SET outcome = 'exited', exit_code = 1, ended_at = ? WHERE run_id = ?`,
+		formatTime(at), attempt.RunID); err == nil {
+		t.Fatal("schema accepted exited with non-zero code")
+	}
+	if _, err := db.db.Exec(
+		`UPDATE attempts SET signal = 9 WHERE run_id = ?`, attempt.RunID); err == nil {
+		t.Fatal("schema accepted active attempt with a signal")
+	}
+	if _, err := db.db.Exec(
+		`INSERT INTO attempts(mission_id, attempt, run_id, started_at) VALUES ('M-001', 2, 'M-001-run-2', ?)`,
+		formatTime(at)); err == nil {
+		t.Fatal("schema accepted a second active attempt")
 	}
 }

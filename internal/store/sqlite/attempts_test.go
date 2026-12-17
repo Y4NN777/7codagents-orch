@@ -193,11 +193,11 @@ func TestReconcileRefusesAliveWorker(t *testing.T) {
 		t.Fatalf("missing liveness check error = %v", err)
 	}
 	if _, err := db.db.Exec(
-		`UPDATE attempts SET pid_start = '' WHERE mission_id = 'M-001' AND attempt = 1`); err != nil {
+		`UPDATE attempts SET pid = 0, pid_start = '' WHERE mission_id = 'M-001' AND attempt = 1`); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, _, err := db.ReconcileAttempt(ctx, "M-001", 1, at, alive, false); !errors.Is(err, store.ErrAttemptUnverifiable) {
-		t.Fatalf("missing identity error = %v", err)
+		t.Fatalf("missing process after clearing identity error = %v", err)
 	}
 
 	eventsAfter, err := db.Events(ctx, "M-001", 0)

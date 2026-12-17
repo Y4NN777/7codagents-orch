@@ -19,7 +19,7 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 // DB is an opened state database.
 type DB struct {
@@ -138,6 +138,52 @@ var migrations = []migration{
 				PRIMARY KEY (mission_id, attempt)
 			)`,
 			`CREATE INDEX attempts_open ON attempts(mission_id, attempt) WHERE ended_at = ''`,
+		},
+	},
+	{
+		version: 3,
+		stmts: []string{
+			`CREATE TABLE attempts_v3 (
+				mission_id TEXT NOT NULL REFERENCES missions(mission_id) ON DELETE CASCADE,
+				attempt INTEGER NOT NULL CHECK (attempt >= 1),
+				run_id TEXT NOT NULL UNIQUE CHECK (run_id <> ''),
+				workspace TEXT NOT NULL DEFAULT '',
+				argv_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(argv_json) AND json_type(argv_json) = 'array'),
+				pid INTEGER NOT NULL DEFAULT 0 CHECK (pid >= 0),
+				pid_start TEXT NOT NULL DEFAULT '',
+				outcome TEXT NOT NULL DEFAULT '' CHECK (outcome IN ('', 'exited', 'failed', 'timed_out', 'cancelled', 'signaled', 'lost')),
+				exit_code INTEGER NOT NULL DEFAULT 0 CHECK (exit_code >= -1 AND exit_code <= 255),
+				signal INTEGER NOT NULL DEFAULT 0 CHECK (signal >= 0 AND signal <= 64),
+				reason TEXT NOT NULL DEFAULT '',
+				started_at TEXT NOT NULL CHECK (started_at <> ''),
+				ended_at TEXT NOT NULL DEFAULT '',
+				PRIMARY KEY (mission_id, attempt),
+				CHECK ((pid = 0 AND pid_start = '') OR (pid > 0 AND pid_start <> '')),
+				CHECK (
+					(ended_at = '' AND outcome = '' AND exit_code = 0 AND signal = 0)
+					OR
+					(ended_at <> '' AND (
+						(outcome = 'lost' AND exit_code = 0 AND signal = 0)
+						OR (outcome = 'exited' AND exit_code = 0 AND signal = 0)
+						OR (outcome = 'failed' AND exit_code <> 0 AND signal = 0)
+						OR (outcome = 'signaled' AND exit_code = -1 AND signal > 0)
+						OR (outcome IN ('timed_out', 'cancelled') AND (
+							(exit_code = -1 AND signal > 0)
+							OR (exit_code >= 0 AND signal = 0)
+						))
+					))
+				)
+			)`,
+			`INSERT INTO attempts_v3 (
+				mission_id, attempt, run_id, workspace, argv_json, pid, pid_start,
+				outcome, exit_code, signal, reason, started_at, ended_at
+			) SELECT
+				mission_id, attempt, run_id, workspace, argv_json, pid, pid_start,
+				outcome, exit_code, signal, reason, started_at, ended_at
+			FROM attempts`,
+			`DROP TABLE attempts`,
+			`ALTER TABLE attempts_v3 RENAME TO attempts`,
+			`CREATE UNIQUE INDEX attempts_open ON attempts(mission_id) WHERE ended_at = ''`,
 		},
 	},
 }
