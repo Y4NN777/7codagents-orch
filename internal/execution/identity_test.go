@@ -2,6 +2,8 @@ package execution
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"strings"
@@ -31,6 +33,63 @@ func TestProcessIdentityIsStable(t *testing.T) {
 	}
 	if _, err := ProcessIdentity(0); err == nil {
 		t.Fatal("pid 0 must not have an identity")
+	}
+}
+
+func TestCheckLivenessTriState(t *testing.T) {
+	identity, err := ProcessIdentity(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := CheckLiveness(os.Getpid(), identity); got != LivenessAlive {
+		t.Fatalf("current process = %q, want alive", got)
+	}
+	if got := CheckLiveness(os.Getpid(), identity+"0"); got != LivenessDead {
+		t.Fatalf("mismatched identity = %q, want dead", got)
+	}
+	if got := CheckLiveness(0x7fffffff, identity); got != LivenessDead {
+		t.Fatalf("missing pid = %q, want dead", got)
+	}
+	if got := CheckLiveness(0, identity); got != LivenessUnknown {
+		t.Fatalf("pid 0 = %q, want unknown", got)
+	}
+	if got := CheckLiveness(os.Getpid(), ""); got != LivenessUnknown {
+		t.Fatalf("empty identity = %q, want unknown", got)
+	}
+}
+
+func TestCheckLivenessClassifiesProcErrors(t *testing.T) {
+	boot := func() (string, error) { return "boot", nil }
+	aliveStat := func(int) (string, string, error) { return "S", "123", nil }
+	cases := []struct {
+		name string
+		stat func(int) (string, string, error)
+		boot func() (string, error)
+		want Liveness
+	}{
+		{"missing", func(int) (string, string, error) { return "", "", fs.ErrNotExist }, boot, LivenessDead},
+		{"esrch", func(int) (string, string, error) { return "", "", syscall.ESRCH }, boot, LivenessDead},
+		{"zombie", func(int) (string, string, error) { return "Z", "123", nil }, func() (string, error) { return "", errors.New("unavailable") }, LivenessDead},
+		{"permission", func(int) (string, string, error) { return "", "", fs.ErrPermission }, boot, LivenessUnknown},
+		{"io", func(int) (string, string, error) { return "", "", errors.New("EIO") }, boot, LivenessUnknown},
+		{"parse", func(int) (string, string, error) { return "", "", ErrProcessIdentity }, boot, LivenessUnknown},
+		{"boot unavailable", aliveStat, func() (string, error) { return "", ErrProcessIdentity }, LivenessUnknown},
+		{"mismatch", aliveStat, func() (string, error) { return "other", nil }, LivenessDead},
+		{"match", aliveStat, boot, LivenessAlive},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := checkLiveness(4242, "boot:123", tc.stat, tc.boot); got != tc.want {
+				t.Fatalf("liveness = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestReadProcStatMissingWrapsNotExist(t *testing.T) {
+	_, _, err := readProcStat(0x7fffffff)
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("error = %v, want fs.ErrNotExist", err)
 	}
 }
 

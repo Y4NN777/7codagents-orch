@@ -3,8 +3,10 @@ package execution
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
+	"syscall"
 )
 
 // ErrProcessIdentity reports that the identity of a process could not be read.
@@ -29,25 +31,53 @@ func ProcessIdentity(pid int) (string, error) {
 	return bootID + ":" + start, nil
 }
 
-// Alive reports whether pid still exists with exactly identity and is not a
-// zombie. A missing, empty or different identity is not alive.
-func Alive(pid int, identity string) bool {
+// Liveness is the tri-state result of checking a recorded process identity.
+type Liveness string
+
+// Liveness values. Only LivenessDead is safe to reconcile without an explicit
+// operator override; unreadable process state is LivenessUnknown.
+const (
+	LivenessAlive   Liveness = "alive"
+	LivenessDead    Liveness = "dead"
+	LivenessUnknown Liveness = "unknown"
+)
+
+// CheckLiveness reports whether pid still exists with exactly identity.
+// Missing entries (ESRCH or no /proc entry), zombies and identity mismatches
+// are definitely dead. Unreadable or malformed /proc state, invalid
+// arguments and an unreadable boot id are unknown, never dead.
+func CheckLiveness(pid int, identity string) Liveness {
+	return checkLiveness(pid, identity, readProcStat, readBootID)
+}
+
+func checkLiveness(pid int, identity string, stat func(int) (string, string, error), boot func() (string, error)) Liveness {
 	if pid <= 0 || identity == "" {
-		return false
+		return LivenessUnknown
 	}
-	state, _, err := readProcStat(pid)
+	state, start, err := stat(pid)
 	if err != nil {
-		return false
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+			return LivenessDead
+		}
+		return LivenessUnknown
 	}
 	switch state {
 	case "Z", "X", "x":
-		return false
+		return LivenessDead
 	}
-	current, err := ProcessIdentity(pid)
+	bootID, err := boot()
 	if err != nil {
-		return false
+		return LivenessUnknown
 	}
-	return current == identity
+	if bootID+":"+start != identity {
+		return LivenessDead
+	}
+	return LivenessAlive
+}
+
+// Alive reports whether pid is definitely alive with identity.
+func Alive(pid int, identity string) bool {
+	return CheckLiveness(pid, identity) == LivenessAlive
 }
 
 func readBootID() (string, error) {
@@ -68,7 +98,7 @@ func readBootID() (string, error) {
 func readProcStat(pid int) (state, start string, err error) {
 	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	if err != nil {
-		return "", "", fmt.Errorf("%w: %v", ErrProcessIdentity, err)
+		return "", "", fmt.Errorf("%w: %w", ErrProcessIdentity, err)
 	}
 	text := string(raw)
 	end := strings.LastIndexByte(text, ')')
