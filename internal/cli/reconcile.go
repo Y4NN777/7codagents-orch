@@ -16,13 +16,16 @@ func missionReconcile(st store.Store, args []string) (any, error) {
 	fs := newFlagSet("mission reconcile")
 	id := fs.String("id", "", "mission identifier")
 	attemptNumber := fs.Int("attempt", 0, "attempt number to reconcile")
+	force := fs.Bool("force", false, "reconcile even when the process liveness is unknown")
 	if err := parseFlags(fs, args); err != nil {
 		return nil, err
 	}
 	if *id == "" || *attemptNumber < 1 {
 		return nil, usagef("mission reconcile requires --id and --attempt (>= 1)")
 	}
-	m, lost, event, err := st.ReconcileAttempt(context.Background(), *id, *attemptNumber, time.Now(), execution.Alive)
+	m, lost, event, err := st.ReconcileAttempt(context.Background(), *id, *attemptNumber, time.Now(), func(pid int, identity string) store.Liveness {
+		return store.Liveness(execution.CheckLiveness(pid, identity))
+	}, *force)
 	if err != nil {
 		return nil, storeError(err)
 	}

@@ -312,6 +312,10 @@ func storeError(err error) error {
 		return &codedError{code: ExitFailed, kind: "attempt_not_active", err: err}
 	case errors.Is(err, store.ErrAttemptAlive):
 		return &codedError{code: ExitBlocked, kind: "attempt_alive", err: err}
+	case errors.Is(err, store.ErrAttemptActive):
+		return &codedError{code: ExitBlocked, kind: "attempt_active", err: err}
+	case errors.Is(err, store.ErrAttemptUnverifiable):
+		return &codedError{code: ExitInconsistent, kind: "attempt_unverifiable", err: err}
 	case errors.Is(err, mission.ErrCycle),
 		errors.Is(err, mission.ErrMissingTask),
 		errors.Is(err, mission.ErrSelfDependency),

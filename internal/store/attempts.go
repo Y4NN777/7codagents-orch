@@ -65,6 +65,17 @@ type Attempt struct {
 // Active reports whether the attempt has no recorded end yet.
 func (a Attempt) Active() bool { return a.EndedAt == nil }
 
+// Liveness is the store's tri-state view of a recorded process identity.
+type Liveness string
+
+// Liveness values. Only LivenessDead may be reconciled without an operator
+// override; LivenessAlive is never reconciled.
+const (
+	LivenessAlive   Liveness = "alive"
+	LivenessDead    Liveness = "dead"
+	LivenessUnknown Liveness = "unknown"
+)
+
 // RunResult is the observed end of a supervised run, passed to FinishRun.
 type RunResult struct {
 	Outcome  RunOutcome

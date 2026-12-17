@@ -25,7 +25,7 @@ type Store interface {
 	FinishRun(ctx context.Context, missionID, runID string, result RunResult, now time.Time) (mission.Mission, Attempt, mission.Event, error)
 	Attempts(ctx context.Context, missionID string) ([]Attempt, error)
 	ListActiveAttempts(ctx context.Context) ([]Attempt, error)
-	ReconcileAttempt(ctx context.Context, missionID string, attemptNumber int, now time.Time, alive func(pid int, identity string) bool) (mission.Mission, Attempt, mission.Event, error)
+	ReconcileAttempt(ctx context.Context, missionID string, attemptNumber int, now time.Time, check func(pid int, identity string) Liveness, force bool) (mission.Mission, Attempt, mission.Event, error)
 	Close() error
 }
 

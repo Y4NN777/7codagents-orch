@@ -49,11 +49,12 @@ func scanAttempts(rows *sql.Rows) ([]store.Attempt, error) {
 
 // ReconcileAttempt declares an active attempt lost and moves its mission to
 // Interrupted in one transaction, appending mission.transitioned and
-// run.reconciled. While the recorded process is still alive it refuses with
-// ErrAttemptAlive and writes nothing. A recorded PID that cannot be checked
-// (missing callback or missing start identity) fails closed; an attempt that
-// recorded no process has nothing to verify and is reconciled as lost.
-func (s *DB) ReconcileAttempt(ctx context.Context, missionID string, attemptNumber int, now time.Time, alive func(pid int, identity string) bool) (mission.Mission, store.Attempt, mission.Event, error) {
+// run.reconciled. A recorded process that is alive refuses with
+// ErrAttemptAlive even when force is set. An attempt with no recorded process,
+// no start identity, a nil check or an unknown liveness result refuses with
+// ErrAttemptUnverifiable unless force is set. A definitely dead process is
+// reconciled without force. Refusals write nothing.
+func (s *DB) ReconcileAttempt(ctx context.Context, missionID string, attemptNumber int, now time.Time, check func(pid int, identity string) store.Liveness, force bool) (mission.Mission, store.Attempt, mission.Event, error) {
 	if attemptNumber < 1 {
 		return mission.Mission{}, store.Attempt{}, mission.Event{}, fmt.Errorf("%w: attempt %d", store.ErrInvalidRun, attemptNumber)
 	}
@@ -79,20 +80,30 @@ func (s *DB) ReconcileAttempt(ctx context.Context, missionID string, attemptNumb
 		if !attempt.Active() {
 			return fmt.Errorf("%w: %s attempt %d", store.ErrAttemptNotActive, missionID, attemptNumber)
 		}
-		if attempt.PID > 0 {
-			if alive == nil || attempt.PIDStart == "" {
-				return fmt.Errorf("%w: %s attempt %d pid %d cannot be verified",
-					store.ErrAttemptAlive, missionID, attemptNumber, attempt.PID)
-			}
-			if alive(attempt.PID, attempt.PIDStart) {
-				return fmt.Errorf("%w: %s attempt %d pid %d",
-					store.ErrAttemptAlive, missionID, attemptNumber, attempt.PID)
+		status := store.LivenessUnknown
+		if attempt.PID > 0 && attempt.PIDStart != "" && check != nil {
+			status = check(attempt.PID, attempt.PIDStart)
+			switch status {
+			case store.LivenessAlive, store.LivenessDead, store.LivenessUnknown:
+			default:
+				status = store.LivenessUnknown
 			}
 		}
+		if status == store.LivenessAlive {
+			return fmt.Errorf("%w: %s attempt %d pid %d",
+				store.ErrAttemptAlive, missionID, attemptNumber, attempt.PID)
+		}
+		if status == store.LivenessUnknown && !force {
+			return fmt.Errorf("%w: %s attempt %d pid %d",
+				store.ErrAttemptUnverifiable, missionID, attemptNumber, attempt.PID)
+		}
 		at := now.UTC()
-		reason := fmt.Sprintf("worker lost: %s attempt %d process %d is gone", missionID, attemptNumber, attempt.PID)
-		if attempt.PID == 0 {
+		reason := fmt.Sprintf("worker lost: %s attempt %d process %d liveness unverified", missionID, attemptNumber, attempt.PID)
+		switch {
+		case attempt.PID == 0:
 			reason = fmt.Sprintf("worker lost: %s attempt %d recorded no process", missionID, attemptNumber)
+		case status == store.LivenessDead:
+			reason = fmt.Sprintf("worker lost: %s attempt %d process %d is gone", missionID, attemptNumber, attempt.PID)
 		}
 		current, _, err = transitionTx(ctx, tx, current, mission.Interrupted, reason, at)
 		if err != nil {
@@ -121,9 +132,11 @@ func (s *DB) ReconcileAttempt(ctx context.Context, missionID string, attemptNumb
 			return err
 		}
 		reconciled = makeEvent(missionID, seq, "run.reconciled", "", at, map[string]any{
-			"outcome": string(store.RunLost),
-			"reason":  reason,
-			"pid":     attempt.PID,
+			"outcome":  string(store.RunLost),
+			"reason":   reason,
+			"pid":      attempt.PID,
+			"liveness": string(status),
+			"forced":   force && status == store.LivenessUnknown,
 		})
 		reconciled.RunID = attempt.RunID
 		reconciled.Attempt = attempt.Attempt

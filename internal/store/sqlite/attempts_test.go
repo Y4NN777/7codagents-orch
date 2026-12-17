@@ -113,13 +113,13 @@ func TestReconcileLostAttempt(t *testing.T) {
 	calls := 0
 	var gotPID int
 	var gotIdentity string
-	alive := func(pid int, identity string) bool {
+	alive := func(pid int, identity string) store.Liveness {
 		calls++
 		gotPID, gotIdentity = pid, identity
-		return false
+		return store.LivenessDead
 	}
 	reconcileAt := at.Add(3 * time.Minute)
-	m, lost, ev, err := db.ReconcileAttempt(ctx, "M-001", 1, reconcileAt, alive)
+	m, lost, ev, err := db.ReconcileAttempt(ctx, "M-001", 1, reconcileAt, alive, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,8 @@ func TestReconcileLostAttempt(t *testing.T) {
 	if ev.Type != "run.reconciled" || ev.RunID != attempt.RunID || ev.Attempt != 1 || ev.Sequence != 6 {
 		t.Fatalf("event = %+v", ev)
 	}
-	if ev.Payload["outcome"] != string(store.RunLost) || ev.Payload["reason"] != wantReason {
+	if ev.Payload["outcome"] != string(store.RunLost) || ev.Payload["reason"] != wantReason ||
+		ev.Payload["liveness"] != string(store.LivenessDead) || ev.Payload["forced"] != false {
 		t.Fatalf("payload = %+v", ev.Payload)
 	}
 	events, err := db.Events(ctx, "M-001", 0)
@@ -182,19 +183,21 @@ func TestReconcileRefusesAliveWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	alive := func(int, string) bool { return true }
-	if _, _, _, err := db.ReconcileAttempt(ctx, "M-001", 1, at, alive); !errors.Is(err, store.ErrAttemptAlive) {
-		t.Fatalf("alive worker error = %v", err)
+	alive := func(int, string) store.Liveness { return store.LivenessAlive }
+	for _, force := range []bool{false, true} {
+		if _, _, _, err := db.ReconcileAttempt(ctx, "M-001", 1, at, alive, force); !errors.Is(err, store.ErrAttemptAlive) {
+			t.Fatalf("alive worker (force=%v) error = %v", force, err)
+		}
 	}
-	if _, _, _, err := db.ReconcileAttempt(ctx, "M-001", 1, at, nil); !errors.Is(err, store.ErrAttemptAlive) {
+	if _, _, _, err := db.ReconcileAttempt(ctx, "M-001", 1, at, nil, false); !errors.Is(err, store.ErrAttemptUnverifiable) {
 		t.Fatalf("missing liveness check error = %v", err)
 	}
 	if _, err := db.db.Exec(
 		`UPDATE attempts SET pid_start = '' WHERE mission_id = 'M-001' AND attempt = 1`); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := db.ReconcileAttempt(ctx, "M-001", 1, at, alive); !errors.Is(err, store.ErrAttemptAlive) {
-		t.Fatalf("unverifiable identity error = %v", err)
+	if _, _, _, err := db.ReconcileAttempt(ctx, "M-001", 1, at, alive, false); !errors.Is(err, store.ErrAttemptUnverifiable) {
+		t.Fatalf("missing identity error = %v", err)
 	}
 
 	eventsAfter, err := db.Events(ctx, "M-001", 0)
@@ -224,11 +227,14 @@ func TestReconcileWithoutRecordedProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	called := false
-	alive := func(int, string) bool {
+	check := func(int, string) store.Liveness {
 		called = true
-		return true
+		return store.LivenessAlive
 	}
-	m, lost, _, err := db.ReconcileAttempt(ctx, "M-001", 1, at.Add(time.Minute), alive)
+	if _, _, _, err := db.ReconcileAttempt(ctx, "M-001", 1, at.Add(time.Minute), check, false); !errors.Is(err, store.ErrAttemptUnverifiable) {
+		t.Fatalf("unforced error = %v, want ErrAttemptUnverifiable", err)
+	}
+	m, lost, ev, err := db.ReconcileAttempt(ctx, "M-001", 1, at.Add(time.Minute), check, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,6 +247,54 @@ func TestReconcileWithoutRecordedProcess(t *testing.T) {
 	if !strings.Contains(lost.Reason, "recorded no process") {
 		t.Fatalf("reason = %q", lost.Reason)
 	}
+	if ev.Payload["liveness"] != string(store.LivenessUnknown) || ev.Payload["forced"] != true {
+		t.Fatalf("payload = %+v", ev.Payload)
+	}
+}
+
+func TestReconcileUnknownLivenessRequiresForce(t *testing.T) {
+	db, _ := openTemp(t)
+	ctx := context.Background()
+	readyMission(t, db, "M-001")
+	_, attempt, _, err := db.BeginRun(ctx, "M-001", 2, "/tmp/ws", []string{"true"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecordProcess(ctx, "M-001", attempt.RunID, 321, "boot:7"); err != nil {
+		t.Fatal(err)
+	}
+	unknown := func(int, string) store.Liveness { return store.LivenessUnknown }
+	eventsBefore, err := db.Events(ctx, "M-001", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := db.ReconcileAttempt(ctx, "M-001", 1, at, unknown, false); !errors.Is(err, store.ErrAttemptUnverifiable) {
+		t.Fatalf("unknown liveness error = %v, want ErrAttemptUnverifiable", err)
+	}
+	// An unrecognised callback result is also treated as unknown, never dead.
+	if _, _, _, err := db.ReconcileAttempt(ctx, "M-001", 1, at, func(int, string) store.Liveness { return store.Liveness("bogus") }, false); !errors.Is(err, store.ErrAttemptUnverifiable) {
+		t.Fatalf("invalid liveness error = %v, want ErrAttemptUnverifiable", err)
+	}
+	eventsAfter, err := db.Events(ctx, "M-001", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(eventsAfter) != len(eventsBefore) {
+		t.Fatalf("refusal wrote events: %d → %d", len(eventsBefore), len(eventsAfter))
+	}
+	m, lost, ev, err := db.ReconcileAttempt(ctx, "M-001", 1, at.Add(time.Minute), unknown, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.State != mission.Interrupted || lost.Outcome != store.RunLost {
+		t.Fatalf("mission=%+v attempt=%+v", m, lost)
+	}
+	if !strings.Contains(lost.Reason, "liveness unverified") {
+		t.Fatalf("reason = %q", lost.Reason)
+	}
+	if ev.Payload["liveness"] != string(store.LivenessUnknown) || ev.Payload["forced"] != true {
+		t.Fatalf("payload = %+v", ev.Payload)
+	}
 }
 
 func TestReconcileRefusals(t *testing.T) {
@@ -251,13 +305,13 @@ func TestReconcileRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := db.ReconcileAttempt(ctx, "M-404", 1, at, nil); !errors.Is(err, store.ErrNotFound) {
+	if _, _, _, err := db.ReconcileAttempt(ctx, "M-404", 1, at, nil, false); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("unknown mission error = %v", err)
 	}
-	if _, _, _, err := db.ReconcileAttempt(ctx, "M-001", 0, at, nil); !errors.Is(err, store.ErrInvalidRun) {
+	if _, _, _, err := db.ReconcileAttempt(ctx, "M-001", 0, at, nil, false); !errors.Is(err, store.ErrInvalidRun) {
 		t.Fatalf("attempt 0 error = %v", err)
 	}
-	if _, _, _, err := db.ReconcileAttempt(ctx, "M-001", 9, at, nil); !errors.Is(err, store.ErrAttemptNotFound) {
+	if _, _, _, err := db.ReconcileAttempt(ctx, "M-001", 9, at, nil, false); !errors.Is(err, store.ErrAttemptNotFound) {
 		t.Fatalf("unknown attempt error = %v", err)
 	}
 
@@ -269,7 +323,7 @@ func TestReconcileRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := db.ReconcileAttempt(ctx, "M-001", 1, at.Add(2*time.Minute), nil); !errors.Is(err, store.ErrAttemptNotActive) {
+	if _, _, _, err := db.ReconcileAttempt(ctx, "M-001", 1, at.Add(2*time.Minute), nil, false); !errors.Is(err, store.ErrAttemptNotActive) {
 		t.Fatalf("finished attempt error = %v", err)
 	}
 	eventsAfter, err := db.Events(ctx, "M-001", 0)
@@ -307,7 +361,7 @@ func TestReconcileRefusedWhenMissionCannotMove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := db.ReconcileAttempt(ctx, "M-001", 1, at.Add(time.Minute), func(int, string) bool { return false }); !errors.Is(err, store.ErrInvalidTransition) {
+	if _, _, _, err := db.ReconcileAttempt(ctx, "M-001", 1, at.Add(time.Minute), func(int, string) store.Liveness { return store.LivenessDead }, true); !errors.Is(err, store.ErrInvalidTransition) {
 		t.Fatalf("error = %v", err)
 	}
 	eventsAfter, err := db.Events(ctx, "M-001", 0)

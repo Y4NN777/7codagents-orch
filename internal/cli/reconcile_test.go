@@ -127,3 +127,62 @@ func TestMissionReconcileRefusals(t *testing.T) {
 		t.Fatalf("unknown attempt: exit = %d, env = %+v", code, env)
 	}
 }
+
+func TestMissionReconcileWithoutProcessRequiresForce(t *testing.T) {
+	db := dbPath(t)
+	ctx := context.Background()
+	readyCLI(t, db, "M-001")
+	st, err := sqlite.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := st.BeginRun(ctx, "M-001", 2, "/tmp/ws", []string{"true"}, time.Now()); err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	st.Close()
+
+	code, env := runDB(t, db, "mission", "reconcile", "--id", "M-001", "--attempt", "1")
+	if code != ExitInconsistent || env.OK || env.Error == nil || env.Error.Kind != "attempt_unverifiable" {
+		t.Fatalf("unforced: exit = %d, env = %+v", code, env)
+	}
+	code, env = runDB(t, db, "mission", "show", "--id", "M-001")
+	if code != ExitOK || resultMap(t, env)["state"] != "Running" || resultMap(t, env)["revision"] != float64(3) {
+		t.Fatalf("mission changed after refusal: %+v", env)
+	}
+
+	code, env = runDB(t, db, "mission", "reconcile", "--id", "M-001", "--attempt", "1", "--force")
+	if code != ExitInconsistent || env.Error == nil || env.Error.Kind != "attempt_lost" {
+		t.Fatalf("forced: exit = %d, env = %+v", code, env)
+	}
+	res := resultMap(t, env)
+	ev := res["event"].(map[string]any)
+	payload := ev["payload"].(map[string]any)
+	if payload["forced"] != true || payload["liveness"] != "unknown" {
+		t.Fatalf("reconciled payload = %+v", payload)
+	}
+}
+
+func TestMissionTransitionRefusesActiveAttempt(t *testing.T) {
+	db := dbPath(t)
+	ctx := context.Background()
+	readyCLI(t, db, "M-001")
+	st, err := sqlite.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := st.BeginRun(ctx, "M-001", 2, "/tmp/ws", []string{"true"}, time.Now()); err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	st.Close()
+
+	code, env := runDB(t, db, "mission", "transition", "--id", "M-001", "--to", "Cancelled", "--reason", "stop", "--expect", "3")
+	if code != ExitBlocked || env.OK || env.Error == nil || env.Error.Kind != "attempt_active" {
+		t.Fatalf("transition: exit = %d, env = %+v", code, env)
+	}
+	code, env = runDB(t, db, "mission", "show", "--id", "M-001")
+	if code != ExitOK || resultMap(t, env)["state"] != "Running" || resultMap(t, env)["revision"] != float64(3) {
+		t.Fatalf("mission changed after refusal: %+v", env)
+	}
+}

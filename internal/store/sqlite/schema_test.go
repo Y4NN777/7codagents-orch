@@ -61,7 +61,7 @@ func TestEventsSatisfySchema(t *testing.T) {
 	if _, _, _, err := db.BeginRun(ctx, "M-002", 2, "/tmp/ws", []string{"true"}, at); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := db.ReconcileAttempt(ctx, "M-002", 1, at.Add(time.Minute), func(int, string) bool { return false }); err != nil {
+	if _, _, _, err := db.ReconcileAttempt(ctx, "M-002", 1, at.Add(time.Minute), func(int, string) store.Liveness { return store.LivenessDead }, true); err != nil {
 		t.Fatal(err)
 	}
 
