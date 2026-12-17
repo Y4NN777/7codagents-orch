@@ -16,37 +16,45 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/store/sqlite"
 )
 
-// missionCmd dispatches the mission subcommands. All of them share one opened
-// state database for the duration of the command.
-func (a *App) missionCmd(args []string) (any, error) {
-	if len(args) == 0 {
-		return nil, usagef("mission requires a subcommand: create | show | transition | events | task | dag | run | attempts | reconcile")
-	}
-	st, err := a.openStore()
+// storeOpener opens the state database lazily, only after a command's
+// arguments have been validated, so usage errors never create a database.
+type storeOpener func() (store.Store, error)
+
+func withStore(open storeOpener, fn func(store.Store) (any, error)) (any, error) {
+	st, err := open()
 	if err != nil {
 		return nil, failf("store", err)
 	}
 	defer st.Close()
+	return fn(st)
+}
 
+// missionCmd dispatches the mission subcommands. Each subcommand validates its
+// flags and arguments before opening the state database.
+func (a *App) missionCmd(args []string) (any, error) {
+	if len(args) == 0 {
+		return nil, usagef("mission requires a subcommand: create | show | transition | events | task | dag | run | attempts | reconcile")
+	}
+	open := storeOpener(a.openStore)
 	switch args[0] {
 	case "create":
-		return missionCreate(st, args[1:])
+		return missionCreate(open, args[1:])
 	case "show":
-		return missionShow(st, args[1:])
+		return missionShow(open, args[1:])
 	case "transition":
-		return missionTransition(st, args[1:])
+		return missionTransition(open, args[1:])
 	case "events":
-		return missionEvents(st, args[1:])
+		return missionEvents(open, args[1:])
 	case "task":
-		return missionTask(st, args[1:])
+		return missionTask(open, args[1:])
 	case "dag":
-		return missionDAG(st, args[1:])
+		return missionDAG(open, args[1:])
 	case "run":
-		return missionRun(st, args[1:])
+		return missionRun(open, args[1:])
 	case "attempts":
-		return missionAttempts(st, args[1:])
+		return missionAttempts(open, args[1:])
 	case "reconcile":
-		return missionReconcile(st, args[1:])
+		return missionReconcile(open, args[1:])
 	default:
 		return nil, usagef("unknown mission subcommand %q", args[0])
 	}
@@ -90,7 +98,7 @@ func (s *stringList) Set(v string) error {
 	return nil
 }
 
-func missionCreate(st store.Store, args []string) (any, error) {
+func missionCreate(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission create")
 	id := fs.String("id", "", "mission identifier")
 	statement := fs.String("goal", "", "goal statement")
@@ -123,14 +131,16 @@ func missionCreate(st store.Store, args []string) (any, error) {
 	if err != nil {
 		return nil, usagef("%v", err)
 	}
-	event, err := st.CreateMission(context.Background(), m)
-	if err != nil {
-		return nil, storeError(err)
-	}
-	return map[string]any{"mission": m, "event": event}, nil
+	return withStore(open, func(st store.Store) (any, error) {
+		event, err := st.CreateMission(context.Background(), m)
+		if err != nil {
+			return nil, storeError(err)
+		}
+		return map[string]any{"mission": m, "event": event}, nil
+	})
 }
 
-func missionShow(st store.Store, args []string) (any, error) {
+func missionShow(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission show")
 	id := fs.String("id", "", "mission identifier")
 	if err := parseFlags(fs, args); err != nil {
@@ -139,14 +149,16 @@ func missionShow(st store.Store, args []string) (any, error) {
 	if *id == "" {
 		return nil, usagef("mission show requires --id")
 	}
-	m, err := st.LoadMission(context.Background(), *id)
-	if err != nil {
-		return nil, storeError(err)
-	}
-	return m, nil
+	return withStore(open, func(st store.Store) (any, error) {
+		m, err := st.LoadMission(context.Background(), *id)
+		if err != nil {
+			return nil, storeError(err)
+		}
+		return m, nil
+	})
 }
 
-func missionTransition(st store.Store, args []string) (any, error) {
+func missionTransition(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission transition")
 	id := fs.String("id", "", "mission identifier")
 	to := fs.String("to", "", "target state")
@@ -162,23 +174,25 @@ func missionTransition(st store.Store, args []string) (any, error) {
 	if err != nil {
 		return nil, usagef("%v", err)
 	}
-	ctx := context.Background()
-	revision := *expect
-	if revision < 0 {
-		current, err := st.LoadMission(ctx, *id)
+	return withStore(open, func(st store.Store) (any, error) {
+		ctx := context.Background()
+		revision := *expect
+		if revision < 0 {
+			current, err := st.LoadMission(ctx, *id)
+			if err != nil {
+				return nil, storeError(err)
+			}
+			revision = current.Revision
+		}
+		m, event, err := st.Transition(ctx, *id, revision, target, *reason, time.Now())
 		if err != nil {
 			return nil, storeError(err)
 		}
-		revision = current.Revision
-	}
-	m, event, err := st.Transition(ctx, *id, revision, target, *reason, time.Now())
-	if err != nil {
-		return nil, storeError(err)
-	}
-	return map[string]any{"mission": m, "event": event}, nil
+		return map[string]any{"mission": m, "event": event}, nil
+	})
 }
 
-func missionEvents(st store.Store, args []string) (any, error) {
+func missionEvents(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission events")
 	id := fs.String("id", "", "mission identifier")
 	after := fs.Int64("after", 0, "only events with sequence greater than this")
@@ -188,17 +202,19 @@ func missionEvents(st store.Store, args []string) (any, error) {
 	if *id == "" {
 		return nil, usagef("mission events requires --id")
 	}
-	events, err := st.Events(context.Background(), *id, *after)
-	if err != nil {
-		return nil, storeError(err)
-	}
-	if events == nil {
-		events = []mission.Event{}
-	}
-	return map[string]any{"mission_id": *id, "events": events}, nil
+	return withStore(open, func(st store.Store) (any, error) {
+		events, err := st.Events(context.Background(), *id, *after)
+		if err != nil {
+			return nil, storeError(err)
+		}
+		if events == nil {
+			events = []mission.Event{}
+		}
+		return map[string]any{"mission_id": *id, "events": events}, nil
+	})
 }
 
-func missionTask(st store.Store, args []string) (any, error) {
+func missionTask(open storeOpener, args []string) (any, error) {
 	if len(args) == 0 || args[0] != "add" {
 		return nil, usagef("mission task requires the subcommand: add")
 	}
@@ -214,6 +230,10 @@ func missionTask(st store.Store, args []string) (any, error) {
 	if *id == "" || *taskID == "" {
 		return nil, usagef("mission task add requires --id and --task")
 	}
+	if !mission.ValidID(*taskID) {
+		return nil, &codedError{code: ExitUsage, kind: "invalid_task",
+			err: fmt.Errorf("%w: invalid task_id %q", mission.ErrInvalidTask, *taskID)}
+	}
 	deps := make([]mission.Dependency, 0, len(needs))
 	for _, raw := range needs {
 		dep := mission.Dependency{TaskID: *taskID, PrerequisiteID: raw}
@@ -223,18 +243,20 @@ func missionTask(st store.Store, args []string) (any, error) {
 		}
 		deps = append(deps, dep)
 	}
-	event, err := st.AddTask(context.Background(), *id, mission.Task{
-		ID:             *taskID,
-		State:          "Pending",
-		ContractDigest: *contract,
-	}, deps, time.Now())
-	if err != nil {
-		return nil, storeError(err)
-	}
-	return map[string]any{"mission_id": *id, "task_id": *taskID, "event": event}, nil
+	return withStore(open, func(st store.Store) (any, error) {
+		event, err := st.AddTask(context.Background(), *id, mission.Task{
+			ID:             *taskID,
+			State:          "Pending",
+			ContractDigest: *contract,
+		}, deps, time.Now())
+		if err != nil {
+			return nil, storeError(err)
+		}
+		return map[string]any{"mission_id": *id, "task_id": *taskID, "event": event}, nil
+	})
 }
 
-func missionDAG(st store.Store, args []string) (any, error) {
+func missionDAG(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission dag")
 	id := fs.String("id", "", "mission identifier")
 	if err := parseFlags(fs, args); err != nil {
@@ -243,17 +265,19 @@ func missionDAG(st store.Store, args []string) (any, error) {
 	if *id == "" {
 		return nil, usagef("mission dag requires --id")
 	}
-	order, err := st.ValidateDAG(context.Background(), *id)
-	if err != nil {
-		return nil, storeError(err)
-	}
-	if order == nil {
-		order = []string{}
-	}
-	return map[string]any{"mission_id": *id, "valid": true, "order": order}, nil
+	return withStore(open, func(st store.Store) (any, error) {
+		order, err := st.ValidateDAG(context.Background(), *id)
+		if err != nil {
+			return nil, storeError(err)
+		}
+		if order == nil {
+			order = []string{}
+		}
+		return map[string]any{"mission_id": *id, "valid": true, "order": order}, nil
+	})
 }
 
-func missionAttempts(st store.Store, args []string) (any, error) {
+func missionAttempts(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission attempts")
 	id := fs.String("id", "", "mission identifier")
 	active := fs.Bool("active", false, "list open attempts across all missions")
@@ -266,25 +290,27 @@ func missionAttempts(st store.Store, args []string) (any, error) {
 	if *id != "" && *active {
 		return nil, usagef("mission attempts takes either --id or --active, not both")
 	}
-	ctx := context.Background()
-	if *active {
-		attempts, err := st.ListActiveAttempts(ctx)
+	return withStore(open, func(st store.Store) (any, error) {
+		ctx := context.Background()
+		if *active {
+			attempts, err := st.ListActiveAttempts(ctx)
+			if err != nil {
+				return nil, storeError(err)
+			}
+			if attempts == nil {
+				attempts = []store.Attempt{}
+			}
+			return map[string]any{"active": true, "attempts": attempts}, nil
+		}
+		attempts, err := st.Attempts(ctx, *id)
 		if err != nil {
 			return nil, storeError(err)
 		}
 		if attempts == nil {
 			attempts = []store.Attempt{}
 		}
-		return map[string]any{"active": true, "attempts": attempts}, nil
-	}
-	attempts, err := st.Attempts(ctx, *id)
-	if err != nil {
-		return nil, storeError(err)
-	}
-	if attempts == nil {
-		attempts = []store.Attempt{}
-	}
-	return map[string]any{"mission_id": *id, "attempts": attempts}, nil
+		return map[string]any{"mission_id": *id, "attempts": attempts}, nil
+	})
 }
 
 // storeError maps port errors to stable exit codes and machine kinds.

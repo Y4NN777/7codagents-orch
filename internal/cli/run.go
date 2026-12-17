@@ -20,7 +20,7 @@ import (
 // missionRun materialises a disposable workspace, moves the mission to
 // Running, supervises the worker and records its observed outcome. The
 // workspace is kept for inspection; it is never removed automatically.
-func missionRun(st store.Store, args []string) (any, error) {
+func missionRun(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission run")
 	id := fs.String("id", "", "mission identifier")
 	source := fs.String("source", "", "source directory to copy into the workspace")
@@ -39,91 +39,93 @@ func missionRun(st store.Store, args []string) (any, error) {
 	if *timeout < 0 {
 		return nil, usagef("mission run: --timeout must not be negative")
 	}
-	// SIGINT/SIGTERM cancel the supervised worker group. Store writes use a
-	// background context so the outcome can still be recorded after a signal.
-	runCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	ctx := context.Background()
+	return withStore(open, func(st store.Store) (any, error) {
+		// SIGINT/SIGTERM cancel the supervised worker group. Store writes use a
+		// background context so the outcome can still be recorded after a signal.
+		runCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		ctx := context.Background()
 
-	current, err := st.LoadMission(ctx, *id)
-	if err != nil {
-		return nil, storeError(err)
-	}
-	if current.State != mission.Ready {
-		return nil, &codedError{
-			code: ExitFailed,
-			kind: "invalid_transition",
-			err:  fmt.Errorf("%w: %s → Running", store.ErrInvalidTransition, current.State),
+		current, err := st.LoadMission(ctx, *id)
+		if err != nil {
+			return nil, storeError(err)
 		}
-	}
-
-	ws, err := workspace.Materialize(*source, *dest)
-	if err != nil {
-		return nil, workspaceError(err)
-	}
-
-	m, attempt, _, err := st.BeginRun(ctx, *id, current.Revision, ws.Root, argv, time.Now())
-	if err != nil {
-		return nil, storeError(err)
-	}
-
-	runDir := filepath.Join(ws.Root, ".orch")
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
-		return nil, failf("workspace", err)
-	}
-	stdoutPath := filepath.Join(runDir, "stdout.log")
-	stderrPath := filepath.Join(runDir, "stderr.log")
-
-	spec := execution.Spec{
-		Argv:       argv,
-		Dir:        ws.Root,
-		StdoutPath: stdoutPath,
-		StderrPath: stderrPath,
-		Timeout:    *timeout,
-		OnStart: func(hookCtx context.Context, pid int, identity string) error {
-			return st.RecordProcess(hookCtx, *id, attempt.RunID, pid, identity)
-		},
-	}
-	res, runErr := execution.Run(runCtx, spec)
-
-	var runResult store.RunResult
-	if runErr != nil {
-		runResult = store.RunResult{
-			Outcome:  store.RunFailed,
-			ExitCode: -1,
-			Reason:   "worker could not run: " + runErr.Error(),
+		if current.State != mission.Ready {
+			return nil, &codedError{
+				code: ExitFailed,
+				kind: "invalid_transition",
+				err:  fmt.Errorf("%w: %s → Running", store.ErrInvalidTransition, current.State),
+			}
 		}
-	} else {
-		outcome, ok := storeOutcome(res.Outcome)
-		if !ok {
-			return nil, failf("execution", fmt.Errorf("unknown outcome %q", res.Outcome))
-		}
-		runResult = store.RunResult{
-			Outcome:  outcome,
-			ExitCode: res.ExitCode,
-			Signal:   res.Signal,
-			Reason:   runReason(res, *timeout),
-		}
-	}
 
-	m, finished, event, err := st.FinishRun(ctx, *id, attempt.RunID, runResult, time.Now())
-	if err != nil {
-		return nil, storeError(err)
-	}
-	result := map[string]any{
-		"mission":     m,
-		"attempt":     finished,
-		"event":       event,
-		"outcome":     string(finished.Outcome),
-		"workspace":   ws.Root,
-		"revision":    ws.Revision,
-		"stdout_path": stdoutPath,
-		"stderr_path": stderrPath,
-	}
-	if runErr != nil {
-		return result, &codedError{code: ExitFailed, kind: "worker_failed", err: runErr}
-	}
-	return result, runExitError(finished)
+		ws, err := workspace.Materialize(*source, *dest)
+		if err != nil {
+			return nil, workspaceError(err)
+		}
+
+		m, attempt, _, err := st.BeginRun(ctx, *id, current.Revision, ws.Root, argv, time.Now())
+		if err != nil {
+			return nil, storeError(err)
+		}
+
+		runDir := filepath.Join(ws.Root, ".orch")
+		if err := os.MkdirAll(runDir, 0o755); err != nil {
+			return nil, failf("workspace", err)
+		}
+		stdoutPath := filepath.Join(runDir, "stdout.log")
+		stderrPath := filepath.Join(runDir, "stderr.log")
+
+		spec := execution.Spec{
+			Argv:       argv,
+			Dir:        ws.Root,
+			StdoutPath: stdoutPath,
+			StderrPath: stderrPath,
+			Timeout:    *timeout,
+			OnStart: func(hookCtx context.Context, pid int, identity string) error {
+				return st.RecordProcess(hookCtx, *id, attempt.RunID, pid, identity)
+			},
+		}
+		res, runErr := execution.Run(runCtx, spec)
+
+		var runResult store.RunResult
+		if runErr != nil {
+			runResult = store.RunResult{
+				Outcome:  store.RunFailed,
+				ExitCode: -1,
+				Reason:   "worker could not run: " + runErr.Error(),
+			}
+		} else {
+			outcome, ok := storeOutcome(res.Outcome)
+			if !ok {
+				return nil, failf("execution", fmt.Errorf("unknown outcome %q", res.Outcome))
+			}
+			runResult = store.RunResult{
+				Outcome:  outcome,
+				ExitCode: res.ExitCode,
+				Signal:   res.Signal,
+				Reason:   runReason(res, *timeout),
+			}
+		}
+
+		m, finished, event, err := st.FinishRun(ctx, *id, attempt.RunID, runResult, time.Now())
+		if err != nil {
+			return nil, storeError(err)
+		}
+		result := map[string]any{
+			"mission":     m,
+			"attempt":     finished,
+			"event":       event,
+			"outcome":     string(finished.Outcome),
+			"workspace":   ws.Root,
+			"revision":    ws.Revision,
+			"stdout_path": stdoutPath,
+			"stderr_path": stderrPath,
+		}
+		if runErr != nil {
+			return result, &codedError{code: ExitFailed, kind: "worker_failed", err: runErr}
+		}
+		return result, runExitError(finished)
+	})
 }
 
 func storeOutcome(o execution.Outcome) (store.RunOutcome, bool) {

@@ -12,7 +12,7 @@ import (
 // missionReconcile declares an active attempt lost after an operator or a
 // restart has verified that its recorded process is gone. A live recorded
 // process is refused with exit 3 and nothing is written.
-func missionReconcile(st store.Store, args []string) (any, error) {
+func missionReconcile(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission reconcile")
 	id := fs.String("id", "", "mission identifier")
 	attemptNumber := fs.Int("attempt", 0, "attempt number to reconcile")
@@ -23,21 +23,23 @@ func missionReconcile(st store.Store, args []string) (any, error) {
 	if *id == "" || *attemptNumber < 1 {
 		return nil, usagef("mission reconcile requires --id and --attempt (>= 1)")
 	}
-	m, lost, event, err := st.ReconcileAttempt(context.Background(), *id, *attemptNumber, time.Now(), func(pid int, identity string) store.Liveness {
-		return store.Liveness(execution.CheckLiveness(pid, identity))
-	}, *force)
-	if err != nil {
-		return nil, storeError(err)
-	}
-	result := map[string]any{
-		"mission": m,
-		"attempt": lost,
-		"event":   event,
-		"outcome": string(lost.Outcome),
-	}
-	return result, &codedError{
-		code: ExitInconsistent,
-		kind: "attempt_lost",
-		err:  errors.New("attempt reconciled as lost; mission interrupted"),
-	}
+	return withStore(open, func(st store.Store) (any, error) {
+		m, lost, event, err := st.ReconcileAttempt(context.Background(), *id, *attemptNumber, time.Now(), func(pid int, identity string) store.Liveness {
+			return store.Liveness(execution.CheckLiveness(pid, identity))
+		}, *force)
+		if err != nil {
+			return nil, storeError(err)
+		}
+		result := map[string]any{
+			"mission": m,
+			"attempt": lost,
+			"event":   event,
+			"outcome": string(lost.Outcome),
+		}
+		return result, &codedError{
+			code: ExitInconsistent,
+			kind: "attempt_lost",
+			err:  errors.New("attempt reconciled as lost; mission interrupted"),
+		}
+	})
 }

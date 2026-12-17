@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -155,5 +156,45 @@ func TestHumanOutputHasNoJSON(t *testing.T) {
 	}
 	if stderr != "" {
 		t.Fatalf("stderr = %q", stderr)
+	}
+}
+
+func TestUsageErrorsDoNotCreateDatabase(t *testing.T) {
+	cases := map[string][]string{
+		"no mission subcommand":     {"mission"},
+		"unknown subcommand":        {"mission", "nope"},
+		"show missing id":           {"mission", "show"},
+		"create missing goal":       {"mission", "create", "--id", "M-1", "--criterion", "C-1:x"},
+		"create missing criteria":   {"mission", "create", "--id", "M-1", "--goal", "g"},
+		"create invalid id":         {"mission", "create", "--id", "-M", "--goal", "g", "--criterion", "C-1:x"},
+		"transition missing to":     {"mission", "transition", "--id", "M-1"},
+		"transition bad state":      {"mission", "transition", "--id", "M-1", "--to", "Sleeping"},
+		"events trailing arg":       {"mission", "events", "--id", "M-1", "extra"},
+		"task missing subcommand":   {"mission", "task"},
+		"task missing task":         {"mission", "task", "add", "--id", "M-1"},
+		"task invalid id":           {"mission", "task", "add", "--id", "M-1", "--task", "-T"},
+		"dag missing id":            {"mission", "dag"},
+		"attempts missing scope":    {"mission", "attempts"},
+		"run missing workspace":     {"mission", "run", "--id", "M-1", "--source", ".", "--", "true"},
+		"reconcile missing attempt": {"mission", "reconcile", "--id", "M-1"},
+		"reconcile trailing arg":    {"mission", "reconcile", "--id", "M-1", "--attempt", "1", "extra"},
+	}
+	for name, args := range cases {
+		t.Run(name, func(t *testing.T) {
+			db := filepath.Join(t.TempDir(), ".orch", "state.db")
+			var stdout, stderr bytes.Buffer
+			app := New(&stdout, &stderr)
+			app.DBPath = db
+			code := app.Run(append([]string{"--json"}, args...))
+			if code != ExitUsage {
+				t.Fatalf("exit = %d, want %d; stdout=%s", code, ExitUsage, stdout.String())
+			}
+			if _, err := os.Stat(db); !os.IsNotExist(err) {
+				t.Fatalf("usage error created database: %v", err)
+			}
+			if _, err := os.Stat(filepath.Dir(db)); !os.IsNotExist(err) {
+				t.Fatalf("usage error created state directory: %v", err)
+			}
+		})
 	}
 }
