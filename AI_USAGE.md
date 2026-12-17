@@ -73,5 +73,6 @@ by hand, and run `scripts/ai-usage.sh --check` before submitting.
 | 2026-12-13 | [2026-12-13 — P0.1 bootstrap and repository publication](docs/ai-usage/2026-12-13-p0.1-bootstrap.md) | Y4NN777 |
 | 2026-12-13 | [2026-12-13 — P0.2 mission store, transitions, journal and DAG](docs/ai-usage/2026-12-13-p0.2-mission-store.md) | Y4NN777 |
 | 2026-12-13 | [2026-12-13 — Foundation decisions recorded (socle)](docs/ai-usage/2026-12-13-socle-decisions.md) | Y4NN777 |
+| 2026-12-17 | [2026-12-17 — P0.3 workspace, supervisor, cancellation and reconciliation](docs/ai-usage/2026-12-17-p0.3-workspace-supervisor-reconcile.md) | Y4NN777 |
 
 <!-- END AI-USAGE RECORDS -->
