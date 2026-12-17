@@ -3,12 +3,15 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$root"
 # shellcheck source=lib/common.sh
 source "$root/scripts/lib/common.sh"
 
 require_cmd go
+require_cmd gofmt
 require_cmd git
 require_cmd bash
+require_cmd sh
 
 go_version=$(go env GOVERSION)
 case $go_version in

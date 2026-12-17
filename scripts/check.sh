@@ -18,7 +18,7 @@ else
 fi
 
 if go vet ./...; then note "go vet ok"; else bad "go vet"; fi
-if go test ./...; then note "go test ok"; else bad "go test"; fi
+if go test -race ./... -count=1; then note "go test -race ok"; else bad "go test -race"; fi
 
 mkdir -p var/bin
 if go build -o var/bin/orch ./cmd/orch; then note "go build ok"; else bad "go build"; fi
