@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -139,6 +140,56 @@ func TestRunPreCancelledContext(t *testing.T) {
 	}
 	if _, err := os.Stat(spec.StdoutPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("stdout created despite a cancelled context: %v", err)
+	}
+}
+
+func TestTerminateGroupSignalsDirectChildOutsideGroup(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh not installed")
+	}
+	ready := filepath.Join(t.TempDir(), "ready")
+	cmd := exec.Command(sh, "-c", `trap '' TERM; : > "$1"; while :; do sleep 1; done`, "sh", ready)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("helper shell never installed its TERM trap")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	waitCh := make(chan error, 1)
+	go func() { waitCh <- cmd.Wait() }()
+	start := time.Now()
+	err = terminateGroup(pid, 150*time.Millisecond, waitCh)
+	if errors.Is(err, errProcessNotReaped) {
+		t.Fatalf("terminateGroup gave up without reaping: %v", err)
+	}
+	if _, signal := exitStatus(err); signal != int(syscall.SIGKILL) {
+		t.Fatalf("wait error = %v, signal = %d, want SIGKILL", err, signal)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("termination took %v; direct child was not signalled", elapsed)
+	}
+	waitGone(t, pid, 2*time.Second)
+}
+
+func TestTerminateGroupBoundsWaitAfterKill(t *testing.T) {
+	never := make(chan error)
+	start := time.Now()
+	err := terminateGroup(0x7fffffff, 20*time.Millisecond, never)
+	if !errors.Is(err, errProcessNotReaped) {
+		t.Fatalf("error = %v, want %v", err, errProcessNotReaped)
+	}
+	if elapsed := time.Since(start); elapsed > killReapTimeout+time.Second {
+		t.Fatalf("terminateGroup blocked for %v", elapsed)
 	}
 }
 

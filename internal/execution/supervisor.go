@@ -109,14 +109,22 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 	return result, nil
 }
 
-// terminateGroup signals the process group, waits up to grace, then forces it.
-// Once the direct child is reaped, any straggler left in the group is killed.
-// It consumes the single wait result.
+const killReapTimeout = time.Second
+
+var errProcessNotReaped = errors.New("process not reaped after SIGKILL")
+
+// terminateGroup signals the process group and the direct child, waits up to
+// grace, then forces both. Signalling the direct PID too covers a child that
+// left its original process group with setsid or setpgid. Once the direct
+// child is reaped, any straggler left in the group is killed. The wait for
+// the single wait result is bounded so an unkillable child cannot hang the
+// supervisor forever.
 func terminateGroup(pid int, grace time.Duration, waitCh <-chan error) error {
 	if grace <= 0 {
 		grace = defaultGracePeriod
 	}
 	_ = syscall.Kill(-pid, syscall.SIGTERM)
+	_ = syscall.Kill(pid, syscall.SIGTERM)
 	var waitErr error
 	select {
 	case waitErr = <-waitCh:
@@ -125,7 +133,13 @@ func terminateGroup(pid int, grace time.Duration, waitCh <-chan error) error {
 	case <-time.After(grace):
 	}
 	_ = syscall.Kill(-pid, syscall.SIGKILL)
-	return <-waitCh
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+	select {
+	case waitErr = <-waitCh:
+		return waitErr
+	case <-time.After(killReapTimeout):
+		return fmt.Errorf("%w: pid %d", errProcessNotReaped, pid)
+	}
 }
 
 func exitStatus(waitErr error) (code, signal int) {
