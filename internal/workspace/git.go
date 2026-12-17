@@ -13,6 +13,8 @@ import (
 // it did not create.
 const MarkerName = ".orch-workspace"
 
+const markerHeader = "orch workspace v1\n"
+
 // Git errors. Callers match them with errors.Is.
 var (
 	ErrGitUnavailable = errors.New("git is not available")
@@ -43,7 +45,7 @@ func Materialize(src, dest string) (Workspace, error) {
 		os.RemoveAll(destAbs)
 		return Workspace{}, cause
 	}
-	marker := fmt.Sprintf("orch workspace v1\nsource: %s\n", srcAbs)
+	marker := fmt.Sprintf("%ssource: %s\n", markerHeader, srcAbs)
 	if err := os.WriteFile(filepath.Join(destAbs, MarkerName), []byte(marker), 0o644); err != nil {
 		return cleanup(fmt.Errorf("%w: %v", ErrGitBaseline, err))
 	}

@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -28,13 +29,33 @@ func (w Workspace) Remove() error {
 	if !info.IsDir() {
 		return fmt.Errorf("%w: %s is not a directory", ErrNotWorkspace, root)
 	}
-	for _, required := range []string{MarkerName, ".git"} {
-		if _, err := os.Lstat(filepath.Join(root, required)); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("%w: %s missing %s", ErrNotWorkspace, root, required)
-			}
-			return err
+	markerPath := filepath.Join(root, MarkerName)
+	markerInfo, err := os.Lstat(markerPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%w: %s missing %s", ErrNotWorkspace, root, MarkerName)
 		}
+		return err
+	}
+	if !markerInfo.Mode().IsRegular() {
+		return fmt.Errorf("%w: %s is not a regular marker file", ErrNotWorkspace, markerPath)
+	}
+	marker, err := os.ReadFile(markerPath)
+	if err != nil {
+		return err
+	}
+	if !bytes.HasPrefix(marker, []byte(markerHeader)) {
+		return fmt.Errorf("%w: %s has an unrecognised marker", ErrNotWorkspace, root)
+	}
+	gitInfo, err := os.Lstat(filepath.Join(root, ".git"))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%w: %s missing .git", ErrNotWorkspace, root)
+		}
+		return err
+	}
+	if !gitInfo.IsDir() {
+		return fmt.Errorf("%w: %s/.git is not a directory", ErrNotWorkspace, root)
 	}
 	return os.RemoveAll(root)
 }
