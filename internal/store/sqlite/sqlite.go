@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	modernc "modernc.org/sqlite"
 
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
@@ -196,16 +196,43 @@ var migrations = []migration{
 // begins with BEGIN IMMEDIATE (via the DSN) and re-reads user_version inside
 // the transaction, so concurrent Open calls on the same file serialize and a
 // late opener sees the work already done instead of replaying it.
+//
+// Opening a fresh connection executes PRAGMA journal_mode(WAL) from the DSN.
+// While another opener is switching the file to WAL, that pragma can report
+// SQLITE_BUSY without consulting busy_timeout. A busy attempt is therefore
+// rolled back and retried with bounded backoff until a deadline; every retry
+// re-reads user_version, so partially applied work is never replayed.
 func migrate(db *sql.DB) error {
+	deadline := time.Now().Add(5 * time.Second)
+	delay := 5 * time.Millisecond
+	for {
+		err := migrateSteps(db)
+		if err == nil {
+			return nil
+		}
+		if !isBusy(err) || !time.Now().Before(deadline) {
+			return err
+		}
+		time.Sleep(delay)
+		if delay < 50*time.Millisecond {
+			delay *= 2
+			if delay > 50*time.Millisecond {
+				delay = 50 * time.Millisecond
+			}
+		}
+	}
+}
+
+func migrateSteps(db *sql.DB) error {
 	for {
 		tx, err := db.Begin()
 		if err != nil {
-			return err
+			return fmt.Errorf("begin migration: %w", err)
 		}
 		var version int
 		if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 			tx.Rollback()
-			return err
+			return fmt.Errorf("read schema version: %w", err)
 		}
 		if version > schemaVersion {
 			tx.Rollback()
@@ -213,7 +240,7 @@ func migrate(db *sql.DB) error {
 		}
 		if version == schemaVersion {
 			if err := tx.Commit(); err != nil {
-				return err
+				return fmt.Errorf("commit schema check: %w", err)
 			}
 			return nil
 		}
@@ -239,8 +266,22 @@ func migrate(db *sql.DB) error {
 			return fmt.Errorf("migrate to schema v%d: %w", next.version, err)
 		}
 		if err := tx.Commit(); err != nil {
+			tx.Rollback()
 			return fmt.Errorf("migrate to schema v%d: %w", next.version, err)
 		}
+	}
+}
+
+func isBusy(err error) bool {
+	var sqliteErr *modernc.Error
+	if !errors.As(err, &sqliteErr) {
+		return false
+	}
+	switch code := sqliteErr.Code() & 0xff; code {
+	case 5, 6: // SQLITE_BUSY, SQLITE_LOCKED
+		return true
+	default:
+		return false
 	}
 }
 
