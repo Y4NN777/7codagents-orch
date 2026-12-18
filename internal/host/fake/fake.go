@@ -53,9 +53,9 @@ func (h *Host) Probe() host.Capabilities {
 	}
 }
 
-func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, []host.Event, error) {
-	if spec.MissionID == "" || spec.AssignmentID == "" || len(spec.Argv) == 0 {
-		return host.RunHandle{}, nil, fmt.Errorf("%w: mission_id, assignment_id and argv are required", host.ErrInvalidSpec)
+func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, error) {
+	if spec.MissionID == "" || spec.AssignmentID == "" || len(spec.Argv) == 0 || spec.Prompt != "" {
+		return host.RunHandle{}, nil, fmt.Errorf("%w: mission_id, assignment_id and argv are required; prompt is not used", host.ErrInvalidSpec)
 	}
 	scenario := spec.Scenario
 	if scenario == "" {
@@ -75,7 +75,7 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, []host.Event, error)
 
 	argv := append([]string(nil), spec.Argv...)
 	events := []host.Event{
-		h.event(spec, handle, "run.started", map[string]any{
+		h.event(spec, handle, 1, host.EventRunStarted, map[string]any{
 			"assignment_id": spec.AssignmentID,
 			"workspace":     spec.Workspace,
 			"argv":          argv,
@@ -84,27 +84,32 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, []host.Event, error)
 	switch scenario {
 	case ScenarioSuccess:
 		events = append(events,
-			h.event(spec, handle, "run.output", map[string]any{"stream": "stdout", "text": "fake output"}),
-			h.event(spec, handle, "run.terminated", map[string]any{"exit_code": 0}),
+			h.event(spec, handle, 2, host.EventRunOutput, map[string]any{"stream": "stdout", "text": "fake output"}),
+			h.event(spec, handle, 3, host.EventRunTerminated, map[string]any{"exit_code": 0}),
 		)
 	case ScenarioFailure:
 		events = append(events,
-			h.event(spec, handle, "run.output", map[string]any{"stream": "stderr", "text": "fake failure"}),
-			h.event(spec, handle, "run.terminated", map[string]any{"exit_code": 1}),
+			h.event(spec, handle, 2, host.EventRunOutput, map[string]any{"stream": "stderr", "text": "fake failure"}),
+			h.event(spec, handle, 3, host.EventRunTerminated, map[string]any{"exit_code": 1}),
 		)
 	case ScenarioCrash:
 		events = append(events,
-			h.event(spec, handle, "run.terminated", map[string]any{"crash": true, "exit_code": 137}),
+			h.event(spec, handle, 2, host.EventRunTerminated, map[string]any{"crash": true, "exit_code": 137}),
 		)
 	case ScenarioTimeout:
 		events = append(events,
-			h.event(spec, handle, "run.terminated", map[string]any{"timeout": true, "exit_code": 124}),
+			h.event(spec, handle, 2, host.EventRunTerminated, map[string]any{"timeout": true, "exit_code": 124}),
 		)
 	}
-	return handle, events, nil
+	stream := make(chan host.Event, len(events))
+	for _, event := range events {
+		stream <- event
+	}
+	close(stream)
+	return handle, stream, nil
 }
 
-func (h *Host) Resume(spec host.ResumeSpec) (host.RunHandle, []host.Event, error) {
+func (h *Host) Resume(spec host.ResumeSpec) (host.RunHandle, <-chan host.Event, error) {
 	return host.RunHandle{}, nil, fmt.Errorf("%w: fake host cannot resume %q", host.ErrUnsupported, spec.RunID)
 }
 
@@ -123,14 +128,14 @@ func validScenario(s string) bool {
 	return false
 }
 
-func (h *Host) event(spec host.LaunchSpec, handle host.RunHandle, typ string, payload map[string]any) host.Event {
+func (h *Host) event(spec host.LaunchSpec, handle host.RunHandle, sequence int64, typ string, payload map[string]any) host.Event {
 	event := host.Event{
 		SchemaVersion: "1",
 		EventID:       fmt.Sprintf("%s-%06d", h.prefix, h.eventSeq),
 		MissionID:     spec.MissionID,
 		RunID:         handle.RunID,
 		Attempt:       handle.Attempt,
-		Sequence:      h.eventSeq,
+		Sequence:      sequence,
 		Timestamp:     h.now(),
 		Source:        "host.fake",
 		Type:          typ,

@@ -18,6 +18,15 @@ const (
 	Unsupported Enforcement = "unsupported"
 )
 
+// Normalized event types produced by host adapters. Unknown native records
+// are preserved as EventHostOpaque; run.terminated is always the final event.
+const (
+	EventRunStarted    = "run.started"
+	EventRunOutput     = "run.output"
+	EventRunTerminated = "run.terminated"
+	EventHostOpaque    = "host.event"
+)
+
 var (
 	// ErrUnsupported is returned for a control the adapter does not implement.
 	ErrUnsupported = errors.New("host: unsupported capability")
@@ -38,11 +47,13 @@ type Capabilities struct {
 }
 
 // LaunchSpec is an immutable, already-resolved assignment. Argv is passed as a
-// vector and is never interpolated into a shell string.
+// vector and is never interpolated into a shell string. Native agent hosts use
+// Prompt instead of Argv; a spec carrying both is invalid.
 type LaunchSpec struct {
 	AssignmentID string
 	MissionID    string
 	Workspace    string
+	Prompt       string
 	Argv         []string
 	Deadline     time.Time
 	Scenario     string
@@ -77,12 +88,15 @@ type Event struct {
 	Payload       map[string]any `json:"payload,omitempty"`
 }
 
-// Host is the port every execution adapter implements. Start returns the
-// handle before any process work is observed, so launch intent can be recorded
-// first; the returned events are the deterministic observations of this call.
+// Host is the port every execution adapter implements. Start and Resume return
+// a handle and an open event stream before the run terminates; the stream
+// yields run.started first, zero or more observations and exactly one
+// run.terminated, then closes. On error no run exists and no stream is
+// returned. Stop cancels a known run and returns after it has terminated; it
+// is idempotent once the run has ended.
 type Host interface {
 	Probe() Capabilities
-	Start(spec LaunchSpec) (RunHandle, []Event, error)
-	Resume(spec ResumeSpec) (RunHandle, []Event, error)
+	Start(spec LaunchSpec) (RunHandle, <-chan Event, error)
+	Resume(spec ResumeSpec) (RunHandle, <-chan Event, error)
 	Stop(handle RunHandle) error
 }

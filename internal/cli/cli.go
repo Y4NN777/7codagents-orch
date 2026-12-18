@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/Y4NN777/7codagents-orch/internal/host"
+	"github.com/Y4NN777/7codagents-orch/internal/host/claude"
 	"github.com/Y4NN777/7codagents-orch/internal/host/fake"
 )
 
@@ -67,6 +68,7 @@ type App struct {
 	Stdout io.Writer
 	Stderr io.Writer
 	Fake   host.Host
+	Claude host.Host
 	// Root is the repository root used by doctor; empty means discover.
 	Root string
 	// DBPath overrides the state database; empty uses ORCH_DB or
@@ -76,7 +78,7 @@ type App struct {
 
 // New returns an App wired with the fake host.
 func New(stdout, stderr io.Writer) *App {
-	return &App{Stdout: stdout, Stderr: stderr, Fake: fake.New(nil)}
+	return &App{Stdout: stdout, Stderr: stderr, Fake: fake.New(nil), Claude: claude.New(claude.Options{})}
 }
 
 // Run parses args (without the program name) and returns a process exit code.
@@ -233,16 +235,49 @@ func (a *App) host(args []string) (any, error) {
 		if len(args) > 1 {
 			return nil, usagef("host list: unexpected argument %q", args[1])
 		}
-		return []host.Capabilities{a.Fake.Probe()}, nil
-	case "probe":
-		if len(args) > 1 {
-			return nil, usagef("host probe: unexpected argument %q", args[1])
+		caps := []host.Capabilities{a.Fake.Probe()}
+		if a.Claude != nil {
+			caps = append(caps, a.Claude.Probe())
 		}
-		return a.Fake.Probe(), nil
+		return caps, nil
+	case "probe":
+		return a.probeHost(args[1:])
 	case "simulate":
 		return a.simulate(args[1:])
 	default:
 		return nil, usagef("unknown host subcommand %q", args[0])
+	}
+}
+
+func (a *App) probeHost(args []string) (any, error) {
+	adapter := "fake"
+	for len(args) > 0 {
+		arg := args[0]
+		if arg == "--adapter" {
+			if len(args) < 2 {
+				return nil, usagef("--adapter requires a value")
+			}
+			adapter = args[1]
+			args = args[2:]
+			continue
+		}
+		if strings.HasPrefix(arg, "--adapter=") {
+			adapter = strings.TrimPrefix(arg, "--adapter=")
+			args = args[1:]
+			continue
+		}
+		return nil, usagef("host probe: unexpected argument %q", arg)
+	}
+	switch adapter {
+	case "fake":
+		return a.Fake.Probe(), nil
+	case "claude", "claude-code":
+		if a.Claude == nil {
+			return nil, &codedError{code: ExitUnsupported, kind: "unsupported", err: errors.New("claude adapter is not configured")}
+		}
+		return a.Claude.Probe(), nil
+	default:
+		return nil, usagef("host probe: unknown adapter %q (want fake or claude-code)", adapter)
 	}
 }
 
@@ -287,7 +322,7 @@ func (a *App) simulate(args []string) (any, error) {
 		args = args[1:]
 	}
 
-	handle, events, err := a.Fake.Start(host.LaunchSpec{
+	handle, stream, err := a.Fake.Start(host.LaunchSpec{
 		AssignmentID: assignment,
 		MissionID:    mission,
 		Workspace:    workspace,
@@ -299,6 +334,10 @@ func (a *App) simulate(args []string) (any, error) {
 			return nil, &codedError{code: ExitUnsupported, kind: "unsupported", err: err}
 		}
 		return nil, &codedError{code: ExitUsage, kind: "invalid_input", err: err}
+	}
+	events := []host.Event{}
+	for event := range stream {
+		events = append(events, event)
 	}
 	if err := a.Fake.Stop(handle); err != nil {
 		return nil, failf("host", err)
@@ -319,7 +358,7 @@ func outcome(events []host.Event) map[string]any {
 	}
 	last := events[len(events)-1]
 	switch last.Type {
-	case "run.terminated":
+	case host.EventRunTerminated:
 		status := "exited"
 		if crash, _ := last.Payload["crash"].(bool); crash {
 			status = "crashed"

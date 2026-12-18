@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Y4NN777/7codagents-orch/internal/host"
+	"github.com/Y4NN777/7codagents-orch/internal/host/hosttest"
 )
 
 func spec(scenario string) host.LaunchSpec {
@@ -42,10 +43,11 @@ func TestProbeIsHonestAboutResume(t *testing.T) {
 
 func TestStartSuccessEvents(t *testing.T) {
 	h := New(nil)
-	handle, events, err := h.Start(spec(ScenarioSuccess))
+	handle, stream, err := h.Start(spec(ScenarioSuccess))
 	if err != nil {
 		t.Fatal(err)
 	}
+	events := hosttest.Collect(t, stream)
 	if handle.RunID != "run-001" || handle.Attempt != 1 || handle.Host != "fake" {
 		t.Fatalf("handle = %+v", handle)
 	}
@@ -82,10 +84,11 @@ func TestScenariosTerminateDifferently(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.scenario, func(t *testing.T) {
-			_, events, err := New(nil).Start(spec(tc.scenario))
+			_, stream, err := New(nil).Start(spec(tc.scenario))
 			if err != nil {
 				t.Fatal(err)
 			}
+			events := hosttest.Collect(t, stream)
 			last := events[len(events)-1]
 			if last.Type != tc.lastType {
 				t.Fatalf("last type = %q", last.Type)
@@ -148,4 +151,22 @@ func TestStartIsDeterministic(t *testing.T) {
 
 func eventID(seq int) string {
 	return fmt.Sprintf("evt-%06d", seq)
+}
+
+func TestFakeConformance(t *testing.T) {
+	hosttest.Run(t, hosttest.Factory{
+		New: func(t *testing.T) host.Host { return New(nil) },
+		ValidSpec: func(t *testing.T) host.LaunchSpec {
+			return host.LaunchSpec{
+				AssignmentID: "A-001",
+				MissionID:    "M-001",
+				Workspace:    "ws-001",
+				Argv:         []string{"fake-agent"},
+				Scenario:     ScenarioSuccess,
+			}
+		},
+		InvalidSpec: func(t *testing.T) host.LaunchSpec {
+			return host.LaunchSpec{MissionID: "M-001", Scenario: ScenarioSuccess}
+		},
+	})
 }

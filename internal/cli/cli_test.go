@@ -85,12 +85,40 @@ func TestHostListReportsFakeHonestly(t *testing.T) {
 		t.Fatalf("exit = %d", code)
 	}
 	list := env.Result.([]any)
-	if len(list) != 1 {
-		t.Fatalf("got %d hosts", len(list))
+	if len(list) != 2 {
+		t.Fatalf("got %d hosts, want fake and claude-code", len(list))
 	}
 	caps := list[0].(map[string]any)
 	if caps["host"] != "fake" || caps["resume"] != "unsupported" {
+		t.Fatalf("fake capabilities = %+v", caps)
+	}
+	claudeCaps := list[1].(map[string]any)
+	if claudeCaps["host"] != "claude-code" || claudeCaps["resume"] != "unsupported" {
+		t.Fatalf("claude capabilities = %+v", claudeCaps)
+	}
+	if claudeCaps["version"] == "" {
+		for _, field := range []string{"launch", "stop", "event_stream"} {
+			if claudeCaps[field] != "unsupported" {
+				t.Fatalf("missing Claude binary reports %s=%v", field, claudeCaps[field])
+			}
+		}
+	} else if claudeCaps["launch"] != "enforced" || claudeCaps["stop"] != "enforced" || claudeCaps["event_stream"] != "enforced" {
+		t.Fatalf("present Claude binary capabilities = %+v", claudeCaps)
+	}
+}
+
+func TestHostProbeAdapterSelection(t *testing.T) {
+	code, env, _ := run(t, "--json", "host", "probe", "--adapter", "claude")
+	if code != ExitOK {
+		t.Fatalf("exit = %d", code)
+	}
+	caps := env.Result.(map[string]any)
+	if caps["host"] != "claude-code" || caps["resume"] != "unsupported" {
 		t.Fatalf("capabilities = %+v", caps)
+	}
+	code, _, _ = run(t, "--json", "host", "probe", "--adapter", "unknown")
+	if code != ExitUsage {
+		t.Fatalf("unknown adapter exit = %d, want %d", code, ExitUsage)
 	}
 }
 
