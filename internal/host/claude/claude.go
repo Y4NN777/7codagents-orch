@@ -58,6 +58,13 @@ type Options struct {
 	Grace time.Duration
 	// Clock supplies event timestamps; nil uses time.Now in UTC.
 	Clock func() time.Time
+	// Payload bounds and filters payloads before delivery. The zero value
+	// digests content fields (no native text retained) with a 64 KiB cap.
+	Payload host.PayloadPolicy
+	// Delivery bounds the in-memory event queue and disk spool. The zero
+	// value keeps 64 events in memory and spills up to 8 MiB to an unlinked
+	// temporary file.
+	Delivery host.DeliveryPolicy
 }
 
 type completedRun struct {
@@ -73,6 +80,8 @@ type Host struct {
 	clock     func() time.Time
 	env       []string
 	probeEnv  []string
+	payload   host.PayloadPolicy
+	delivery  host.DeliveryPolicy
 	configErr error
 
 	mu             sync.Mutex
@@ -117,6 +126,14 @@ func New(opts Options) *Host {
 	if err := validEnv(opts.ProbeEnv); err != nil && h.configErr == nil {
 		h.configErr = err
 	}
+	if err := opts.Payload.Validate(); err != nil && h.configErr == nil {
+		h.configErr = err
+	}
+	if err := opts.Delivery.Validate(); err != nil && h.configErr == nil {
+		h.configErr = err
+	}
+	h.payload = opts.Payload.Normalize()
+	h.delivery = opts.Delivery.Normalize()
 	h.env = buildEnv(opts.Env)
 	h.probeEnv = buildEnv(opts.ProbeEnv)
 	return h
@@ -406,31 +423,41 @@ type run struct {
 	sessionID   string
 	resultCount int
 	resultOK    bool
+
+	// Bounded delivery: queue holds up to Delivery.MaxQueuedEvents events;
+	// overflow is serialized to an unlinked temp file up to MaxSpoolBytes.
 	queue       []host.Event
+	spoolPath   string
+	spoolW      *os.File
+	spoolR      *os.File
+	spoolBuf    *bufio.Reader
+	spoolCount  int
+	spoolBytes  int64
+	spoolFailed bool
+	dropped     int64
 	queueClosed bool
 	sealed      bool
 }
 
-// pump is the only sender on the public event channel. Producers append to an
-// in-memory queue under mu, so delivery order always equals sequence order and
-// process supervision never blocks on a slow consumer.
+// pump is the only sender on the public event channel. Producers append to a
+// bounded in-memory queue or unlinked spool under mu, so delivery order
+// always equals sequence order and supervision never blocks on a slow or
+// absent consumer. Excess observations beyond the spool bound are dropped and
+// counted in the terminal event.
 func (r *run) pump() {
 	defer close(r.events)
+	defer r.discardSpool()
 	for {
 		r.mu.Lock()
-		if len(r.queue) == 0 {
-			if r.queueClosed {
-				r.mu.Unlock()
-				return
-			}
-			r.mu.Unlock()
+		event, ok, done := r.popLocked()
+		r.mu.Unlock()
+		if done {
+			return
+		}
+		if !ok {
 			<-r.wake
 			continue
 		}
-		event := r.queue[0]
-		r.queue[0] = host.Event{}
-		r.queue = r.queue[1:]
-		r.mu.Unlock()
 		r.events <- event
 	}
 }
@@ -444,10 +471,17 @@ func (r *run) emitForced(typ string, payload map[string]any) {
 }
 
 func (r *run) enqueue(typ string, payload map[string]any, force bool) {
+	clean := r.h.payload.Sanitize(payload)
 	r.mu.Lock()
 	if r.queueClosed || (r.sealed && !force) {
 		r.mu.Unlock()
 		return
+	}
+	if force && r.dropped > 0 {
+		clean["events_dropped"] = r.dropped
+	}
+	if force && r.spoolFailed {
+		clean["spool_failed"] = true
 	}
 	r.seq++
 	event := host.Event{
@@ -460,14 +494,195 @@ func (r *run) enqueue(typ string, payload map[string]any, force bool) {
 		Timestamp:     r.h.clock().UTC(),
 		Source:        eventSource,
 		Type:          typ,
-		Payload:       payload,
+		Payload:       clean,
 	}
-	r.queue = append(r.queue, event)
+	accepted := r.appendLocked(event, force)
 	r.mu.Unlock()
-	select {
-	case r.wake <- struct{}{}:
-	default:
+	if accepted {
+		select {
+		case r.wake <- struct{}{}:
+		default:
+		}
 	}
+}
+
+// spoolReserve is headroom kept for the terminal event and its dropped-event
+// counters so that a full spool still lets run.terminated be delivered.
+const spoolReserve = int64(2 << 10)
+
+// appendLocked queues event in memory or the spool. It returns true when the
+// event was retained. Force is reserved for the terminal event: it may add one
+// queue slot beyond the limit, or use the spool reserve, so a full queue/spool
+// still terminates the stream.
+func (r *run) appendLocked(event host.Event, force bool) bool {
+	limit := r.h.delivery.MaxQueuedEvents
+	if r.spoolW == nil {
+		if force || len(r.queue) < limit {
+			r.queue = append(r.queue, event)
+			return true
+		}
+		if r.spoolFailed {
+			r.dropped++
+			return false
+		}
+		if err := r.startSpoolLocked(); err != nil {
+			r.spoolFailed = true
+			r.dropped++
+			return false
+		}
+	}
+	line, err := json.Marshal(event)
+	if err != nil {
+		if !force {
+			r.dropped++
+			return false
+		}
+		// The terminal event is retained even if its payload cannot be
+		// serialized, dropping any pending spooled observations first so it
+		// remains the final event.
+		r.dropped += int64(r.spoolCount)
+		r.closeSpoolLocked()
+		r.queue = append(r.queue, event)
+		return true
+	}
+	line = append(line, '\n')
+	if force {
+		// The terminal event uses the full hard spool bound, not the soft
+		// bound that reserves headroom for it. If it still cannot fit (or
+		// the write fails), pending spooled observations are counted as
+		// dropped and the terminal event is queued instead, keeping both the
+		// spool bound and the exactly-one-final-event contract.
+		if r.spoolBytes+int64(len(line)) <= r.h.delivery.MaxSpoolBytes {
+			if _, err := r.spoolW.Write(line); err == nil {
+				r.spoolBytes += int64(len(line))
+				r.spoolCount++
+				return true
+			}
+			r.spoolFailed = true
+		}
+		r.dropped += int64(r.spoolCount)
+		r.closeSpoolLocked()
+		r.queue = append(r.queue, event)
+		return true
+	}
+	softLimit := r.h.delivery.MaxSpoolBytes - spoolReserve
+	if softLimit < 0 {
+		softLimit = 0
+	}
+	if r.spoolBytes+int64(len(line)) > softLimit {
+		r.dropped++
+		return false
+	}
+	if _, err := r.spoolW.Write(line); err != nil {
+		r.spoolFailed = true
+		r.dropped++
+		return false
+	}
+	r.spoolBytes += int64(len(line))
+	r.spoolCount++
+	return true
+}
+
+func (r *run) startSpoolLocked() error {
+	f, err := os.CreateTemp("", "orch-host-events-*")
+	if err != nil {
+		return err
+	}
+	path := f.Name()
+	reader, err := os.Open(path)
+	if err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	// Unlink immediately: the open descriptors keep the anonymous spool
+	// usable and the space is released when both are closed, even if the
+	// process or a stalled consumer is abandoned.
+	_ = os.Remove(path)
+	r.spoolPath = path
+	r.spoolW = f
+	r.spoolR = reader
+	r.spoolBuf = bufio.NewReaderSize(reader, 64*1024)
+	softLimit := r.h.delivery.MaxSpoolBytes - spoolReserve
+	if softLimit < 0 {
+		softLimit = 0
+	}
+	for i := range r.queue {
+		line, err := json.Marshal(r.queue[i])
+		if err != nil {
+			r.dropped += int64(len(r.queue) - i)
+			break
+		}
+		line = append(line, '\n')
+		if r.spoolBytes+int64(len(line)) > softLimit {
+			r.dropped += int64(len(r.queue) - i)
+			break
+		}
+		if _, err := r.spoolW.Write(line); err != nil {
+			r.spoolFailed = true
+			r.dropped += int64(len(r.queue) - i)
+			break
+		}
+		r.spoolBytes += int64(len(line))
+		r.spoolCount++
+	}
+	r.queue = nil
+	return nil
+}
+
+// popLocked returns the next event in sequence order. done is true only when
+// the queue is sealed, closed and fully drained.
+func (r *run) popLocked() (host.Event, bool, bool) {
+	if len(r.queue) > 0 {
+		event := r.queue[0]
+		r.queue[0] = host.Event{}
+		r.queue = r.queue[1:]
+		return event, true, false
+	}
+	if r.spoolCount > 0 && r.spoolBuf != nil {
+		line, err := r.spoolBuf.ReadBytes('\n')
+		if err == nil {
+			var event host.Event
+			if json.Unmarshal(line, &event) == nil {
+				r.spoolCount--
+				if r.spoolCount == 0 {
+					r.closeSpoolLocked()
+				}
+				return event, true, false
+			}
+		}
+		// A corrupt spool line or an unexpected EOF loses the remainder
+		// rather than blocking delivery; count it for the terminal payload.
+		r.spoolFailed = true
+		r.dropped += int64(r.spoolCount)
+		r.spoolCount = 0
+		r.closeSpoolLocked()
+	}
+	if r.queueClosed {
+		return host.Event{}, false, true
+	}
+	return host.Event{}, false, false
+}
+
+func (r *run) discardSpool() {
+	r.mu.Lock()
+	r.closeSpoolLocked()
+	r.spoolPath = ""
+	r.mu.Unlock()
+}
+
+func (r *run) closeSpoolLocked() {
+	if r.spoolW != nil {
+		_ = r.spoolW.Close()
+	}
+	if r.spoolR != nil {
+		_ = r.spoolR.Close()
+	}
+	r.spoolW = nil
+	r.spoolR = nil
+	r.spoolBuf = nil
+	r.spoolCount = 0
+	r.spoolBytes = 0
 }
 
 func (r *run) sealEvents() {
@@ -488,6 +703,9 @@ func (r *run) closeQueue() {
 }
 
 func (r *run) noteSession(id string) {
+	if len(id) > 256 {
+		return
+	}
 	r.mu.Lock()
 	if id != "" {
 		r.sessionID = id

@@ -1,6 +1,8 @@
 package claude_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -97,7 +99,7 @@ func runStub() int {
 		fmt.Println(initLine)
 		fmt.Println("not json")
 		fmt.Println(`{"type":"rate_limit_event","retry_after":1}`)
-		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tool-1","name":"Read","input":{"path":"a.txt"}},{"type":"thinking","thinking":"hidden"}]}}`)
+		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"text","text":"hello from stub"},{"type":"tool_use","id":"tool-1","name":"Read","input":{"path":"a.txt"}},{"type":"thinking","thinking":"hidden"}]}}`)
 		fmt.Fprintln(os.Stderr, "diagnostic")
 		fmt.Println(`{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"sess-stub-1"}`)
 		return 0
@@ -138,6 +140,22 @@ func runStub() int {
 		fmt.Println(initLine)
 		fmt.Println(resultSuccessLine)
 		fmt.Println(resultSuccessLine)
+		return 0
+	case "big-result":
+		fmt.Println(initLine)
+		fmt.Printf("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":%q,\"session_id\":\"sess-stub-1\"}\n", strings.Repeat("R", 6000))
+		return 0
+	case "spool":
+		fmt.Println(initLine)
+		for i := 0; i < 200; i++ {
+			fmt.Printf("{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"spool-%03d\"}]}}\n", i)
+		}
+		fmt.Println(resultSuccessLine)
+		if ready := os.Getenv("ORCH_CLAUDE_STUB_READYFILE"); ready != "" {
+			if err := os.WriteFile(ready, []byte("ready\n"), 0o600); err != nil {
+				return 2
+			}
+		}
 		return 0
 	case "hang":
 		signalIgnoreTerm()
@@ -186,6 +204,27 @@ func stubHost(t *testing.T, scenario string, extraEnv ...string) *claude.Host {
 		ProbeEnv: []string{"ORCH_CLAUDE_STUB=1"},
 		Grace:    100 * time.Millisecond,
 		Clock:    func() time.Time { return fixed },
+		// Normalization assertions inspect raw content; default-policy tests
+		// build their own host without this opt-in.
+		Payload: host.PayloadPolicy{Content: host.ContentRaw},
+	})
+}
+
+func policyHost(t *testing.T, policy host.PayloadPolicy, delivery host.DeliveryPolicy, scenario string, extraEnv ...string) *claude.Host {
+	t.Helper()
+	env := []string{
+		"ORCH_CLAUDE_STUB=1",
+		"ORCH_CLAUDE_STUB_SCENARIO=" + scenario,
+		"ORCH_CLAUDE_STUB_EXPECT_PROMPT=" + stubPrompt,
+	}
+	env = append(env, extraEnv...)
+	return claude.New(claude.Options{
+		Path:     os.Args[0],
+		Env:      env,
+		ProbeEnv: []string{"ORCH_CLAUDE_STUB=1"},
+		Grace:    100 * time.Millisecond,
+		Payload:  policy,
+		Delivery: delivery,
 	})
 }
 
@@ -770,6 +809,287 @@ func TestControllerSuppliedIdentityAndActiveStop(t *testing.T) {
 	}
 	if err := h.Stop(handle); err != nil {
 		t.Fatalf("Stop after completion: %v", err)
+	}
+}
+
+func TestDefaultPayloadPolicyDigestsNativeContent(t *testing.T) {
+	h := policyHost(t, host.PayloadPolicy{}, host.DeliveryPolicy{}, "mixed")
+	_, stream, err := h.Start(stubSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := hosttest.Collect(t, stream)
+	wantText := map[string]bool{}
+	for _, event := range events {
+		for _, key := range []string{"text", "line", "raw", "input", "argv"} {
+			if _, present := event.Payload[key]; present {
+				t.Errorf("%s payload retains content field %q: %v", event.Type, key, event.Payload)
+			}
+		}
+		switch event.Type {
+		case host.EventRunOutput:
+			if bytes, ok := event.Payload["text_bytes"].(int); ok && bytes > 0 {
+				wantText[fmt.Sprintf("%v", event.Payload["stream"])] = true
+				digest, _ := event.Payload["text_sha256"].(string)
+				if len(digest) != 64 {
+					t.Errorf("run.output missing text_sha256: %v", event.Payload)
+				}
+			}
+		case "run.result":
+			wantText["result"] = true
+			if event.Payload["text_bytes"] != len("ok") || event.Payload["text_sha256"] != "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df" {
+				t.Errorf("run.result digest = %v", event.Payload)
+			}
+		case host.EventHostOpaque:
+			switch event.Payload["native_type"] {
+			case "__invalid_json__":
+				wantText["line"] = true
+				if event.Payload["line_bytes"] == nil || event.Payload["line_sha256"] == nil {
+					t.Errorf("invalid line not digested: %v", event.Payload)
+				}
+			case "rate_limit_event":
+				wantText["raw"] = true
+				if event.Payload["raw_bytes"] == nil || event.Payload["raw_sha256"] == nil {
+					t.Errorf("opaque raw not digested: %v", event.Payload)
+				}
+			}
+		case "run.tool_use":
+			wantText["input"] = true
+			if event.Payload["input_bytes"] == nil || event.Payload["input_sha256"] == nil {
+				t.Errorf("tool input not digested: %v", event.Payload)
+			}
+		}
+		encoded, _ := json.Marshal(event)
+		for _, secret := range []string{"hello from stub", "not json", `"retry_after":1`, "a.txt", "diagnostic", `"ok"`} {
+			if strings.Contains(string(encoded), secret) {
+				t.Errorf("%s event leaks %q: %s", event.Type, secret, encoded)
+			}
+		}
+	}
+	for _, key := range []string{"assistant", "stderr", "result", "line", "raw", "input"} {
+		if !wantText[key] {
+			t.Errorf("digest scenario did not exercise %q: %v", key, wantText)
+		}
+	}
+}
+
+func TestRawPayloadPolicyIsStillBounded(t *testing.T) {
+	small := policyHost(t, host.PayloadPolicy{Content: host.ContentRaw, MaxPayloadBytes: 1024}, host.DeliveryPolicy{}, "success")
+	_, stream, err := small.Start(stubSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := hosttest.Collect(t, stream)
+	found := false
+	for _, event := range events {
+		if event.Type == "run.result" {
+			found = event.Payload["text"] == "done"
+		}
+	}
+	if !found {
+		t.Fatal("small raw result text was not retained")
+	}
+
+	big := policyHost(t, host.PayloadPolicy{Content: host.ContentRaw, MaxPayloadBytes: 1024}, host.DeliveryPolicy{}, "big-result")
+	_, stream, err = big.Start(stubSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	events = hosttest.Collect(t, stream)
+	found = false
+	for _, event := range events {
+		if event.Type == "run.result" {
+			found = true
+			if _, present := event.Payload["text"]; present {
+				t.Fatalf("oversized raw payload retained text: %v", event.Payload)
+			}
+			if event.Payload["text_bytes"] != 6000 || event.Payload["text_sha256"] == nil {
+				t.Fatalf("oversized raw payload not downgraded to digest: %v", event.Payload)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing run.result")
+	}
+}
+
+func TestPayloadPolicyConfigurationIsValidated(t *testing.T) {
+	h := claude.New(claude.Options{
+		Path:    os.Args[0],
+		Payload: host.PayloadPolicy{Content: "raw-everything"},
+	})
+	if caps := h.Probe(); caps.Version != "" || caps.Launch != host.Unsupported {
+		t.Fatalf("invalid payload policy probe = %+v", caps)
+	}
+	if _, stream, err := h.Start(stubSpec(t)); !errors.Is(err, host.ErrInvalidSpec) || stream != nil {
+		t.Fatalf("Start with invalid payload policy error = %v stream = %v", err, stream)
+	}
+	h = claude.New(claude.Options{
+		Path:     os.Args[0],
+		Delivery: host.DeliveryPolicy{MaxSpoolBytes: 1},
+	})
+	if caps := h.Probe(); caps.Version != "" || caps.Launch != host.Unsupported {
+		t.Fatalf("invalid delivery policy probe = %+v", caps)
+	}
+}
+
+func TestSpooledDeliveryPreservesOrderUnderSlowConsumer(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	// Queue only 8 events so most of the 200 outputs must go through the spool.
+	h := policyHost(t, host.PayloadPolicy{}, host.DeliveryPolicy{MaxQueuedEvents: 8, MaxSpoolBytes: 1 << 20}, "spool")
+	_, stream, err := h.Start(stubSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		outputs int
+		prevSeq int64
+		last    host.Event
+	)
+	for event := range stream {
+		if event.Sequence <= prevSeq {
+			t.Fatalf("sequence %d after %d", event.Sequence, prevSeq)
+		}
+		prevSeq = event.Sequence
+		last = event
+		if event.Type == host.EventRunOutput && event.Payload["stream"] == "assistant" {
+			outputs++
+		}
+		time.Sleep(500 * time.Microsecond)
+	}
+	if outputs != 200 {
+		t.Fatalf("assistant outputs = %d, want 200", outputs)
+	}
+	if last.Type != host.EventRunTerminated || last.Payload["outcome"] != host.OutcomeExited || last.Payload["result"] != "success" {
+		t.Fatalf("last event = %+v", last)
+	}
+	if _, dropped := last.Payload["events_dropped"]; dropped {
+		t.Fatalf("terminal reports unexpected dropped events: %v", last.Payload)
+	}
+	entries, err := os.ReadDir(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("spool files left behind: %v", entries)
+	}
+}
+
+func TestSpoolOverflowCountsDropsAndKeepsTerminal(t *testing.T) {
+	ready := filepath.Join(t.TempDir(), "ready")
+	h := policyHost(t, host.PayloadPolicy{}, host.DeliveryPolicy{MaxQueuedEvents: 4, MaxSpoolBytes: 4096}, "storm",
+		"ORCH_CLAUDE_STUB_READYFILE="+ready)
+	handle, stream, err := h.Start(stubSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("storm stub did not finish writing")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	stopped := make(chan error, 1)
+	go func() { stopped <- h.Stop(handle) }()
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatalf("Stop: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Stop blocked with full spool")
+	}
+	events := hosttest.Collect(t, stream)
+	if len(events) < 2 {
+		t.Fatalf("events = %d, want at least started and terminated", len(events))
+	}
+	var prevSeq int64
+	outputs := 0
+	for _, event := range events {
+		if event.Sequence <= prevSeq {
+			t.Fatalf("sequence %d after %d", event.Sequence, prevSeq)
+		}
+		prevSeq = event.Sequence
+		if event.Type == host.EventRunOutput {
+			outputs++
+		}
+	}
+	last := events[len(events)-1]
+	if last.Type != host.EventRunTerminated || last.Payload["outcome"] != host.OutcomeCancelled {
+		t.Fatalf("last event = %+v", last)
+	}
+	dropped, ok := last.Payload["events_dropped"].(int64)
+	if !ok {
+		switch v := last.Payload["events_dropped"].(type) {
+		case int:
+			dropped = int64(v)
+		case float64:
+			dropped = int64(v)
+		default:
+			t.Fatalf("terminal missing events_dropped: %v", last.Payload)
+		}
+	}
+	if dropped <= 0 || outputs >= 500 {
+		t.Fatalf("outputs=%d events_dropped=%d payload=%v", outputs, dropped, last.Payload)
+	}
+}
+
+func TestSpoolOpenFailureStillTerminatesAndCountsDrops(t *testing.T) {
+	ready := filepath.Join(t.TempDir(), "ready")
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing", "temp"))
+	h := policyHost(t, host.PayloadPolicy{}, host.DeliveryPolicy{MaxQueuedEvents: 8, MaxSpoolBytes: 4096}, "spool",
+		"ORCH_CLAUDE_STUB_READYFILE="+ready)
+	_, stream, err := h.Start(stubSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("spool stub did not finish writing")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Give the supervisor time to attempt the final terminal append while
+	// the consumer is still stalled.
+	time.Sleep(100 * time.Millisecond)
+	events := hosttest.Collect(t, stream)
+	if len(events) == 0 {
+		t.Fatal("no events delivered")
+	}
+	last := events[len(events)-1]
+	if last.Type != host.EventRunTerminated || last.Payload["outcome"] != host.OutcomeExited {
+		t.Fatalf("last event = %+v", last)
+	}
+	if last.Payload["spool_failed"] != true {
+		t.Fatalf("terminal missing spool_failed: %v", last.Payload)
+	}
+	dropped, _ := last.Payload["events_dropped"].(int64)
+	if dropped == 0 {
+		if v, ok := last.Payload["events_dropped"].(int); ok {
+			dropped = int64(v)
+		}
+	}
+	if dropped == 0 {
+		t.Fatalf("terminal missing events_dropped: %v", last.Payload)
+	}
+	if len(events) >= 200 {
+		t.Fatalf("delivered %d events despite failed spool; drops were not enforced", len(events))
+	}
+}
+
+func TestPayloadDigestMatchesEncoding(t *testing.T) {
+	sum := sha256.Sum256([]byte("ok"))
+	if got := hex.EncodeToString(sum[:]); got != "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df" {
+		t.Fatalf("sha256 fixture mismatch: %s", got)
 	}
 }
 
