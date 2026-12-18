@@ -17,7 +17,7 @@ import (
 func runDB(t *testing.T, db string, args ...string) (int, Envelope) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	app := New(&stdout, &stderr)
+	app := newTestApp(&stdout, &stderr)
 	app.DBPath = db
 	code := app.Run(append([]string{"--json"}, args...))
 	var env Envelope
@@ -224,7 +224,7 @@ func TestMissionStateSurvivesProcessRestart(t *testing.T) {
 func runHuman(t *testing.T, db string, args ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	app := New(&stdout, &stderr)
+	app := newTestApp(&stdout, &stderr)
 	app.DBPath = db
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {

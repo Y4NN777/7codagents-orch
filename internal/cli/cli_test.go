@@ -11,7 +11,7 @@ import (
 func run(t *testing.T, args ...string) (int, Envelope, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	app := New(&stdout, &stderr)
+	app := newTestApp(&stdout, &stderr)
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -96,14 +96,8 @@ func TestHostListReportsFakeHonestly(t *testing.T) {
 	if claudeCaps["host"] != "claude-code" || claudeCaps["resume"] != "unsupported" {
 		t.Fatalf("claude capabilities = %+v", claudeCaps)
 	}
-	if claudeCaps["version"] == "" {
-		for _, field := range []string{"launch", "stop", "event_stream"} {
-			if claudeCaps[field] != "unsupported" {
-				t.Fatalf("missing Claude binary reports %s=%v", field, claudeCaps[field])
-			}
-		}
-	} else if claudeCaps["launch"] != "enforced" || claudeCaps["stop"] != "enforced" || claudeCaps["event_stream"] != "enforced" {
-		t.Fatalf("present Claude binary capabilities = %+v", claudeCaps)
+	if claudeCaps["version"] != "test-stub" || claudeCaps["launch"] != "advisory" || claudeCaps["stop"] != "enforced" || claudeCaps["event_stream"] != "advisory" {
+		t.Fatalf("claude capabilities = %+v", claudeCaps)
 	}
 }
 
@@ -119,6 +113,16 @@ func TestHostProbeAdapterSelection(t *testing.T) {
 	code, _, _ = run(t, "--json", "host", "probe", "--adapter", "unknown")
 	if code != ExitUsage {
 		t.Fatalf("unknown adapter exit = %d, want %d", code, ExitUsage)
+	}
+}
+
+func TestHostProbeClaudeRequiresConfiguredAdapter(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	app := New(&stdout, &stderr)
+	app.Claude = nil
+	code := app.Run([]string{"--json", "host", "probe", "--adapter", "claude"})
+	if code != ExitUnsupported {
+		t.Fatalf("exit = %d, want %d; stdout=%s", code, ExitUnsupported, stdout.String())
 	}
 }
 
@@ -146,7 +150,7 @@ func TestSimulateFailureIsCommandSuccess(t *testing.T) {
 		t.Fatalf("exit = %d, want %d: simulation completed", code, ExitOK)
 	}
 	out := env.Result.(map[string]any)["outcome"].(map[string]any)
-	if out["status"] != "exited" || out["exit_code"] != float64(1) {
+	if out["status"] != "failed" || out["exit_code"] != float64(1) {
 		t.Fatalf("outcome = %+v", out)
 	}
 }
@@ -253,7 +257,7 @@ func TestUsageErrorsDoNotCreateDatabase(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			db := filepath.Join(t.TempDir(), ".orch", "state.db")
 			var stdout, stderr bytes.Buffer
-			app := New(&stdout, &stderr)
+			app := newTestApp(&stdout, &stderr)
 			app.DBPath = db
 			code := app.Run(append([]string{"--json"}, args...))
 			if code != ExitUsage {

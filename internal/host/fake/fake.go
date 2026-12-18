@@ -25,7 +25,7 @@ type Host struct {
 	prefix   string
 	runSeq   int
 	eventSeq int64
-	runs     map[string]host.LaunchSpec
+	runs     map[string]host.RunHandle
 }
 
 // New returns a fake host. now may be nil, in which case a fixed timestamp is
@@ -38,7 +38,7 @@ func New(now func() time.Time) *Host {
 		now:      now,
 		prefix:   "evt",
 		eventSeq: 1,
-		runs:     make(map[string]host.LaunchSpec),
+		runs:     make(map[string]host.RunHandle),
 	}
 }
 
@@ -64,14 +64,27 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 	if !validScenario(scenario) {
 		return host.RunHandle{}, nil, fmt.Errorf("%w: unknown scenario %q", host.ErrInvalidSpec, scenario)
 	}
-
-	h.runSeq++
+	if spec.Attempt < 0 {
+		return host.RunHandle{}, nil, fmt.Errorf("%w: attempt must be positive", host.ErrInvalidSpec)
+	}
+	runID := spec.RunID
+	if runID == "" {
+		h.runSeq++
+		runID = fmt.Sprintf("run-%03d", h.runSeq)
+	}
+	if _, exists := h.runs[runID]; exists {
+		return host.RunHandle{}, nil, fmt.Errorf("%w: duplicate run id %q", host.ErrInvalidSpec, runID)
+	}
+	attempt := spec.Attempt
+	if attempt == 0 {
+		attempt = 1
+	}
 	handle := host.RunHandle{
-		RunID:   fmt.Sprintf("run-%03d", h.runSeq),
-		Attempt: 1,
+		RunID:   runID,
+		Attempt: attempt,
 		Host:    "fake",
 	}
-	h.runs[handle.RunID] = spec
+	h.runs[handle.RunID] = handle
 
 	argv := append([]string(nil), spec.Argv...)
 	events := []host.Event{
@@ -85,20 +98,20 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 	case ScenarioSuccess:
 		events = append(events,
 			h.event(spec, handle, 2, host.EventRunOutput, map[string]any{"stream": "stdout", "text": "fake output"}),
-			h.event(spec, handle, 3, host.EventRunTerminated, map[string]any{"exit_code": 0}),
+			h.event(spec, handle, 3, host.EventRunTerminated, map[string]any{"outcome": host.OutcomeExited, "exit_code": 0}),
 		)
 	case ScenarioFailure:
 		events = append(events,
 			h.event(spec, handle, 2, host.EventRunOutput, map[string]any{"stream": "stderr", "text": "fake failure"}),
-			h.event(spec, handle, 3, host.EventRunTerminated, map[string]any{"exit_code": 1}),
+			h.event(spec, handle, 3, host.EventRunTerminated, map[string]any{"outcome": host.OutcomeFailed, "exit_code": 1}),
 		)
 	case ScenarioCrash:
 		events = append(events,
-			h.event(spec, handle, 2, host.EventRunTerminated, map[string]any{"crash": true, "exit_code": 137}),
+			h.event(spec, handle, 2, host.EventRunTerminated, map[string]any{"outcome": host.OutcomeSignaled, "crash": true, "exit_code": 137}),
 		)
 	case ScenarioTimeout:
 		events = append(events,
-			h.event(spec, handle, 2, host.EventRunTerminated, map[string]any{"timeout": true, "exit_code": 124}),
+			h.event(spec, handle, 2, host.EventRunTerminated, map[string]any{"outcome": host.OutcomeTimedOut, "timeout": true, "exit_code": 124}),
 		)
 	}
 	stream := make(chan host.Event, len(events))
@@ -114,7 +127,8 @@ func (h *Host) Resume(spec host.ResumeSpec) (host.RunHandle, <-chan host.Event, 
 }
 
 func (h *Host) Stop(handle host.RunHandle) error {
-	if _, ok := h.runs[handle.RunID]; !ok {
+	stored, ok := h.runs[handle.RunID]
+	if !ok || stored != handle {
 		return fmt.Errorf("%w: %q", host.ErrUnknownRun, handle.RunID)
 	}
 	return nil

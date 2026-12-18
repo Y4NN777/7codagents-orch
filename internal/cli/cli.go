@@ -359,12 +359,26 @@ func outcome(events []host.Event) map[string]any {
 	last := events[len(events)-1]
 	switch last.Type {
 	case host.EventRunTerminated:
-		status := "exited"
-		if crash, _ := last.Payload["crash"].(bool); crash {
-			status = "crashed"
-		}
-		if timeout, _ := last.Payload["timeout"].(bool); timeout {
-			status = "timeout"
+		status := "unknown"
+		switch outcome, _ := last.Payload["outcome"].(string); outcome {
+		case host.OutcomeExited:
+			status = "exited"
+		case host.OutcomeFailed:
+			status = "failed"
+		case host.OutcomeSignaled:
+			status = "signaled"
+			if crash, _ := last.Payload["crash"].(bool); crash {
+				status = "crashed"
+			}
+		case host.OutcomeTimedOut:
+			status = "timed_out"
+			if timeout, _ := last.Payload["timeout"].(bool); timeout {
+				status = "timeout"
+			}
+		case host.OutcomeCancelled:
+			status = "cancelled"
+		case host.OutcomeUnknown:
+			status = "unknown"
 		}
 		return map[string]any{
 			"status":    status,

@@ -27,6 +27,27 @@ const (
 	EventHostOpaque    = "host.event"
 )
 
+// Canonical run.terminated payload outcome values. Adapters may add fields
+// (exit_code, signal, result, session_id, ...) but every terminal event must
+// carry one of these outcomes.
+const (
+	OutcomeExited    = "exited"
+	OutcomeFailed    = "failed"
+	OutcomeSignaled  = "signaled"
+	OutcomeTimedOut  = "timed_out"
+	OutcomeCancelled = "cancelled"
+	OutcomeUnknown   = "unknown"
+)
+
+// ValidOutcome reports whether o is a known terminal outcome.
+func ValidOutcome(o string) bool {
+	switch o {
+	case OutcomeExited, OutcomeFailed, OutcomeSignaled, OutcomeTimedOut, OutcomeCancelled, OutcomeUnknown:
+		return true
+	}
+	return false
+}
+
 var (
 	// ErrUnsupported is returned for a control the adapter does not implement.
 	ErrUnsupported = errors.New("host: unsupported capability")
@@ -57,6 +78,11 @@ type LaunchSpec struct {
 	Argv         []string
 	Deadline     time.Time
 	Scenario     string
+	// RunID and Attempt are optional controller-assigned durable identity.
+	// When RunID is empty the adapter allocates a host-local ID; when Attempt
+	// is zero it defaults to 1. Supplied IDs must not collide with a known run.
+	RunID   string
+	Attempt int
 }
 
 // ResumeSpec identifies an attempt to continue after an interruption.

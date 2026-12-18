@@ -91,6 +91,49 @@ func Run(t *testing.T, f Factory) {
 		if err := h.Stop(handle); err != nil {
 			t.Fatalf("Stop after termination: %v", err)
 		}
+		wrongAttempt := handle
+		wrongAttempt.Attempt++
+		if err := h.Stop(wrongAttempt); !errors.Is(err, host.ErrUnknownRun) {
+			t.Fatalf("Stop with wrong attempt error = %v, want ErrUnknownRun", err)
+		}
+		wrongHost := handle
+		wrongHost.Host = "other-host"
+		if err := h.Stop(wrongHost); !errors.Is(err, host.ErrUnknownRun) {
+			t.Fatalf("Stop with wrong host error = %v, want ErrUnknownRun", err)
+		}
+	})
+
+	t.Run("stalled_consumer_stop", func(t *testing.T) {
+		h := f.New(t)
+		caps := h.Probe()
+		spec := f.ValidSpec(t)
+		handle, stream, err := h.Start(spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stream == nil {
+			t.Fatal("Start returned a nil event stream")
+		}
+		wrongAttempt := handle
+		wrongAttempt.Attempt++
+		if err := h.Stop(wrongAttempt); !errors.Is(err, host.ErrUnknownRun) {
+			t.Fatalf("Stop with wrong active attempt error = %v, want ErrUnknownRun", err)
+		}
+		stopped := make(chan error, 1)
+		go func() { stopped <- h.Stop(handle) }()
+		select {
+		case err := <-stopped:
+			if err != nil {
+				t.Fatalf("Stop while stream not drained: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Stop blocked while event stream was not drained")
+		}
+		events := Collect(t, stream)
+		validateEvents(t, spec, handle, caps, events)
+		if err := h.Stop(handle); err != nil {
+			t.Fatalf("Stop after drained termination: %v", err)
+		}
 	})
 
 	t.Run("resume_contract", func(t *testing.T) {
@@ -180,6 +223,8 @@ func validateEvents(t *testing.T, spec host.LaunchSpec, handle host.RunHandle, c
 			}
 			if event.Payload == nil {
 				t.Errorf("run.terminated has no payload")
+			} else if outcome, _ := event.Payload["outcome"].(string); !host.ValidOutcome(outcome) {
+				t.Errorf("run.terminated outcome = %q, want a canonical outcome", outcome)
 			}
 		}
 	}

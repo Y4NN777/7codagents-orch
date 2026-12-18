@@ -30,20 +30,27 @@ const (
 	defaultPermission    = "default"
 	defaultGracePeriod   = 5 * time.Second
 	defaultProbeTimeout  = 5 * time.Second
+	probeWaitDelay       = 500 * time.Millisecond
 	defaultDrainAfterEnd = 2 * time.Second
 	killReapTimeout      = time.Second
 	maxStreamLine        = 1 << 20
+	maxCompletedRuns     = 1024
 )
+
+var errProcessNotReaped = errors.New("claude: process not reaped")
 
 // Options configures an adapter. The zero value runs "claude" from PATH with
 // permission mode "default", a 5 s stop grace period and the invoking clock.
 type Options struct {
 	// Path is the Claude Code executable; empty means "claude".
 	Path string
-	// Env holds extra environment entries appended to the minimal environment
-	// (PATH, HOME, TMPDIR, LANG, TZ). Use it for explicit credentials such as
-	// ANTHROPIC_API_KEY; entries are never logged.
+	// Env holds extra environment entries for launches, appended to the
+	// minimal environment (PATH, HOME, TMPDIR, LANG, TZ). Use it for explicit
+	// credentials such as ANTHROPIC_API_KEY; entries are never logged.
 	Env []string
+	// ProbeEnv holds extra environment entries for `--version` only. It is
+	// separate from Env so launch credentials are not exposed to a probe.
+	ProbeEnv []string
 	// PermissionMode is passed to --permission-mode. Allowed values are
 	// "default", "acceptEdits" and "plan"; bypass modes are refused.
 	PermissionMode string
@@ -53,6 +60,11 @@ type Options struct {
 	Clock func() time.Time
 }
 
+type completedRun struct {
+	attempt int
+	err     error
+}
+
 // Host is a Claude Code adapter. It may be used concurrently.
 type Host struct {
 	path      string
@@ -60,11 +72,14 @@ type Host struct {
 	grace     time.Duration
 	clock     func() time.Time
 	env       []string
+	probeEnv  []string
 	configErr error
 
-	mu     sync.Mutex
-	runSeq int
-	runs   map[string]*run
+	mu             sync.Mutex
+	runSeq         int
+	runs           map[string]*run
+	completed      map[string]completedRun
+	completedOrder []string
 }
 
 // New returns an adapter configured by opts. Invalid configuration is reported
@@ -72,11 +87,12 @@ type Host struct {
 // falls back to another mode.
 func New(opts Options) *Host {
 	h := &Host{
-		path:  opts.Path,
-		mode:  opts.PermissionMode,
-		grace: opts.Grace,
-		clock: opts.Clock,
-		runs:  make(map[string]*run),
+		path:      opts.Path,
+		mode:      opts.PermissionMode,
+		grace:     opts.Grace,
+		clock:     opts.Clock,
+		runs:      make(map[string]*run),
+		completed: make(map[string]completedRun),
 	}
 	if h.path == "" {
 		h.path = "claude"
@@ -95,8 +111,25 @@ func New(opts Options) *Host {
 	default:
 		h.configErr = fmt.Errorf("%w: unsupported Claude permission mode %q", host.ErrInvalidSpec, h.mode)
 	}
+	if err := validEnv(opts.Env); err != nil && h.configErr == nil {
+		h.configErr = err
+	}
+	if err := validEnv(opts.ProbeEnv); err != nil && h.configErr == nil {
+		h.configErr = err
+	}
 	h.env = buildEnv(opts.Env)
+	h.probeEnv = buildEnv(opts.ProbeEnv)
 	return h
+}
+
+func validEnv(entries []string) error {
+	for i, entry := range entries {
+		key, _, ok := strings.Cut(entry, "=")
+		if !ok || key == "" {
+			return fmt.Errorf("%w: invalid environment entry at position %d", host.ErrInvalidSpec, i)
+		}
+	}
+	return nil
 }
 
 func buildEnv(extra []string) []string {
@@ -127,7 +160,9 @@ func buildEnv(extra []string) []string {
 
 // Probe runs `claude --version` with a bounded timeout. Missing binaries or
 // invalid configuration yield unsupported capabilities rather than an error.
-// Resume is reported unsupported until resume conformance is implemented.
+// Launch and event-stream are advisory until a live compatibility record
+// exists; stop reports the local process-group control actually implemented.
+// Resume remains unsupported.
 func (h *Host) Probe() host.Capabilities {
 	caps := host.Capabilities{
 		Host:        HostName,
@@ -142,20 +177,42 @@ func (h *Host) Probe() host.Capabilities {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultProbeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, h.path, "--version")
-	cmd.Env = h.env
-	out, err := cmd.Output()
-	if err != nil {
-		return caps
+	cmd.Env = h.probeEnv
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = probeWaitDelay
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		return cmd.Process.Kill()
 	}
-	version := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
+	out, err := cmd.Output()
+	pid := 0
+	if cmd.Process != nil {
+		pid = cmd.Process.Pid
+		// Clean up descendants left in the probe's process group.
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+	}
+	_ = err // ErrWaitDelay still leaves the captured version usable.
+	version := firstLine(out)
 	if version == "" {
 		return caps
 	}
 	caps.Version = version
-	caps.Launch = host.Enforced
+	caps.Launch = host.Advisory
+	caps.EventStream = host.Advisory
 	caps.Stop = host.Enforced
-	caps.EventStream = host.Enforced
 	return caps
+}
+
+func firstLine(out []byte) string {
+	for _, line := range strings.Split(string(out), "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 // Start launches one non-interactive Claude Code turn in spec.Workspace. The
@@ -173,6 +230,9 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 	}
 	if len(spec.Argv) > 0 || spec.Scenario != "" {
 		return host.RunHandle{}, nil, fmt.Errorf("%w: native Claude runs accept neither argv nor a fake scenario", host.ErrInvalidSpec)
+	}
+	if spec.Attempt < 0 {
+		return host.RunHandle{}, nil, fmt.Errorf("%w: attempt must be positive", host.ErrInvalidSpec)
 	}
 	if spec.Workspace == "" {
 		return host.RunHandle{}, nil, fmt.Errorf("%w: workspace is required", host.ErrInvalidSpec)
@@ -207,38 +267,63 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 	}
 	cmd.Stdout = stdoutW
 	cmd.Stderr = stderrW
+
+	h.mu.Lock()
+	attempt := spec.Attempt
+	if attempt == 0 {
+		attempt = 1
+	}
+	runID := spec.RunID
+	if runID != "" {
+		if _, active := h.runs[runID]; active {
+			h.mu.Unlock()
+			closePipes(stdoutR, stdoutW, stderrR, stderrW)
+			return host.RunHandle{}, nil, fmt.Errorf("%w: duplicate run id %q", host.ErrInvalidSpec, runID)
+		}
+		if _, done := h.completed[runID]; done {
+			h.mu.Unlock()
+			closePipes(stdoutR, stdoutW, stderrR, stderrW)
+			return host.RunHandle{}, nil, fmt.Errorf("%w: duplicate run id %q", host.ErrInvalidSpec, runID)
+		}
+	} else {
+		for {
+			h.runSeq++
+			runID = fmt.Sprintf("claude-%03d", h.runSeq)
+			if _, active := h.runs[runID]; active {
+				continue
+			}
+			if _, done := h.completed[runID]; done {
+				continue
+			}
+			break
+		}
+	}
 	if err := cmd.Start(); err != nil {
-		stdoutR.Close()
-		stdoutW.Close()
-		stderrR.Close()
-		stderrW.Close()
+		h.mu.Unlock()
+		closePipes(stdoutR, stdoutW, stderrR, stderrW)
 		return host.RunHandle{}, nil, fmt.Errorf("claude: start: %w", err)
 	}
 	stdoutW.Close()
 	stderrW.Close()
-
-	h.mu.Lock()
-	h.runSeq++
-	handle := host.RunHandle{
-		RunID:   fmt.Sprintf("claude-%03d", h.runSeq),
-		Attempt: 1,
-		Host:    HostName,
-	}
+	handle := host.RunHandle{RunID: runID, Attempt: attempt, Host: HostName}
 	r := &run{
-		h:      h,
-		handle: handle,
-		pid:    cmd.Process.Pid,
-		cmd:    cmd,
-		spec:   spec,
-		args:   argv,
-		work:   workspace,
-		events: make(chan host.Event, 64),
-		stopCh: make(chan struct{}),
-		done:   make(chan struct{}),
+		h:            h,
+		handle:       handle,
+		pid:          cmd.Process.Pid,
+		cmd:          cmd,
+		missionID:    spec.MissionID,
+		assignmentID: spec.AssignmentID,
+		work:         workspace,
+		specDeadline: spec.Deadline,
+		events:       make(chan host.Event, 64),
+		stopCh:       make(chan struct{}),
+		done:         make(chan struct{}),
+		wake:         make(chan struct{}, 1),
 	}
-	h.runs[handle.RunID] = r
+	h.runs[runID] = r
 	h.mu.Unlock()
 
+	go r.pump()
 	r.emit(host.EventRunStarted, map[string]any{
 		"assignment_id": spec.AssignmentID,
 		"workspace":     workspace,
@@ -248,6 +333,12 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 	return handle, r.events, nil
 }
 
+func closePipes(files ...*os.File) {
+	for _, f := range files {
+		_ = f.Close()
+	}
+}
+
 // Resume is not implemented for Claude Code yet; capabilities report it as
 // unsupported so callers cannot mistake a fresh launch for a resumed session.
 func (h *Host) Resume(spec host.ResumeSpec) (host.RunHandle, <-chan host.Event, error) {
@@ -255,47 +346,114 @@ func (h *Host) Resume(spec host.ResumeSpec) (host.RunHandle, <-chan host.Event, 
 }
 
 // Stop requests termination of handle's run, escalating from SIGTERM to
-// SIGKILL after the grace period, and waits until the run has terminated. It
-// returns nil for a run that has already ended and ErrUnknownRun otherwise.
-// Callers must keep draining the event stream while stopping.
+// SIGKILL after the grace period, and waits until the process has been reaped.
+// It does not depend on the caller draining the event stream. A stopped or
+// completed run returns its termination error (normally nil); a handle whose
+// run ID, attempt or host does not match returns ErrUnknownRun.
 func (h *Host) Stop(handle host.RunHandle) error {
 	h.mu.Lock()
-	r, ok := h.runs[handle.RunID]
+	r, active := h.runs[handle.RunID]
+	if active {
+		if handle.Host != HostName || handle.Attempt != r.handle.Attempt {
+			h.mu.Unlock()
+			return fmt.Errorf("%w: %q", host.ErrUnknownRun, handle.RunID)
+		}
+		h.mu.Unlock()
+		r.stopOnce.Do(func() { close(r.stopCh) })
+		<-r.done
+		return r.terminalErr
+	}
+	done, finished := h.completed[handle.RunID]
 	h.mu.Unlock()
-	if !ok || (handle.Host != "" && handle.Host != HostName) {
+	if !finished || handle.Host != HostName || handle.Attempt != done.attempt {
 		return fmt.Errorf("%w: %q", host.ErrUnknownRun, handle.RunID)
 	}
-	r.stopOnce.Do(func() { close(r.stopCh) })
-	<-r.done
-	return nil
+	return done.err
+}
+
+func (h *Host) markCompleted(r *run) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.runs, r.handle.RunID)
+	h.completed[r.handle.RunID] = completedRun{attempt: r.handle.Attempt, err: r.terminalErr}
+	h.completedOrder = append(h.completedOrder, r.handle.RunID)
+	for len(h.completedOrder) > maxCompletedRuns {
+		oldest := h.completedOrder[0]
+		h.completedOrder = h.completedOrder[1:]
+		delete(h.completed, oldest)
+	}
 }
 
 type run struct {
-	h      *Host
-	handle host.RunHandle
-	pid    int
-	cmd    *exec.Cmd
-	spec   host.LaunchSpec
-	args   []string
-	work   string
+	h            *Host
+	handle       host.RunHandle
+	pid          int
+	cmd          *exec.Cmd
+	missionID    string
+	assignmentID string
+	work         string
+	specDeadline time.Time
 
-	events   chan host.Event
-	stopCh   chan struct{}
-	stopOnce sync.Once
-	done     chan struct{}
+	events      chan host.Event
+	stopCh      chan struct{}
+	stopOnce    sync.Once
+	done        chan struct{}
+	terminalErr error // written before done closes
+	wake        chan struct{}
 
-	mu        sync.Mutex
-	seq       int64
-	sessionID string
+	mu          sync.Mutex
+	seq         int64
+	sessionID   string
+	resultCount int
+	resultOK    bool
+	queue       []host.Event
+	queueClosed bool
+	sealed      bool
+}
+
+// pump is the only sender on the public event channel. Producers append to an
+// in-memory queue under mu, so delivery order always equals sequence order and
+// process supervision never blocks on a slow consumer.
+func (r *run) pump() {
+	defer close(r.events)
+	for {
+		r.mu.Lock()
+		if len(r.queue) == 0 {
+			if r.queueClosed {
+				r.mu.Unlock()
+				return
+			}
+			r.mu.Unlock()
+			<-r.wake
+			continue
+		}
+		event := r.queue[0]
+		r.queue[0] = host.Event{}
+		r.queue = r.queue[1:]
+		r.mu.Unlock()
+		r.events <- event
+	}
 }
 
 func (r *run) emit(typ string, payload map[string]any) {
+	r.enqueue(typ, payload, false)
+}
+
+func (r *run) emitForced(typ string, payload map[string]any) {
+	r.enqueue(typ, payload, true)
+}
+
+func (r *run) enqueue(typ string, payload map[string]any, force bool) {
 	r.mu.Lock()
+	if r.queueClosed || (r.sealed && !force) {
+		r.mu.Unlock()
+		return
+	}
 	r.seq++
 	event := host.Event{
 		SchemaVersion: "1",
 		EventID:       fmt.Sprintf("%s-%04d", r.handle.RunID, r.seq),
-		MissionID:     r.spec.MissionID,
+		MissionID:     r.missionID,
 		RunID:         r.handle.RunID,
 		Attempt:       r.handle.Attempt,
 		Sequence:      r.seq,
@@ -304,8 +462,29 @@ func (r *run) emit(typ string, payload map[string]any) {
 		Type:          typ,
 		Payload:       payload,
 	}
+	r.queue = append(r.queue, event)
 	r.mu.Unlock()
-	r.events <- event
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (r *run) sealEvents() {
+	r.mu.Lock()
+	r.sealed = true
+	r.mu.Unlock()
+}
+
+func (r *run) closeQueue() {
+	r.mu.Lock()
+	r.sealed = true
+	r.queueClosed = true
+	r.mu.Unlock()
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (r *run) noteSession(id string) {
@@ -322,13 +501,33 @@ func (r *run) session() string {
 	return r.sessionID
 }
 
-func (r *run) supervise(stdout, stderr io.Reader) {
-	defer close(r.events)
-	defer close(r.done)
+func (r *run) noteResult(ok bool) {
+	r.mu.Lock()
+	if r.resultCount == 0 {
+		r.resultOK = ok
+	} else {
+		r.resultOK = false
+	}
+	r.resultCount++
+	r.mu.Unlock()
+}
 
-	// Readers are closed by scanStream only after EOF or error. A descendant
-	// that escapes the process group could hold a pipe open, so post-exit
-	// draining is bounded.
+func (r *run) resultStatus() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case r.resultCount == 0:
+		return "missing"
+	case r.resultCount > 1:
+		return "duplicate"
+	case r.resultOK:
+		return "success"
+	default:
+		return "error"
+	}
+}
+
+func (r *run) supervise(stdout, stderr io.ReadCloser) {
 	var readers sync.WaitGroup
 	readers.Add(2)
 	go func() { defer readers.Done(); r.scan(stdout, "stdout") }()
@@ -341,8 +540,8 @@ func (r *run) supervise(stdout, stderr io.Reader) {
 
 	var timer *time.Timer
 	var deadlineCh <-chan time.Time
-	if !r.spec.Deadline.IsZero() {
-		timer = time.NewTimer(time.Until(r.spec.Deadline))
+	if !r.specDeadline.IsZero() {
+		timer = time.NewTimer(time.Until(r.specDeadline))
 		deadlineCh = timer.C
 		defer timer.Stop()
 	}
@@ -351,32 +550,33 @@ func (r *run) supervise(stdout, stderr io.Reader) {
 		waitErr   error
 		cancelled bool
 		timedOut  bool
+		reapErr   error
 	)
 loop:
 	for {
 		select {
 		case waitErr = <-waitCh:
-			r.killGroup(syscall.SIGKILL)
+			r.killGroupOnly(syscall.SIGKILL)
 			break loop
 		case <-r.stopCh:
 			select {
 			case waitErr = <-waitCh:
-				r.killGroup(syscall.SIGKILL)
+				r.killGroupOnly(syscall.SIGKILL)
 				break loop
 			default:
 			}
 			cancelled = true
-			waitErr = r.terminate(waitCh)
+			waitErr, reapErr = r.terminate(waitCh)
 			break loop
 		case <-deadlineCh:
 			select {
 			case waitErr = <-waitCh:
-				r.killGroup(syscall.SIGKILL)
+				r.killGroupOnly(syscall.SIGKILL)
 				break loop
 			default:
 			}
 			timedOut = true
-			waitErr = r.terminate(waitCh)
+			waitErr, reapErr = r.terminate(waitCh)
 			break loop
 		}
 	}
@@ -384,32 +584,32 @@ loop:
 	if timer != nil {
 		timer.Stop()
 	}
+	// Join stream readers before emitting the terminal event so it stays last.
 	select {
 	case <-readDone:
 	case <-time.After(defaultDrainAfterEnd):
-		if closer, ok := stdout.(io.Closer); ok {
-			_ = closer.Close()
-		}
-		if closer, ok := stderr.(io.Closer); ok {
-			_ = closer.Close()
-		}
+		_ = stdout.Close()
+		_ = stderr.Close()
 		select {
 		case <-readDone:
-		case <-time.After(time.Second):
+		case <-time.After(killReapTimeout):
+			r.sealEvents()
 		}
 	}
 
 	code, signal := exitStatus(waitErr)
-	outcome := "exited"
+	outcome := host.OutcomeExited
 	switch {
+	case reapErr != nil:
+		outcome = host.OutcomeUnknown
 	case timedOut:
-		outcome = "timed_out"
+		outcome = host.OutcomeTimedOut
 	case cancelled:
-		outcome = "cancelled"
+		outcome = host.OutcomeCancelled
 	case waitErr != nil && signal != 0:
-		outcome = "signaled"
+		outcome = host.OutcomeSignaled
 	case waitErr != nil:
-		outcome = "failed"
+		outcome = host.OutcomeFailed
 	}
 	payload := map[string]any{
 		"outcome":   outcome,
@@ -417,63 +617,127 @@ loop:
 		"signal":    signal,
 		"cancelled": cancelled,
 		"timed_out": timedOut,
+		"result":    r.resultStatus(),
+	}
+	if reapErr != nil {
+		payload["reap_failed"] = true
+		r.terminalErr = reapErr
 	}
 	if id := r.session(); id != "" {
 		payload["session_id"] = id
 	}
-	r.emit(host.EventRunTerminated, payload)
+	r.emitForced(host.EventRunTerminated, payload)
+	r.closeQueue()
+	r.h.markCompleted(r)
+	close(r.done)
 }
 
-func (r *run) terminate(waitCh <-chan error) error {
+func (r *run) terminate(waitCh <-chan error) (waitErr error, reapErr error) {
 	_ = syscall.Kill(-r.pid, syscall.SIGTERM)
 	_ = syscall.Kill(r.pid, syscall.SIGTERM)
 	select {
 	case waitErr := <-waitCh:
-		r.killGroup(syscall.SIGKILL)
-		return waitErr
+		r.killGroupOnly(syscall.SIGKILL)
+		return waitErr, nil
 	case <-time.After(r.h.grace):
 	}
-	r.killGroup(syscall.SIGKILL)
+	r.killGroupOnly(syscall.SIGKILL)
+	_ = syscall.Kill(r.pid, syscall.SIGKILL)
 	select {
 	case waitErr := <-waitCh:
-		return waitErr
+		return waitErr, nil
 	case <-time.After(killReapTimeout):
-		return fmt.Errorf("%w: pid %d", errors.New("claude: process not reaped"), r.pid)
+		return nil, fmt.Errorf("%w: pid %d", errProcessNotReaped, r.pid)
 	}
 }
 
-func (r *run) killGroup(signal syscall.Signal) {
+// killGroupOnly signals remaining members of the process group. It is used
+// after the direct child has been reaped so the direct PID is never signalled
+// again (a reused PID could belong to an unrelated process).
+func (r *run) killGroupOnly(signal syscall.Signal) {
 	_ = syscall.Kill(-r.pid, signal)
-	_ = syscall.Kill(r.pid, signal)
 }
 
-func (r *run) scan(reader io.Reader, stream string) {
-	if closer, ok := reader.(io.Closer); ok {
-		defer closer.Close()
-	}
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 64*1024), maxStreamLine)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if stream == "stderr" {
-			if line == "" {
-				continue
+func (r *run) scan(reader io.ReadCloser, stream string) {
+	defer reader.Close()
+	buffered := bufio.NewReaderSize(reader, 64*1024)
+	for {
+		line, tooLong, total, err := readLine(buffered, maxStreamLine)
+		if tooLong {
+			r.emit(host.EventHostOpaque, map[string]any{
+				"native_type": "__line_too_long__",
+				"stream":      stream,
+				"bytes":       total,
+			})
+		} else if total > 0 {
+			text := string(line)
+			if stream == "stderr" {
+				if text != "" {
+					r.emit(host.EventRunOutput, map[string]any{"stream": "stderr", "text": text})
+				}
+			} else if strings.TrimSpace(text) != "" {
+				r.handleStdoutLine(text)
 			}
-			r.emit(host.EventRunOutput, map[string]any{"stream": "stderr", "text": line})
-			continue
 		}
-		if strings.TrimSpace(line) == "" {
-			continue
+		if err != nil {
+			if err != io.EOF {
+				r.emit(host.EventHostOpaque, map[string]any{
+					"native_type": "__stream_error__",
+					"stream":      stream,
+					"error":       err.Error(),
+				})
+			}
+			return
 		}
-		r.handleStdoutLine(line)
 	}
-	if err := scanner.Err(); err != nil {
-		r.emit(host.EventHostOpaque, map[string]any{
-			"native_type": "__stream_error__",
-			"stream":      stream,
-			"error":       err.Error(),
-		})
+}
+
+// readLine reads one newline-delimited line while retaining at most limit
+// bytes. Longer lines are fully consumed and reported via tooLong with their
+// total byte count, so the stream remains usable for later records.
+func readLine(reader *bufio.Reader, limit int) (line []byte, tooLong bool, total int, err error) {
+	var buf []byte
+	for {
+		chunk, readErr := reader.ReadSlice('\n')
+		total += len(chunk)
+		if len(chunk) > 0 && !tooLong {
+			if len(buf)+len(chunk) > limit {
+				tooLong = true
+				buf = nil
+			} else {
+				buf = append(buf, chunk...)
+			}
+		}
+		switch readErr {
+		case nil:
+			if tooLong {
+				return nil, true, total, nil
+			}
+			return trimLineEnding(buf), false, total, nil
+		case bufio.ErrBufferFull:
+			continue
+		case io.EOF:
+			if total == 0 {
+				return nil, false, 0, io.EOF
+			}
+			if tooLong {
+				return nil, true, total, nil
+			}
+			return trimLineEnding(buf), false, total, nil
+		default:
+			return nil, tooLong, total, readErr
+		}
 	}
+}
+
+func trimLineEnding(line []byte) []byte {
+	if len(line) > 0 && line[len(line)-1] == '\n' {
+		line = line[:len(line)-1]
+	}
+	if len(line) > 0 && line[len(line)-1] == '\r' {
+		line = line[:len(line)-1]
+	}
+	return line
 }
 
 func (r *run) handleStdoutLine(line string) {
@@ -509,14 +773,20 @@ func (r *run) handleStdoutLine(line string) {
 			return
 		}
 	case "result":
+		subtype := rawString(record["subtype"])
+		isError := false
+		if raw, ok := record["is_error"]; ok {
+			_ = json.Unmarshal(raw, &isError)
+		}
+		r.noteResult(subtype == "success" && !isError)
 		payload := map[string]any{}
-		if subtype := rawString(record["subtype"]); subtype != "" {
+		if subtype != "" {
 			payload["subtype"] = subtype
 		}
 		if raw, ok := record["is_error"]; ok {
-			var isError bool
-			if json.Unmarshal(raw, &isError) == nil {
-				payload["is_error"] = isError
+			var parsed bool
+			if json.Unmarshal(raw, &parsed) == nil {
+				payload["is_error"] = parsed
 			}
 		}
 		if text := rawString(record["result"]); text != "" {
@@ -562,16 +832,16 @@ func (r *run) handleAssistant(raw json.RawMessage) bool {
 	if err := json.Unmarshal(raw, &message); err != nil || len(message.Content) == 0 {
 		return false
 	}
-	emitted := false
+	recognized := false
 	for _, block := range message.Content {
 		switch block.Type {
 		case "text":
-			if block.Text == "" {
-				continue
+			recognized = true
+			if block.Text != "" {
+				r.emit(host.EventRunOutput, map[string]any{"stream": "assistant", "text": block.Text})
 			}
-			r.emit(host.EventRunOutput, map[string]any{"stream": "assistant", "text": block.Text})
-			emitted = true
 		case "tool_use":
+			recognized = true
 			payload := map[string]any{"name": block.Name, "id": block.ID}
 			if len(block.Input) > 0 {
 				var input any
@@ -580,10 +850,13 @@ func (r *run) handleAssistant(raw json.RawMessage) bool {
 				}
 			}
 			r.emit("run.tool_use", payload)
-			emitted = true
+		case "thinking", "redacted_thinking":
+			// Recognized but intentionally not emitted; avoids falling back to
+			// the opaque raw payload that would retain thinking content.
+			recognized = true
 		}
 	}
-	return emitted
+	return recognized
 }
 
 func rawString(raw json.RawMessage) string {
