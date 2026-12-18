@@ -1,12 +1,12 @@
 # 7codagents-orch
 
-**A deterministic and programmable orchestration layer for software engineering agents.**
+**An orchestration layer for software engineering agents, aiming to be deterministic and programmable.**
 
-7codagents-orch is designed to make coding agents more capable, reliable and easier to work with throughout the software development process.
+7codagents-orch aims to make coding agents more capable, reliable and easier to work with throughout the software development process.
 
-It builds on existing coding agents such as Claude Code and Codex, giving them better ways to work, collaborate, use tools, manage context and verify their results.
+The intended direction is to build on existing coding agents such as Claude Code and Codex, adding ways to collaborate, use tools, manage context and verify results around them.
 
-Built with Go and Bash. Local-first, self-hostable and extensible.
+Written in Go and Bash. Designed to be local-first, self-hostable and extensible.
 
 ## Why 7codagents-orch?
 
@@ -14,9 +14,11 @@ Building software involves much more than writing code. It requires understandin
 
 Coding agents can help with these activities, but managing their instructions, context, tools and interactions often requires considerable manual effort.
 
-7codagents-orch aims to simplify this without taking control away from the engineer or replacing existing coding agents.
+The long-term goal is to simplify this without taking control away from the engineer or replacing existing coding agents.
 
 ## What it brings
+
+The intended capability set, beyond what is currently implemented:
 
 - **Software engineering:** skills and workflows for research, design, development, testing, review and delivery.
 - **Agent orchestration:** assign tasks, coordinate agents, manage dependencies and run work in parallel when needed.
@@ -29,14 +31,14 @@ Coding agents can help with these activities, but managing their instructions, c
 
 ## How it works
 
-7codagents-orch is designed around two operating modes:
+The design is organised around two operating modes, neither fully implemented yet:
 
 - **Embedded mode:** enhance your existing coding agent with additional skills, workflows, context and tools.
 - **Managed mode:** let 7codagents-orch coordinate and supervise engineering tasks across one or more agents.
 
-Agents can use tools directly or delegate specialized tasks to other agents when needed.
+In that design, agents can use tools directly or delegate specialized tasks to other agents when needed.
 
-Both modes keep the engineer in control of important decisions and permissions.
+Both modes are intended to keep the engineer in control of important decisions and permissions.
 
 ## Design principles
 
@@ -79,7 +81,7 @@ cd 7codagents-orch
 ./var/bin/orch doctor
 ```
 
-See the [CLI documentation](docs/CLI.md) for available commands.
+Requires Linux, Go 1.22+, Git and Bash. See the [CLI documentation](docs/CLI.md) for available commands and current limits.
 
 ## Documentation
 

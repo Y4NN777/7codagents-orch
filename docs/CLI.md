@@ -25,10 +25,15 @@ checks.
 Claude binary or an invalid adapter configuration reports an empty version and
 unsupported controls instead of failing the listing. `host probe` defaults to
 the fake adapter; `--adapter claude` (or `claude-code`) probes the installed
-Claude Code CLI. Probe is local and free. The Claude adapter is a library
+Claude Code CLI by running only `claude --version` with a minimal probe
+environment that excludes launch credentials. Probe is local and free. For the
+Claude adapter, `launch` and `event_stream` are `advisory` because only the
+version was probed; `stop` is `enforced` for local process-group control;
+`resume` is `unsupported`. Invalid environment entries are configuration
+errors and report unsupported controls. The Claude adapter is a library
 boundary exercised by deterministic stub tests: it is not yet invoked by
-`mission run`, has no resume support, does not sandbox the CLI, and has no
-live-call verification in checks.
+`mission run`, has no resume support, does not redact or persist payloads,
+does not sandbox the CLI, and has no live-call verification in checks.
 
 ## Simulate a host
 
@@ -39,7 +44,8 @@ live-call verification in checks.
 Available scenarios: `success`, `failure`, `crash`, `timeout`. The fake host
 executes no process and returns deterministic observations. Resume is
 unsupported. A failing simulated run still exits 0 when the simulation itself
-succeeded; inspect the reported run outcome. After the flags, `--` may
+succeeded; inspect the reported run outcome (`exited`, `failed`, `crashed`,
+`timeout`, `signaled`, `timed_out` or `cancelled`, depending on the scenario). After the flags, `--` may
 introduce a simulated argv, recorded in `run.started` and never executed.
 Stray arguments, unknown flags and empty simulated argv are usage errors.
 

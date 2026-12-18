@@ -90,7 +90,7 @@ type Store interface {
 }
 ```
 
-This is the current `internal/host` contract; later fields such as policy profile, budget reservation and stream handles are added when their consumer exists. LaunchSpec carries mission/assignment/workspace, a deadline, and either an argv vector (never interpolated through a shell) for command hosts or a prompt for native hosts. Start returns a handle and an event stream that yields `run.started`, normalized observations (unknown native records preserved opaquely) and exactly one final `run.terminated` before closing. Probe returns per-feature support and enforcement level; unsupported controls return typed errors rather than silent fallbacks. Stop requests termination and returns once the run has ended, never proving absence of external effects. No provider-specific types leak into mission logic.
+This is the current `internal/host` contract; later fields such as policy profile, budget reservation and stream handles are added when their consumer exists. LaunchSpec carries mission/assignment/workspace, a deadline, optional controller-assigned durable `RunID`/`Attempt`, and either an argv vector (never interpolated through a shell) for command hosts or a prompt for native hosts. Start returns a handle and an event stream that yields `run.started`, normalized observations (unknown native records preserved opaquely) and exactly one final `run.terminated` before closing; sequence numbers and delivery order agree, and a consumer that stops draining must not block supervision or Stop. The terminal payload carries a canonical `outcome`; native hosts may also report a semantic `result` state separate from OS exit. Probe returns per-feature support and enforcement level; unsupported controls return typed errors rather than silent fallbacks, and unverified CLI behavior is reported as advisory rather than enforced. Stop validates handle identity, requests termination and returns once the run has ended, never proving absence of external effects. No provider-specific types leak into mission logic.
 
 
 ## External infrastructure integration (A and B)
@@ -214,14 +214,24 @@ scope and limits. This process backend is not a native coding-agent adapter or
 an enforced sandbox.
 
 P0.4 adds the first native adapter behind the Host port: `internal/host/claude`
-probes the installed Claude Code CLI, launches a non-interactive stream-json
-turn with the prompt on stdin, normalizes JSONL records and supervises the
-process group with SIGTERM then SIGKILL. `internal/host/hosttest` holds the
-shared conformance suite, and the Claude tests run it and their negative cases
-against a deterministic stub executable. The adapter is not yet called by
-`mission run` or persisted as an attempt, Resume is unsupported, and no live
-paid call is part of verification. See ADR-025 and the P0.4 verification
-record.
+probes the installed Claude Code CLI with a separate credential-free probe
+environment (`--version` only; launch and event-stream are reported advisory,
+stop is reported enforced for local process-group control), launches a
+non-interactive stream-json turn with the prompt on stdin, normalizes JSONL
+records, drains oversized lines as opaque events, and supervises the process
+group with SIGTERM then SIGKILL. One pump owns the public event channel so
+sequence and delivery order agree and a stalled consumer cannot deadlock Stop.
+The controller may supply RunID/Attempt; completed identities retain bounded
+tombstones, and Stop validates the full handle. `run.terminated` reports a
+canonical outcome plus a Claude result state (`success`, `error`, `missing`,
+`duplicate`) separate from exit status. `internal/host/hosttest` holds the
+shared conformance suite (including a stalled-consumer case), and the Claude
+tests run it and their negative cases against a deterministic stub executable;
+CLI tests inject a deterministic host and never execute a real CLI. The adapter
+is not yet called by `mission run` or persisted as an attempt, Resume is
+unsupported, payloads are not yet redacted, there is no sandbox, and no live
+paid call is part of verification. See ADR-025/026 and the P0.4 verification
+records.
 
 ```mermaid
 sequenceDiagram
@@ -270,7 +280,7 @@ These are useful increments, not mandatory phase gates. Start evaluation and sec
 
 ## First implementation slice
 
-Continue from the existing P0.1 CLI/fake host and P0.2 SQLite mission store. P0.3 added workspace preparation, supervision and recovery. P0.4 provides the streamed Host port and the first stub-tested native adapter; next connect it to mission attempts, run an explicit live smoke outside checks, and add the second host through the same boundary. Create a disposable repository with prewritten acceptance tests. Execute a mission, supervise the worker, run independent checks, produce a revision-bound readiness record and stop for approval. Test interruption, stale approvals, process cleanup, prohibited operations, missing evidence and changed artifacts. Only claim the guarantees that pass.
+Continue from the existing P0.1 CLI/fake host and P0.2 SQLite mission store. P0.3 added workspace preparation, supervision and recovery. P0.4 provides the hardened streamed Host port and the first stub-tested native adapter; before native mission wiring, close the payload redaction/size policy, bounded delivery and durable observation gaps, and require isolation for real native processes. Then connect the fake/stub path to mission attempts, run an explicit opt-in live smoke outside checks, and add the second host through the same boundary. Create a disposable repository with prewritten acceptance tests. Execute a mission, supervise the worker, run independent checks, produce a revision-bound readiness record and stop for approval. Test interruption, stale approvals, process cleanup, prohibited operations, missing evidence and changed artifacts. Only claim the guarantees that pass.
 
 Compare with direct agent execution using the same task, starting revision, model, tools and limits. Record all attempts, costs where available, time, human interventions and functional results. Repeat across tasks before generalizing. Skill evaluations should also compare a candidate against no skill and the previous version where relevant.
 
