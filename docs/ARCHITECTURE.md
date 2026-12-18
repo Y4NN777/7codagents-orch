@@ -1,6 +1,6 @@
 # Software architecture
 
-Revision 0.5 — implementation plan, not a description of completed software.
+Revision 0.6 — implementation plan, not a description of completed software.
 
 ## Implementation choices
 
@@ -8,7 +8,7 @@ Use a modular Go application, Bash scripts, Git CLI and SQLite for local state. 
 
 Use JSON for contracts and machine output, JSONL for exported events, Markdown for instructions, and a documented human-readable configuration format. Evaluate TOON for model-facing structured context, not as a replacement for protocol JSON. Support Agent Skills, AGENTS.md, MCP and ACP where applicable. Evaluate RDF/Turtle, PROV-O and SHACL for semantic exchange and validation, and OpenTelemetry for trace export. External protocol and library support must be checked against installed versions.
 
-Start on Linux with local execution and Claude Code/Codex adapters. Validate container and SSH backends next; other execution providers, platforms and interfaces require conformance tests. SQLite driver, sandbox implementation, browser driver, graph index and terminal UI libraries remain engineering choices. Compare candidates with small tests before adding them.
+Start on Linux with local execution and Claude Code/Codex adapters. Validate container and SSH backends next; other execution providers, platforms and interfaces require conformance tests. SQLite uses modernc.org/sqlite v1.35.0 in P0.2 (ADR-001); sandbox implementation, browser bridge, graph index and terminal UI libraries remain engineering choices. Compare candidates with small tests before adding them.
 
 ## Technology stack
 
@@ -20,7 +20,7 @@ The following is the implementation baseline and candidate list. A candidate is 
 | Scripts | Bash, Git CLI; ShellCheck and Bats for checks | Selected languages and Git; verify portability. |
 | CLI | Standard flag or Cobra | Choose after implementing representative subcommands and JSON output. |
 | Concurrency | Goroutines, context, errgroup | Bound workers; test cancellation and goroutine cleanup. |
-| Database | SQLite; modernc.org/sqlite or mattn/go-sqlite3 | SQLite selected; compare pure Go builds, CGO, locking and crash durability. |
+| Database | SQLite; modernc.org/sqlite v1.35.0 | Selected in P0.2; crash durability remains to be tested. |
 | Contracts | JSON Schema; Go validator candidate | Versioned schema, invalid payload fixtures. |
 | Agent hosts | Claude Code, Codex CLI; ACP adapter when supported | Native conformance, session control, capability negotiation. |
 | Tools | MCP Go SDK, explicit tool adapters | Version negotiation, permissions, resource and tool handling. |
@@ -93,6 +93,83 @@ type Store interface {
 LaunchSpec contains argv (not interpolated shell), workspace ID, immutable assignment/context references, policy profile, deadline, budget reservation, allowed environment keys and host version. RunHandle carries run/attempt IDs, native session identity where available, process identity and stream handles. Probe returns per-feature support and enforcement level; unsupported Resume must return a typed error. Supervisor owns stream draining and termination. A context cancellation requests process termination; it does not prove termination. Verify must bind results to exact inputs and verifier identity. No provider-specific types leak into mission logic.
 
 
+## External infrastructure integration (A and B)
+
+Decision: integrate Agent Zero as the initial optional external provider, not as the core orchestrator or a mandatory runtime. Use its distributed image as an external dependency; no Python source enters the first-party Go/Bash core. The provider is a real integration dependency, not a reference architecture to imitate. Alternative providers must implement the same observable contracts. The direct bridge is an implementation hypothesis requiring a spike; both modes are in scope.
+
+### Transport and implementation choices
+
+| Surface | Observed upstream interface | Use in 7 |
+|---|---|---|
+| Mode A | HTTP `POST /api_message`, `X-API-KEY`; `context_id`, `message`, `project_name`, `agent_profile`, `lifetime_hours`, attachments; returns context and response | Go net/http adapter; task delegation with bounded input and durable context mapping. |
+| Logs/files | `GET/POST /api_log_get`, `POST /api_files_get` | Inspect results and collect approved artifacts; verify exact schemas against pinned source. |
+| Termination | `POST /api_terminate_chat` removes chat context and persisted chat | Not a confirmed process-stop contract; collect evidence before cleanup; test provider/runtime cancellation. |
+| Native MCP | `send_message`, `finish_chat` in helpers/mcp_server.py | Alternative A transport, not direct browser/desktop tools; keep raw endpoint behind policy. |
+| A2A / ACP | Agent communication / editor connector | Optional A interoperability after conformance; not direct capability transport. |
+| Mode B | Internal browser runtime, desktop session manager and execution tools | Thin versioned bridge to selected runtime operations; no model loop; validate external API stability, authentication and cancellation. |
+| 7-facing MCP | MCP Go SDK candidate | Expose governed delegation and direct tools to Claude Code/Codex; do not give workers raw upstream API credentials. |
+
+Upstream inspected: repository `agent0ai/agent-zero`, tree/ref `a6e41ca5330af21371f15fc62798f09f0393eedb` from the repository inspection; validate actual release and image digest before deployment. Source paths: `api/api_message.py`, `api/api_terminate_chat.py`, `helpers/mcp_server.py`, `plugins/_browser/tools/browser.py`, `plugins/_desktop/api/desktop_session.py`, `docs/developer/connectivity.md`, `LICENSE`. The repository licence is MIT; review bundled dependencies and notices before redistribution. No upstream code copied in this design revision.
+
+### Ports and schemas
+
+```go
+// Proposed ports; use the existing Host port for agent execution where semantics match.
+type ExternalProvider interface {
+    Probe(ctx context.Context) (ProviderManifest, error)
+}
+type DelegationProvider interface {
+    Delegate(ctx context.Context, req DelegationRequest) (ExternalResult, error)
+    Inspect(ctx context.Context, ref ExternalRef) (ExternalStatus, error)
+    Cancel(ctx context.Context, ref ExternalRef) (CancellationResult, error)
+}
+type CapabilityProvider interface {
+    Invoke(ctx context.Context, req InvocationRequest) (ExternalResult, error)
+    Inspect(ctx context.Context, ref ExternalRef) (ExternalStatus, error)
+    Cancel(ctx context.Context, ref ExternalRef) (CancellationResult, error)
+}
+```
+
+The domain owns typed requests and policy; provider-specific mapping stays in adapters. An ExternalRef contains local operation ID, provider instance, native session/operation ID if known, environment and attempt. A timeout before obtaining a native session ID remains uncertain if dispatch may have occurred. A ProviderManifest advertises modes, version, tools, JSON schemas, effect class, resource needs and supported enforcement, lifecycle and cancellation semantics. The gateway validates schema and authorization before every dispatch and stores a canonical input digest; it does not accept arbitrary provider commands as a capability description.
+
+Example proposed direct invocation (not an upstream endpoint):
+
+```json
+{
+  "schema_version": "1",
+  "operation_id": "OP-001",
+  "assignment_id": "A-001",
+  "mode": "direct",
+  "binding": "browser.inspect@1",
+  "environment_id": "ENV-001",
+  "session_id": "S-001",
+  "input": {"selector": "#greeting"},
+  "deadline_ms": 10000
+}
+```
+
+Return normalized outcome, native reference, observed effects, usage or unknown usage, artifact digests and diagnostic information. Distinguish transport failure from provider failure and verification failure. A delegated request additionally carries goal, acceptance criteria, scope and budget; a direct request has a typed operation and no natural-language subagent prompt. Do not expose a generic unrestricted shell or browser evaluate endpoint by default. Bind the caller identity server-side rather than trusting a model-supplied assignment ID.
+
+### Bridge alternatives and deployment
+
+For B, first probe a supported direct runtime API. If insufficient, test a small separately deployed upstream extension exposing typed actions through a private HTTP/MCP endpoint; if it requires Python, treat it as an external adapter with its own packaging and licence, not first-party core. Alternatively connect directly to the same browser infrastructure through CDP or a dedicated browser MCP server, where supported, while retaining the provider for A. This avoids coupling to private Python objects. Compare session sharing, artifact access, version stability, isolation, cancellation, no-LLM execution and maintenance cost. Do not select a bridge merely because an internal method exists. A browser-only substitute is not completion of the target desktop/terminal/document capability family.
+
+Deploy a pinned image in a private container network or loopback-only local service; separate instances for mutually untrusted projects/assignments until stronger isolation is proven. Mount only approved workspace or staged input/output directories, enforce resource limits and network rules externally, avoid privileged containers, host socket and broad host mounts. Keep API tokens in secret storage accessible only to the gateway. Explicitly authorize host connector access; no ambient host credentials. Direct tools and delegated tasks share the same environment policy; a delegated model's internal actions cannot be assumed mediated by 7. If mandatory restrictions cannot be enforced, refuse the delegation. Preserve provider version and configuration digest, and test cleanup of browser, desktop, child processes and files. A local native-only install does not need this service.
+
+### Persistence extension
+
+Extend existing operations/attempts tables with provider instance, binding version, external session reference, environment, parent assignment, dispatch state, deadline and reconciliation result when a real consumer needs them. Store provider manifests, session ownership and leases transactionally; correlate events with mission/task/run/attempt/operation. Record intent before network I/O and outcome after observation. No distributed transaction with provider; inspect ambiguous effects instead of promising exactly once. Stage retrieved files into a bounded intake directory, validate paths, lengths and digests, store immutable artifact references and redact logs. Keep provider history for evidence according to retention policy before deleting native chats.
+
+### Implementation and verification slices
+
+- Preserve the integrated P0.3 workspace, supervision and recovery boundary. Run external-provider integration spikes in isolated environments; do not rewrite the existing mission engine.
+- A: fake HTTP server tests for success, malformed response, timeout, unknown session and unavailable provider; real isolated task, retrieval and independent assertion; prove stop behavior or report unsupported.
+- B: one direct browser fixture through the bridge, inspect DOM and capture screenshot without an auxiliary model invocation; test invalid schema, denied destinations, session ownership, interruption and restart. Instrument model calls and resource usage rather than infer from API success.
+- Both: one mixed A/B mission from a native host through the governed interface; verify exact deployed build revision, artifact digests, stale evidence, budget/depth limits, unavailable provider, cross-project access and unknown external effects. Compare native-only/A/B/combined under matched limits.
+- Expand desktop, terminal, files and documents only after capability-specific conformance. Verify upgrade and cleanup. Record decisions and actual results in existing verification and AI-provenance records; no integration is declared implemented by this document.
+
+These slices implement FR33–42 and contribute to FR05–08, FR11–14, FR20, FR25–27 and FR32. The initial A and B spikes may proceed independently, but the combined acceptance is required. Neither replaces the other.
+
 ## Persistence and recovery
 
 Use transactional tables for missions, tasks, dependencies, assignments, runs, attempts, events, approvals, operations, budgets, artifacts, evidence, context manifests, schedules, profiles and skill metadata. Use foreign keys, stable IDs, uniqueness constraints and optimistic revision checks. A state transition and its event are committed together. Export JSONL from committed events rather than maintaining two independent authoritative journals.
@@ -123,6 +200,19 @@ Store large outputs and skill versions as files with content digests. Stage file
 For each run: validate dependencies and policy, reserve resources, record launch intent, start process with stable attempt identity, capture session identity and streams, record termination, freeze artifact, verify and commit outcome. Use process-group cleanup and verified process identity, not PID alone. A controller ownership lock prevents simultaneous schedulers from dispatching the same work. Reconcile expired leases against real process state before takeover. External effects need operation IDs and reconciliation; no exactly-once guarantee is assumed.
 
 ### Execution sequence
+
+P0.3 implements the trusted local fixture path through `mission run`.
+SQLite schema 3 stores attempt history, including workspace, argv, process
+identity and observed outcome, with integrity constraints and at most one
+active attempt per mission. Beginning and finishing a run commit the attempt,
+journal entry and mission transition together; later observations use
+optimistic revisions. Reconciliation checks a recorded `boot_id:starttime`
+identity and refuses a live process, requires `--force` for unknown liveness,
+and never replays the worker. Workspaces and stream logs are retained for
+inspection. See ADR-023/024 and the P0.3 verification records for the observed
+scope and limits. The Host port still exposes the deterministic fake adapter;
+this process backend is not a native coding-agent adapter or an enforced
+sandbox.
 
 ```mermaid
 sequenceDiagram
@@ -164,14 +254,14 @@ Use local IPC only when needed for detached missions or interactive clients. Rem
 | 3 | Coordinate parallel assignments and safely integrate verified changes. | FR27–28 |
 | 4 | Retrieve project context, prior sessions and graph information with provenance. | FR15, FR19, FR22, FR32 |
 | 5 | Learn and evaluate skills; compare candidate versions and record improvements. | SK10–12, FR17, FR30 |
-| 6 | Compose full engineering workflows, browser tests and external tools. | FR20, FR21, FR26, FR29 |
+| 6 | Compose full engineering workflows, browser tests and external tools, including both external modes. | FR20, FR21, FR26, FR29, FR33–42 |
 | 7 | Schedule and supervise work across configured environments and interfaces. | FR23–25 |
 
 These are useful increments, not mandatory phase gates. Start evaluation and security checks in increment 1. Where a later feature is essential to an earlier increment, implement the necessary subset then. Do not declare later requirements dropped because the first slice is small.
 
 ## First implementation slice
 
-Build a minimal CLI and state store with a fake host, then connect one real host and the second through the same boundary. Create a disposable repository with prewritten acceptance tests. Execute a mission, supervise the worker, run independent checks, produce a revision-bound readiness record and stop for approval. Test interruption, stale approvals, process cleanup, prohibited operations, missing evidence and changed artifacts. Only claim the guarantees that pass.
+Continue from the existing P0.1 CLI/fake host and P0.2 SQLite mission store. P0.3 adds workspace preparation, supervision and recovery; then connect one real host and the second through the same boundary. Create a disposable repository with prewritten acceptance tests. Execute a mission, supervise the worker, run independent checks, produce a revision-bound readiness record and stop for approval. Test interruption, stale approvals, process cleanup, prohibited operations, missing evidence and changed artifacts. Only claim the guarantees that pass.
 
 Compare with direct agent execution using the same task, starting revision, model, tools and limits. Record all attempts, costs where available, time, human interventions and functional results. Repeat across tasks before generalizing. Skill evaluations should also compare a candidate against no skill and the previous version where relevant.
 

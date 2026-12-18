@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Toolchain preflight and local build. No network access, no installs.
+# Toolchain preflight and local build. No OS installs; Go may download modules.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)

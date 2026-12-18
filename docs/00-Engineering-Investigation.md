@@ -180,4 +180,4 @@ Run comparable tasks with same host/model/version, initial repo, budget and acce
 - Prototype process supervision, sandbox and crash reconciliation; compare storage and host adapters.
 - Establish evaluation corpus and baseline before porting large catalogs.
 
-**Handoff:** sufficient material for product identity and requirements discussion, not for final architecture approval. See [PRD](01-PRD.md), [SRS](02-SRS.md), [System Design](03-System-Design.md) and [Software Architecture](04-Software-Architecture.md).
+**Handoff:** sufficient material for product identity and requirements discussion, not for final architecture approval. See [PRD](01-PRD.md), [SRS](02-SRS.md), [System Design](SYSTEM_DESIGN.md) and [Software Architecture](ARCHITECTURE.md).

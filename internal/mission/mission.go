@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// State is a mission lifecycle state (docs/03-System-Design.md).
+// State is a mission lifecycle state (docs/SYSTEM_DESIGN.md).
 type State string
 
 // Lifecycle states. State and stop reason are separate.

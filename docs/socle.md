@@ -1,71 +1,82 @@
 # Foundation (socle): scope and decisions
 
-Revision 0.1 — this file records what the foundation is, which decisions are
-settled, which are deliberately open, and what evidence exists. It is not a
-claim that the product works: P0.1 is a bootstrap, not a mission.
+Revision 0.4. Aligned with design v0.6 and the integrated P0.3 artifact. This
+file records decisions and implementation evidence, not claims of completed
+product behavior.
 
 ## Scope of the socle
 
-The socle is the smallest base the first real increment (B, managed feature
-mission) can build on without rework:
+The socle supports the first managed feature mission (increment 1, previously called B):
 
 - repository identity, module path and preserved history;
 - Go module, CLI entry point and versioned output envelope;
-- the host port and one deterministic fake host;
+- host port and deterministic fake host;
 - versioned JSON contracts for mission, event and verification receipt;
-- pure-Bash setup/verification scripts with one check entry point;
-- a disposable fixture repository with acceptance and regression checks;
+- pure-Bash setup and verification scripts with one check entry point;
+- fixture repository with acceptance and regression checks;
 - CI, contribution, security and AI-provenance rules;
-- named responsibility directories that hold a README until a slice uses them.
+- responsibility directories documented until a slice consumes them;
+- SQLite mission store, optimistic state transitions, per-mission event journal and task DAG validation (P0.2);
+- disposable Git workspaces, synchronous Linux process-group supervision, durable attempts, signal cancellation and crash reconciliation (P0.3);
+- tri-state process liveness, fail-closed reconciliation and schema v3 attempt integrity (P0.3 audit).
 
-The socle itself does not implement a sandbox, real Claude/Codex adapters, a
-policy engine, ontology or evaluations. The SQLite store and the disposable
-workspace supervisor arrived in P0.2–P0.3 (ADR-013 to ADR-016); the remaining
-items are described in `docs/` and must not be scaffolded empty.
+Not implemented: worker sandbox, real Claude/Codex adapters, dependency-aware
+task dispatch, approval policy, independent verifier receipts, ontology,
+evaluations, external agent delegation or direct capabilities. Local fixture
+execution is advisory in effect even when the CLI does not use a separate
+consent flag; it does not establish a completed feature mission.
 
 ## Decisions
 
-Status values: **accepted** (decided now), **open** (decided when the first
-consumer exists), **provisional** (accepted for the socle, revisit with evidence).
+**accepted**: settled direction; **open**: unresolved; **provisional**: selected for an experiment, subject to evidence.
 
 | ID | Decision | Status | Rationale |
 |---|---|---|---|
-| ADR-001 | SQLite is the local store, with the pure-Go `modernc.org/sqlite` driver (v1.35.0, WAL, `synchronous=FULL`, foreign keys, one writer). | accepted | Bounded spike: `modernc` v1.64 built and ran with `CGO_ENABLED=0` in 20.7 s (9.7 MB); `mattn/go-sqlite3` needed CGO to build and panicked in a CGO-free binary. v1.35.0 is pinned because v1.36+ requires Go 1.23 and the module targets Go 1.22. No independent security review of the driver; revisit on toolchain upgrade. |
-| ADR-002 | Hosts are reached through a Go port (`internal/host`); a deterministic fake host establishes behavior before any paid real host. | accepted | Domain code must not import provider types; deterministic tests come before spend. |
-| ADR-003 | First-party code is Go (standard library preferred) plus pure Bash for scripts; no Node/Python/Bun runtime for first-party code. | accepted | Matches AGENTS.md and keeps the toolchain small. |
-| ADR-004 | Workflow representation (tasks, dependencies, gates) is decided by implementing the first real case, not in advance. | open | A schema without a consumer is speculative. |
-| ADR-005 | Contracts are versioned JSON Schema documents in `schemas/`, validated with invalid-payload fixtures. | accepted | Language-neutral, testable, stable for machine output. |
-| ADR-006 | Project licensing is undecided; no upstream code may be copied before a licence and NOTICE review. | open | Blocks reuse, not first-party code; owner decision. |
-| ADR-007 | Canonical identity: module `github.com/Y4NN777/7codagents-orch`, repository name `7codagents-orch`, history preserved rather than squashed. | accepted | One name across module, docs and remote; history is audit material. |
-| ADR-008 | AI assistance is disclosed per pull request (level 1) and as one dated file per record under `docs/ai-usage/` for large changes (level 2); the index in `AI_USAGE.md` is generated and checked. | accepted | Avoids a shared append log that conflicts on every PR. |
-| ADR-009 | Responsibility directories (`agents/`, `skills/`, `workflows/`, `policies/`, `contracts/`, `ontology/`, `hooks/`, `adapters/`, `profiles/`, `evals/`) contain a README only until a slice consumes them. | provisional | Keeps intent visible without empty Go packages; revisit if a README rots. |
-| ADR-010 | One verification entry point, `scripts/check.sh`, is the contract for local runs and CI; CI only calls it. | accepted | A second check path would drift from the first. |
-| ADR-011 | CLI exit status is separate from mission status: 0 ok, 1 failed, 2 usage, 3 blocked, 4 unsupported, 5 inconsistent; JSON output is versioned. | provisional | Codes are implemented and tested; revisit when mission states are implemented. |
-| ADR-012 | Exit status is not evidence: a verification record must name commands, revision and observed output. | accepted | AGENTS.md work protocol 5; applies to AI output too. |
-| ADR-013 | A mission transition and its event commit in one transaction, guarded by an optimistic revision; a rejected write leaves no state or journal trace. Event sequences are per mission. | accepted | Makes FR01/FR13 restart and stale-write behavior testable; one local writer keeps ordering simple. |
-| ADR-014 | Tasks and their dependencies are stored with the mission; the graph is validated on insert and on demand, returning a deterministic topological order. | accepted | P0.2 acceptance needs FR03; workflow representation (ADR-004) stays open beyond this minimal graph. |
-| ADR-015 | A disposable workspace is a Git-initialised copy of an explicit source tree at an explicit path (`--source`, `--workspace`); it is kept after every recorded outcome (ADR-016 removes a fresh copy only when setup fails before an attempt exists). It is file coordination, not a sandbox: it does not isolate processes, network or credentials. A worker runs synchronously in its own process group with a minimal environment; timeout and SIGINT/SIGTERM terminate the group with SIGTERM, then SIGKILL after a grace period. Identity is `boot_id:starttime` from `/proc`; missing, mismatched or zombie processes are dead, and unreadable process state is unknown. Outcomes `exited`, `failed`, `timed_out`, `cancelled`, `signaled` map to `Verifying`, `Failed`, `Failed`, `Cancelled`, `Failed`; `lost` is only set by reconciliation and maps to `Interrupted`. Liveness checks and `--force` follow ADR-016; the CLI exits 0 for a clean exit, 1 for failed/timed_out/signaled, 2 for usage, 3 for refusal/cancellation and 5 for lost/unverifiable/stale state. | accepted | Keeps P0.3 honest and testable without claiming isolation; the store owns its outcome type so persistence does not import process supervision. |
-| ADR-016 | P0.3 audit hardening: Git baseline commands use a clean allowlisted environment; canonical paths reject symlinked roots and overlap; `.orch` and `.orch-workspace` are reserved; all copied files are force-added and modes are restored after umask; the workspace marker is verified before removal. The supervisor arms its timeout at spawn, passes a context to `OnStart`, signals the direct child as well as its group, bounds the post-SIGKILL wait, and cleans remaining group members after any exit. Liveness is tri-state (`alive`, `dead`, `unknown`); reconciliation refuses `alive` (exit 3) and `unknown` or an unrecorded PID (exit 5 `attempt_unverifiable`) unless `--force` is explicit, and never force-closes a live process. At most one attempt is active per mission: generic transitions are refused while an attempt is active, and `mission run` accepts any state with an edge to `Running` (`Ready`, `Verifying`). Results are validated for outcome/code/signal consistency and schema v3 enforces integrity. Human mode prints a minimal text rendering for every command; `--json` is unchanged. | accepted | Closes the concrete P0.1–P0.3 audit findings without claiming a sandbox, workload isolation or worker-output verification. |
+| ADR-001 | SQLite with `modernc.org/sqlite` v1.35.0, WAL, `synchronous=FULL`, foreign keys, one writer. | accepted | P0.2 driver spike: modernc v1.64 built and ran CGO-free in 20.7 s (9.7 MB); mattn needed CGO for a working binary. The selected version retains Go 1.22 compatibility. Crash durability and independent driver security review remain unverified. |
+| ADR-002 | Hosts use `internal/host`; deterministic fake host before paid real hosts. | accepted | Domain independence and deterministic tests. |
+| ADR-003 | First-party Go and pure Bash; no mandatory Node/Python/Bun runtime. | accepted | Small toolchain. External providers may use their own runtimes. |
+| ADR-004 | Decide workflow representation using the first real consumer. | open | Avoid speculative schema. |
+| ADR-005 | Versioned JSON Schema contracts in `schemas/`, with invalid-payload fixtures. | accepted | Language-neutral and testable. |
+| ADR-006 | Project licence undecided; no upstream code copied before licence and NOTICE review. | open | Owner decision; does not block first-party implementation. |
+| ADR-007 | Canonical identity `github.com/Y4NN777/7codagents-orch`; preserve history. | accepted | One identity and auditable history. |
+| ADR-008 | AI disclosure per PR or dated record with generated index. | accepted | Reviewable provenance without shared-log conflicts. |
+| ADR-009 | Responsibility directories contain README only until needed. | provisional | No unused Go packages. |
+| ADR-010 | `scripts/check.sh` is the verification entry point for local runs and CI. | accepted | Prevent divergent checks. |
+| ADR-011 | CLI exit status separate from mission status; 0 ok, 1 failed, 2 usage, 3 blocked, 4 unsupported, 5 inconsistent. Versioned JSON. | provisional | Existing tests cover current commands; revisit with real execution. |
+| ADR-012 | Exit status alone is not evidence; record revision, commands and observed output. | accepted | AI assertions do not establish results. |
+| ADR-013 | Transition and event commit atomically with optimistic revision; rejected writes leave no state or journal change. Sequence per mission. | accepted | P0.2 state and journal semantics. |
+| ADR-014 | Persist task dependencies; validate DAG on insertion and on demand with deterministic order. | accepted | P0.2 partial FR03 coverage; ADR-004 remains open. |
+| ADR-015 | Agent Zero is the initial optional external provider. | accepted | Reuse its operational infrastructure without replacing the core or native coding agents. |
+| ADR-016 | Support both A (auxiliary delegation) and B (direct invocation without auxiliary model for deterministic operations). | accepted | Complementary use cases; no silent fallback. |
+| ADR-017 | 7 owns mission state, policy, resource accounting and verification; the provider owns its native runtime. | accepted | Single authority for mission outcomes; provider output is an observation. |
+| ADR-018 | Integrate via ports and adapters, without mandatory fork or Python in the first-party core. | accepted | Preserve native hosts and allow alternative providers. A separately packaged upstream extension may be evaluated. |
+| ADR-019 | Dedicated, version-pinned Docker environment for initial integration experiments. | provisional | Reuse existing distribution; measure isolation, resource use and lifecycle. No privileged host access by default. |
+| ADR-020 | Direct bridge protocol and implementation. | open | Compare supported runtime API, separately packaged extension and direct protocol access; prove no auxiliary model invocation. |
+| ADR-021 | External operation cancellation, isolation, leases and recovery guarantees. | open | Require negative and interruption tests; unsupported mandatory controls refuse execution. |
+| ADR-022 | The 2026-12-14 P0.3 fixture slice used exported snapshot copies, a kernel controller lock, advisory consent, cancellation-request files and schema v2 run records. | superseded for the integrated build by ADR-023/024 | Its history and verification record are preserved. The integration selected the separately audited implementation below rather than running two parallel mission engines. |
+| ADR-023 | The integrated P0.3 workspace is a Git-initialised copy of an explicit source tree at an explicit destination (`--source`, `--workspace`), kept after every recorded outcome; a fresh copy is removed only when setup fails before an attempt exists. It is file coordination, not a sandbox. A worker runs synchronously in its own process group with a minimal environment; timeout and SIGINT/SIGTERM terminate the group with SIGTERM, then SIGKILL after a grace period. Identity is `boot_id:starttime` from `/proc`; missing, mismatched or zombie processes are dead, and unreadable process state is unknown. Outcomes `exited`, `failed`, `timed_out`, `cancelled`, `signaled` map to `Verifying`, `Failed`, `Failed`, `Cancelled`, `Failed`; `lost` is only set by reconciliation and maps to `Interrupted`. The CLI exits 0 for a clean exit, 1 for failed/timed_out/signaled, 2 for usage, 3 for refusal/cancellation and 5 for lost/unverifiable/stale state. | accepted | Keeps P0.3 honest and testable without claiming isolation; the store owns its outcome type so persistence does not import process supervision. |
+| ADR-024 | P0.3 audit hardening: Git baseline commands use a clean allowlisted environment; canonical paths reject symlinked roots and overlap; `.orch` and `.orch-workspace` are reserved; all copied files are force-added and modes are restored after umask; the workspace marker is verified before removal. The supervisor arms its timeout at spawn, passes a context to `OnStart`, signals the direct child as well as its group, bounds the post-SIGKILL wait, and cleans remaining group members after any exit. Liveness is tri-state (`alive`, `dead`, `unknown`); reconciliation refuses `alive` (exit 3) and `unknown` or an unrecorded PID (exit 5 `attempt_unverifiable`) unless `--force` is explicit, and never force-closes a live process. At most one attempt is active per mission: generic transitions are refused while an attempt is active, and `mission run` accepts any state with an edge to `Running` (`Ready`, `Verifying`). Results are validated for outcome/code/signal consistency and schema v3 enforces integrity. Human mode prints a minimal text rendering for every command; `--json` is unchanged. | accepted | Closes the concrete P0.1–P0.3 audit findings without claiming a sandbox, workload isolation or worker-output verification. |
 
 ## Evidence
 
-- `docs/verification/P0.1.md` — bootstrap evidence, SHAs, observed results,
-  limits.
-- `docs/verification/P0.3-audit.md` — post-P0.3 audit hardening evidence.
-- `scripts/check.sh` — gofmt, `go vet`, `go test -race`, build, `doctor`, shell
-  syntax, fixture acceptance and regression, AI index freshness.
-- `.github/workflows/check.yml` — runs the same script on push and pull
-  request.
-- `docs/ai-usage/` — material AI assistance and its unverified risks.
+- `docs/verification/P0.1.md`: bootstrap evidence and limits.
+- `docs/verification/P0.2.md`: 55 reported passing tests, race detector, CLI acceptance, driver spike and limitations; artifact `6fde9ae`.
+- `docs/verification/P0.3-pre-integration.md`: historical 2026-12-14 fixture slice in an independent devvm; code artifact `49bb7c4`, superseded by the integrated implementation.
+- `docs/verification/P0.3.md`: integrated P0.3 workspace, supervisor, cancellation and reconciliation evidence.
+- `docs/verification/P0.3-audit.md`: post-audit hardening evidence, including the bounded SQLITE_BUSY retry.
+- `docs/verification/P0.3-integration.md`: merge, final verification and CI evidence for the integrated artifact.
+- `.github/workflows/check.yml`: invokes the common `scripts/check.sh` entry point.
+- `docs/ai-usage/`: provenance and unverified risks.
 
-The accepted decisions above are also written to the local gstack decision log
-(`gstack-decision-log`, searchable with `gstack-decision-search`); that log
-lives in the gstack state root, not in this repository.
+The v0.6 document revision did not establish provider support. P0.3 adds local
+fixture evidence only; neither record covers external provider integration or
+improvement over direct agent execution.
 
 ## Next step
 
-P0.2 is implemented and verified in `docs/verification/P0.2.md`: mission store,
-optimistic transitions, append-only event journal and DAG validation. ADR-004
-(workflow representation) remains open. P0.3 adds the disposable Git
-workspace, the supervisor, cancellation and crash reconciliation; its audit
-hardening is verified in `docs/verification/P0.3-audit.md`.
+P0.4 adds native host conformance on top of the integrated P0.3 supervision and
+recovery boundary. Select one host first (Claude Code or Codex CLI), define its
+probe/launch/event/stop contract, and prove it with a deterministic stub before
+an opt-in real-host smoke. P0.5 enforces policy and independent verification;
+P0.6 exercises the first mixed-mode mission. Retain the full capability vision
+and claim only observed guarantees.
