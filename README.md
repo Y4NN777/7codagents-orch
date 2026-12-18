@@ -50,7 +50,7 @@ Both modes keep the engineer in control of important decisions and permissions.
 
 ## Development status
 
-**Early development — P0.3**
+**Early development — P0.3 integrated; P0.4 in progress**
 
 Currently implemented:
 
@@ -60,8 +60,11 @@ Currently implemented:
 - Disposable Git workspaces for trusted fixtures.
 - Process supervision, deadlines and cancellation.
 - Persistent execution attempts and crash reconciliation.
+- A Claude Code host adapter behind the Host port, tested only against a deterministic stub so far.
 
-Real coding-agent integrations, sandboxing, external capabilities and independent verification are not yet implemented.
+The Claude adapter is not yet wired into mission execution or verified against
+a live service. Codex, resume, sandboxing, external capabilities and
+independent verification are not yet implemented.
 
 Follow the [engineering progress](docs/socle.md) and [verification records](docs/verification/) for details.
 

@@ -1,8 +1,9 @@
 # Current CLI reference
 
 These commands exercise the available build on Linux, including trusted local
-fixture processes. They do not run a real coding agent, isolate workers, or
-prove a completed feature mission.
+fixture processes. They do not isolate workers or prove a completed feature
+mission. `host probe --adapter claude` only runs `claude --version`; mission
+execution still does not call a real coding agent.
 
 ## Build and inspect
 
@@ -13,11 +14,21 @@ Requires Go 1.22+, Bash and Git. Initial builds may download the Go modules.
 ./var/bin/orch version
 ./var/bin/orch doctor
 ./var/bin/orch host list
+./var/bin/orch host probe --adapter claude
 ```
 
 Contributors run `./scripts/check.sh` for formatting, vet, race tests, build,
 doctor, shell syntax, provenance index, mission and run smoke tests and fixture
 checks.
+
+`host list` reports the fake adapter and the Claude Code adapter. A missing
+Claude binary or an invalid adapter configuration reports an empty version and
+unsupported controls instead of failing the listing. `host probe` defaults to
+the fake adapter; `--adapter claude` (or `claude-code`) probes the installed
+Claude Code CLI. Probe is local and free. The Claude adapter is a library
+boundary exercised by deterministic stub tests: it is not yet invoked by
+`mission run`, has no resume support, does not sandbox the CLI, and has no
+live-call verification in checks.
 
 ## Simulate a host
 
@@ -123,8 +134,10 @@ diagnostic. Unexpected trailing arguments are usage errors, including
 human renderers, `internal/mission` defines lifecycle and DAG rules,
 `internal/store/sqlite` persists state (schema v3), `internal/host/fake`
 provides deterministic host observations, `internal/workspace` validates,
-copies and baselines disposable Git workspaces, and `internal/execution`
-supervises local processes and reads Linux `/proc` identity. Other platforms
+copies and baselines disposable Git workspaces, `internal/execution`
+supervises local processes and reads Linux `/proc` identity, and
+`internal/host/claude` adapts the Claude Code CLI with the shared conformance
+suite in `internal/host/hosttest`. Other platforms
 retain the state CLI and report local process identity as unknown; non-Linux
 runtime behavior is untested.
 

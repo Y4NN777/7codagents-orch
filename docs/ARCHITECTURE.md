@@ -72,10 +72,10 @@ Do not create empty packages for future features. Domain code must not import ho
 ```go
 // Concrete types live in the domain; adapter packages implement these ports.
 type Host interface {
-    Probe(ctx context.Context) (HostCapabilities, error)
-    Start(ctx context.Context, spec LaunchSpec) (RunHandle, error)
-    Resume(ctx context.Context, spec ResumeSpec) (RunHandle, error)
-    Stop(ctx context.Context, handle RunHandle) error
+    Probe() Capabilities
+    Start(spec LaunchSpec) (RunHandle, <-chan Event, error)
+    Resume(spec ResumeSpec) (RunHandle, <-chan Event, error)
+    Stop(handle RunHandle) error
 }
 type Policy interface {
     Decide(ctx context.Context, req ActionRequest) (PolicyDecision, error)
@@ -90,7 +90,7 @@ type Store interface {
 }
 ```
 
-LaunchSpec contains argv (not interpolated shell), workspace ID, immutable assignment/context references, policy profile, deadline, budget reservation, allowed environment keys and host version. RunHandle carries run/attempt IDs, native session identity where available, process identity and stream handles. Probe returns per-feature support and enforcement level; unsupported Resume must return a typed error. Supervisor owns stream draining and termination. A context cancellation requests process termination; it does not prove termination. Verify must bind results to exact inputs and verifier identity. No provider-specific types leak into mission logic.
+This is the current `internal/host` contract; later fields such as policy profile, budget reservation and stream handles are added when their consumer exists. LaunchSpec carries mission/assignment/workspace, a deadline, and either an argv vector (never interpolated through a shell) for command hosts or a prompt for native hosts. Start returns a handle and an event stream that yields `run.started`, normalized observations (unknown native records preserved opaquely) and exactly one final `run.terminated` before closing. Probe returns per-feature support and enforcement level; unsupported controls return typed errors rather than silent fallbacks. Stop requests termination and returns once the run has ended, never proving absence of external effects. No provider-specific types leak into mission logic.
 
 
 ## External infrastructure integration (A and B)
@@ -210,9 +210,18 @@ optimistic revisions. Reconciliation checks a recorded `boot_id:starttime`
 identity and refuses a live process, requires `--force` for unknown liveness,
 and never replays the worker. Workspaces and stream logs are retained for
 inspection. See ADR-023/024 and the P0.3 verification records for the observed
-scope and limits. The Host port still exposes the deterministic fake adapter;
-this process backend is not a native coding-agent adapter or an enforced
-sandbox.
+scope and limits. This process backend is not a native coding-agent adapter or
+an enforced sandbox.
+
+P0.4 adds the first native adapter behind the Host port: `internal/host/claude`
+probes the installed Claude Code CLI, launches a non-interactive stream-json
+turn with the prompt on stdin, normalizes JSONL records and supervises the
+process group with SIGTERM then SIGKILL. `internal/host/hosttest` holds the
+shared conformance suite, and the Claude tests run it and their negative cases
+against a deterministic stub executable. The adapter is not yet called by
+`mission run` or persisted as an attempt, Resume is unsupported, and no live
+paid call is part of verification. See ADR-025 and the P0.4 verification
+record.
 
 ```mermaid
 sequenceDiagram
@@ -261,7 +270,7 @@ These are useful increments, not mandatory phase gates. Start evaluation and sec
 
 ## First implementation slice
 
-Continue from the existing P0.1 CLI/fake host and P0.2 SQLite mission store. P0.3 adds workspace preparation, supervision and recovery; then connect one real host and the second through the same boundary. Create a disposable repository with prewritten acceptance tests. Execute a mission, supervise the worker, run independent checks, produce a revision-bound readiness record and stop for approval. Test interruption, stale approvals, process cleanup, prohibited operations, missing evidence and changed artifacts. Only claim the guarantees that pass.
+Continue from the existing P0.1 CLI/fake host and P0.2 SQLite mission store. P0.3 added workspace preparation, supervision and recovery. P0.4 provides the streamed Host port and the first stub-tested native adapter; next connect it to mission attempts, run an explicit live smoke outside checks, and add the second host through the same boundary. Create a disposable repository with prewritten acceptance tests. Execute a mission, supervise the worker, run independent checks, produce a revision-bound readiness record and stop for approval. Test interruption, stale approvals, process cleanup, prohibited operations, missing evidence and changed artifacts. Only claim the guarantees that pass.
 
 Compare with direct agent execution using the same task, starting revision, model, tools and limits. Record all attempts, costs where available, time, human interventions and functional results. Repeat across tasks before generalizing. Skill evaluations should also compare a candidate against no skill and the previous version where relevant.
 

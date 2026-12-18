@@ -18,11 +18,14 @@ The socle supports the first managed feature mission (increment 1, previously ca
 - responsibility directories documented until a slice consumes them;
 - SQLite mission store, optimistic state transitions, per-mission event journal and task DAG validation (P0.2);
 - disposable Git workspaces, synchronous Linux process-group supervision, durable attempts, signal cancellation and crash reconciliation (P0.3);
-- tri-state process liveness, fail-closed reconciliation and schema v3 attempt integrity (P0.3 audit).
+- tri-state process liveness, fail-closed reconciliation and schema v3 attempt integrity (P0.3 audit);
+- streamed Host port with a shared adapter conformance suite, and a Claude Code CLI adapter that probes, launches, normalizes stream-json events and stops the process group (P0.4 first slice, stub-tested only).
 
-Not implemented: worker sandbox, real Claude/Codex adapters, dependency-aware
-task dispatch, approval policy, independent verifier receipts, ontology,
-evaluations, external agent delegation or direct capabilities. Local fixture
+Not implemented: worker sandbox, Codex adapter, Claude Code resume, wiring
+native host runs into mission execution, opt-in live-host verification,
+dependency-aware task dispatch, approval policy, independent verifier
+receipts, ontology, evaluations, external agent delegation or direct
+capabilities. Local fixture
 execution is advisory in effect even when the CLI does not use a separate
 consent flag; it does not establish a completed feature mission.
 
@@ -56,6 +59,7 @@ consent flag; it does not establish a completed feature mission.
 | ADR-022 | The 2026-12-14 P0.3 fixture slice used exported snapshot copies, a kernel controller lock, advisory consent, cancellation-request files and schema v2 run records. | superseded for the integrated build by ADR-023/024 | Its history and verification record are preserved. The integration selected the separately audited implementation below rather than running two parallel mission engines. |
 | ADR-023 | The integrated P0.3 workspace is a Git-initialised copy of an explicit source tree at an explicit destination (`--source`, `--workspace`), kept after every recorded outcome; a fresh copy is removed only when setup fails before an attempt exists. It is file coordination, not a sandbox. A worker runs synchronously in its own process group with a minimal environment; timeout and SIGINT/SIGTERM terminate the group with SIGTERM, then SIGKILL after a grace period. Identity is `boot_id:starttime` from `/proc`; missing, mismatched or zombie processes are dead, and unreadable process state is unknown. Outcomes `exited`, `failed`, `timed_out`, `cancelled`, `signaled` map to `Verifying`, `Failed`, `Failed`, `Cancelled`, `Failed`; `lost` is only set by reconciliation and maps to `Interrupted`. The CLI exits 0 for a clean exit, 1 for failed/timed_out/signaled, 2 for usage, 3 for refusal/cancellation and 5 for lost/unverifiable/stale state. | accepted | Keeps P0.3 honest and testable without claiming isolation; the store owns its outcome type so persistence does not import process supervision. |
 | ADR-024 | P0.3 audit hardening: Git baseline commands use a clean allowlisted environment; canonical paths reject symlinked roots and overlap; `.orch` and `.orch-workspace` are reserved; all copied files are force-added and modes are restored after umask; the workspace marker is verified before removal. The supervisor arms its timeout at spawn, passes a context to `OnStart`, signals the direct child as well as its group, bounds the post-SIGKILL wait, and cleans remaining group members after any exit. Liveness is tri-state (`alive`, `dead`, `unknown`); reconciliation refuses `alive` (exit 3) and `unknown` or an unrecorded PID (exit 5 `attempt_unverifiable`) unless `--force` is explicit, and never force-closes a live process. At most one attempt is active per mission: generic transitions are refused while an attempt is active, and `mission run` accepts any state with an edge to `Running` (`Ready`, `Verifying`). Results are validated for outcome/code/signal consistency and schema v3 enforces integrity. Human mode prints a minimal text rendering for every command; `--json` is unchanged. | accepted | Closes the concrete P0.1–P0.3 audit findings without claiming a sandbox, workload isolation or worker-output verification. |
+| ADR-025 | P0.4 selects Claude Code as the first native host adapter behind the streamed `Host` port (`Probe`, `Start`, `Resume`, `Stop`, events channel). The adapter invokes `claude -p --output-format stream-json --verbose --permission-mode <default\|acceptEdits\|plan>` with the prompt on stdin, no shell, a minimal environment plus explicit extra entries, and refuses bypass modes. It maps init/assistant/tool-use/result records to normalized events, preserves malformed or unknown records as opaque events, and terminates the spawned process group with SIGTERM then SIGKILL on stop or deadline. Resume is reported unsupported until conformance covers it. A deterministic stub executable drives the adapter tests; no real Claude call is made by checks. The adapter is not a sandbox and is not yet wired into mission execution or the SQLite attempt store. | accepted | First real host boundary with honest capabilities, deterministic negative tests and no paid calls in CI. |
 
 ## Evidence
 
@@ -65,6 +69,7 @@ consent flag; it does not establish a completed feature mission.
 - `docs/verification/P0.3.md`: integrated P0.3 workspace, supervisor, cancellation and reconciliation evidence.
 - `docs/verification/P0.3-audit.md`: post-audit hardening evidence, including the bounded SQLITE_BUSY retry.
 - `docs/verification/P0.3-integration.md`: merge, final verification and CI evidence for the integrated artifact.
+- `docs/verification/P0.4-claude-host.md`: P0.4 Claude Code adapter, stub conformance and observed limits.
 - `.github/workflows/check.yml`: invokes the common `scripts/check.sh` entry point.
 - `docs/ai-usage/`: provenance and unverified risks.
 
@@ -74,9 +79,10 @@ improvement over direct agent execution.
 
 ## Next step
 
-P0.4 adds native host conformance on top of the integrated P0.3 supervision and
-recovery boundary. Select one host first (Claude Code or Codex CLI), define its
-probe/launch/event/stop contract, and prove it with a deterministic stub before
-an opt-in real-host smoke. P0.5 enforces policy and independent verification;
-P0.6 exercises the first mixed-mode mission. Retain the full capability vision
-and claim only observed guarantees.
+P0.4 now has a deterministic first slice: the streamed Host port, shared
+conformance suite, and a Claude Code adapter tested through a stub executable.
+Next wire the adapter into mission attempts and workspace supervision, then run
+an explicit opt-in live smoke (never part of checks), add resume conformance,
+and add the Codex adapter against the same suite. P0.5 enforces policy and
+independent verification; P0.6 exercises the first mixed-mode mission. Retain
+the full capability vision and claim only observed guarantees.
