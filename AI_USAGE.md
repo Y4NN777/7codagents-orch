@@ -78,5 +78,6 @@ by hand, and run `scripts/ai-usage.sh --check` before submitting.
 | 2026-12-17 | [2026-12-17 — P0.3 workspace, supervisor, cancellation and reconciliation](docs/ai-usage/2026-12-17-p0.3-workspace-supervisor-reconcile.md) | Y4NN777 |
 | 2026-12-18 | [2026-12-18 - Integrate the audited P0.3 implementation with origin/main](docs/ai-usage/2026-12-18-p0.3-integration.md) | Y4NN777 |
 | 2026-12-18 | [2026-12-18 - P0.4 Claude Code host adapter and streamed host port](docs/ai-usage/2026-12-18-p0.4-claude-host.md) | Y4NN777 |
+| 2026-12-18 | [2026-12-18 - P0.4 adversarial hardening and honest README wording](docs/ai-usage/2026-12-18-p0.4-hardening.md) | Y4NN777 |
 
 <!-- END AI-USAGE RECORDS -->
