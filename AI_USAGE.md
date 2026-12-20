@@ -80,5 +80,6 @@ by hand, and run `scripts/ai-usage.sh --check` before submitting.
 | 2026-12-18 | [2026-12-18 - P0.4 Claude Code host adapter and streamed host port](docs/ai-usage/2026-12-18-p0.4-claude-host.md) | Y4NN777 |
 | 2026-12-18 | [2026-12-18 - P0.4 adversarial hardening and honest README wording](docs/ai-usage/2026-12-18-p0.4-hardening.md) | Y4NN777 |
 | 2026-12-20 | [2026-12-20 - P0.4 integration hardening (payload policy, schema v4, fake mission wiring, isolation, resume, Codex, live harness)](docs/ai-usage/2026-12-20-p0.4-integration.md) | Y4NN777 |
+| 2026-12-20 | [2026-12-20 - P0.4 remaining limits (isolation diagnostics, gated native mission wiring, opt-in local isolation)](docs/ai-usage/2026-12-20-p0.4-limits.md) | Y4NN777 |
 
 <!-- END AI-USAGE RECORDS -->
