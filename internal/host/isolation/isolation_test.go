@@ -78,3 +78,100 @@ func TestArgsWrapWorkspaceAndCommand(t *testing.T) {
 		t.Fatalf("empty workspace should not bind: %q", joined)
 	}
 }
+
+func TestValidateWritableRejectsSymlinkAliases(t *testing.T) {
+	base := t.TempDir()
+	workspace := filepath.Join(base, "ws")
+	nested := filepath.Join(workspace, "nested")
+	sibling := filepath.Join(base, "state")
+	for _, dir := range []string{nested, sibling} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	symlink := func(name, target string) string {
+		t.Helper()
+		link := filepath.Join(base, name)
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		return link
+	}
+	aliasWorkspace := symlink("alias-ws", workspace)
+	aliasNested := symlink("alias-nested", nested)
+	aliasState := symlink("alias-state", sibling)
+	aliasRoot := symlink("alias-root", string(filepath.Separator))
+	cases := map[string][]string{
+		"symlink to workspace":       {aliasWorkspace},
+		"symlink into workspace":     {aliasNested},
+		"path through alias to ws":   {filepath.Join(aliasWorkspace, "child")},
+		"symlink to filesystem root": {aliasRoot},
+	}
+	if err := os.Mkdir(filepath.Join(workspace, "child"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, paths := range cases {
+		t.Run(name, func(t *testing.T) {
+			if err := ValidateWritable(workspace, paths); err == nil {
+				t.Fatalf("ValidateWritable(%q) = nil, want error", paths)
+			}
+		})
+	}
+	if err := ValidateWritable(workspace, []string{aliasState}); err != nil {
+		t.Fatalf("symlink to sibling state rejected: %v", err)
+	}
+	if err := ValidateWritable(aliasWorkspace, []string{workspace}); err == nil {
+		t.Fatal("workspace symlink alias accepted as a separate writable directory")
+	}
+}
+
+func TestArgsWithWritableBindsStateBeforeChdir(t *testing.T) {
+	got := ArgsWithWritable("/tmp/ws", []string{"/var/tmp/state/"}, "/usr/bin/true", "--flag")
+	want := []string{
+		"--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
+		"--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+		"--bind", "/tmp/ws", "/tmp/ws", "--bind", "/var/tmp/state", "/var/tmp/state",
+		"--chdir", "/tmp/ws", "--", "/usr/bin/true", "--flag",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ArgsWithWritable = %q, want %q", got, want)
+	}
+}
+
+func TestValidateWritable(t *testing.T) {
+	base := t.TempDir()
+	workspace := filepath.Join(base, "ws")
+	inside := filepath.Join(workspace, "nested")
+	sibling := filepath.Join(base, "state")
+	if err := os.MkdirAll(inside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(sibling, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(base, "file")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateWritable(workspace, []string{sibling}); err != nil {
+		t.Fatalf("sibling state rejected: %v", err)
+	}
+	relative := filepath.Join(base, "relative")
+	cases := map[string][]string{
+		"workspace itself":  {workspace},
+		"inside workspace":  {inside},
+		"workspace parent":  {base},
+		"filesystem root":   {"/"},
+		"relative":          {relative},
+		"missing":           {filepath.Join(base, "missing")},
+		"not a directory":   {file},
+		"control character": {sibling + "\n"},
+	}
+	for name, paths := range cases {
+		t.Run(name, func(t *testing.T) {
+			if err := ValidateWritable(workspace, paths); err == nil {
+				t.Fatalf("ValidateWritable(%q) = nil, want error", paths)
+			}
+		})
+	}
+}

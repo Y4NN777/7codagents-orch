@@ -86,8 +86,32 @@ func New(stdout, stderr io.Writer) *App {
 		Stderr: stderr,
 		Fake:   fake.New(nil),
 		Claude: claude.New(claude.Options{IsolationPath: isolationPath}),
-		Codex:  codex.New(codex.Options{IsolationPath: isolationPath}),
+		Codex: codex.New(codex.Options{
+			IsolationPath: isolationPath,
+			StateSource:   defaultCodexStateSource(),
+			StateRoot:     strings.TrimSpace(os.Getenv("ORCH_CODEX_STATE_ROOT")),
+		}),
 	}
+}
+
+// defaultCodexStateSource selects the Codex home copied into each
+// disposable per-run state directory: ORCH_CODEX_HOME when set (returned
+// as-is so an explicit missing path fails configuration), otherwise ~/.codex
+// only when that directory exists. An empty value leaves Codex to fail
+// authentication rather than local configuration when unauthenticated.
+func defaultCodexStateSource() string {
+	if configured := strings.TrimSpace(os.Getenv("ORCH_CODEX_HOME")); configured != "" {
+		return configured
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	candidate := filepath.Join(home, ".codex")
+	if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+		return candidate
+	}
+	return ""
 }
 
 // Run parses args (without the program name) and returns a process exit code.

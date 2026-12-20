@@ -65,8 +65,56 @@ func runStub() int {
 		return 2
 	}
 	scenario := os.Getenv("ORCH_CODEX_STUB_SCENARIO")
+	if scenario == "state-check" {
+		codexHome := os.Getenv("CODEX_HOME")
+		home := os.Getenv("HOME")
+		if codexHome == "" || codexHome != home {
+			fmt.Fprintln(os.Stderr, "codex stub: HOME and CODEX_HOME must name the same non-empty state directory")
+			return 2
+		}
+		if codexHome == os.Getenv("ORCH_CODEX_STUB_SOURCE") {
+			fmt.Fprintln(os.Stderr, "codex stub: CODEX_HOME points at the source instead of a disposable copy")
+			return 2
+		}
+		auth, err := os.ReadFile(filepath.Join(codexHome, "auth.json"))
+		if err != nil || string(auth) != "{\"token\":\"fake-secret\"}" {
+			fmt.Fprintln(os.Stderr, "codex stub: fake auth.json was not copied into the disposable state")
+			return 2
+		}
+		if _, err := os.Stat(filepath.Join(codexHome, "config.toml")); err != nil {
+			fmt.Fprintln(os.Stderr, "codex stub: config.toml was not copied into the disposable state")
+			return 2
+		}
+		if _, err := os.Lstat(filepath.Join(codexHome, "link")); !os.IsNotExist(err) {
+			fmt.Fprintln(os.Stderr, "codex stub: symlink from source should not be copied")
+			return 2
+		}
+		if err := os.WriteFile(filepath.Join(codexHome, "session-created"), []byte("ok"), 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, "codex stub: disposable state is not writable")
+			return 2
+		}
+		locked := filepath.Join(codexHome, "locked")
+		if err := os.Mkdir(locked, 0o700); err != nil {
+			fmt.Fprintln(os.Stderr, "codex stub: create locked state directory:", err)
+			return 2
+		}
+		if err := os.WriteFile(filepath.Join(locked, "entry"), []byte("x"), 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, "codex stub: create locked state entry:", err)
+			return 2
+		}
+		if err := os.Chmod(locked, 0); err != nil {
+			fmt.Fprintln(os.Stderr, "codex stub: lock state directory:", err)
+			return 2
+		}
+	}
+	if log := os.Getenv("ORCH_CODEX_STUB_STATE_LOG"); log != "" {
+		if err := os.WriteFile(log, []byte(os.Getenv("CODEX_HOME")), 0o600); err != nil {
+			fmt.Fprintf(os.Stderr, "codex stub: write state log: %v\n", err)
+			return 2
+		}
+	}
 	switch scenario {
-	case "success":
+	case "success", "state-check":
 		fmt.Println(initLine)
 		fmt.Println(`{"type":"turn.started"}`)
 		fmt.Println(`{"type":"item.completed","item":{"id":"item-1","type":"agent_message","text":"hello from codex"}}`)
@@ -382,17 +430,367 @@ func TestSuccessNormalizationAndBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	gotArgs := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-	wantArgs := []string{
+	wantBefore := []string{
 		"--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--ro-bind", "/", "/",
 		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
-		"--bind", workspace, workspace, "--chdir", workspace, "--",
+		"--bind", workspace, workspace,
+	}
+	wantAfter := []string{
+		"--chdir", workspace, "--",
 		os.Args[0], "exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check", "-",
 	}
-	if !reflect.DeepEqual(gotArgs, wantArgs) {
-		t.Fatalf("boundary argv = %q, want %q", gotArgs, wantArgs)
+	if len(gotArgs) != len(wantBefore)+3+len(wantAfter) {
+		t.Fatalf("boundary argv = %q, want %d args", gotArgs, len(wantBefore)+3+len(wantAfter))
+	}
+	if !reflect.DeepEqual(gotArgs[:len(wantBefore)], wantBefore) {
+		t.Fatalf("boundary argv prefix = %q, want %q", gotArgs[:len(wantBefore)], wantBefore)
+	}
+	stateArgs := gotArgs[len(wantBefore) : len(wantBefore)+3]
+	if stateArgs[0] != "--bind" || !filepath.IsAbs(stateArgs[1]) || stateArgs[1] != stateArgs[2] {
+		t.Fatalf("disposable state bind = %q", stateArgs)
+	}
+	if !strings.Contains(filepath.Base(stateArgs[1]), "orch-codex-home-") {
+		t.Fatalf("disposable state dir = %q, want orch-codex-home-* pattern", stateArgs[1])
+	}
+	if !reflect.DeepEqual(gotArgs[len(wantBefore)+3:], wantAfter) {
+		t.Fatalf("boundary argv suffix = %q, want %q", gotArgs[len(wantBefore)+3:], wantAfter)
+	}
+	if _, err := os.Stat(stateArgs[1]); !os.IsNotExist(err) {
+		t.Fatalf("disposable state dir %q still exists after run: %v", stateArgs[1], err)
 	}
 	if err := h.Stop(handle); err != nil {
 		t.Fatalf("Stop completed run: %v", err)
+	}
+}
+
+func stateStubHost(t *testing.T, scenario, source string, extraEnv ...string) *codex.Host {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "state-root")
+	env := []string{
+		"ORCH_CODEX_STUB=1",
+		"ORCH_CODEX_STUB_SCENARIO=" + scenario,
+		"ORCH_CODEX_STUB_EXPECT_PROMPT=" + stubPrompt,
+		"ORCH_CODEX_STUB_ALLOW_RESUME=1",
+		"ORCH_CODEX_STUB_SOURCE=" + source,
+	}
+	env = append(env, extraEnv...)
+	return codex.New(codex.Options{
+		Path:          os.Args[0],
+		Env:           env,
+		ProbeEnv:      []string{"ORCH_CODEX_STUB=1"},
+		IsolationPath: stubIsolation(t),
+		StateSource:   source,
+		StateRoot:     root,
+		Grace:         100 * time.Millisecond,
+		Clock:         func() time.Time { return time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC) },
+		Payload:       host.PayloadPolicy{Content: host.ContentRaw},
+	})
+}
+
+func fakeStateSource(t *testing.T) string {
+	t.Helper()
+	base := t.TempDir()
+	src := filepath.Join(base, "codex-source")
+	if err := os.MkdirAll(filepath.Join(src, "nested"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "auth.json"), []byte(`{"token":"fake-secret"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "config.toml"), []byte("model = \"fake\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "nested", "state.txt"), []byte("nested"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(base, "outside-secret")
+	if err := os.WriteFile(outside, []byte("outside-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(src, "link")); err != nil {
+		t.Fatal(err)
+	}
+	return src
+}
+
+func TestDisposableCodexHomeCopiesFakeCredentialsAndCleansUp(t *testing.T) {
+	source := fakeStateSource(t)
+	stateLog := filepath.Join(t.TempDir(), "state-path")
+	boundaryLog := filepath.Join(t.TempDir(), "boundary.args")
+	h := stateStubHost(t, "state-check", source, "ORCH_CODEX_STUB_STATE_LOG="+stateLog, "ORCH_BOUNDARY_LOG="+boundaryLog)
+	spec := stubSpec(t)
+	handle, stream, err := h.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := hosttest.Collect(t, stream)
+	if last := events[len(events)-1]; last.Type != host.EventRunTerminated || last.Payload["outcome"] != host.OutcomeExited || last.Payload["result"] != "success" {
+		t.Fatalf("terminal = %+v", last)
+	}
+	if err := h.Stop(handle); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	stateDirBytes, err := os.ReadFile(stateLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateDir := strings.TrimSpace(string(stateDirBytes))
+	if stateDir == "" || stateDir == source {
+		t.Fatalf("state dir = %q, source = %q", stateDir, source)
+	}
+	if _, err := os.Stat(stateDir); !os.IsNotExist(err) {
+		t.Fatalf("disposable state dir %q remains after run: %v", stateDir, err)
+	}
+	auth, err := os.ReadFile(filepath.Join(source, "auth.json"))
+	if err != nil || string(auth) != `{"token":"fake-secret"}` {
+		t.Fatalf("source credentials changed: %q err=%v", auth, err)
+	}
+	if _, err := os.Lstat(filepath.Join(source, "link")); err != nil {
+		t.Fatalf("source symlink changed: %v", err)
+	}
+	workspace, err := filepath.Abs(spec.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel, err := filepath.Rel(workspace, stateDir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		t.Fatalf("state dir %q is inside workspace %q", stateDir, workspace)
+	}
+	err = filepath.WalkDir(workspace, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Name() == "auth.json" || d.Name() == "config.toml" {
+			t.Errorf("credential/config file %q was written into the workspace", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	boundaryArgs, err := os.ReadFile(boundaryLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(boundaryArgs), "\n"), "\n")
+	foundStateBind := false
+	for i := 0; i+2 < len(lines); i++ {
+		if lines[i] == "--bind" && lines[i+1] == stateDir && lines[i+2] == stateDir {
+			foundStateBind = true
+		}
+	}
+	if !foundStateBind {
+		t.Fatalf("boundary argv did not bind disposable state %q writable: %q", stateDir, lines)
+	}
+	encoded, _ := json.Marshal(events)
+	if strings.Contains(string(encoded), "fake-secret") {
+		t.Fatalf("fake credential leaked into events: %s", encoded)
+	}
+}
+
+func TestDisposableCodexHomeCleansUpAfterFailedRun(t *testing.T) {
+	source := fakeStateSource(t)
+	stateLog := filepath.Join(t.TempDir(), "state-path")
+	h := stateStubHost(t, "failure", source, "ORCH_CODEX_STUB_STATE_LOG="+stateLog)
+	_, stream, err := h.Start(stubSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := hosttest.Collect(t, stream)
+	last := events[len(events)-1]
+	if last.Payload["outcome"] != host.OutcomeFailed || last.Payload["exit_code"] != 1 {
+		t.Fatalf("terminal = %+v", last)
+	}
+	stateDirBytes, err := os.ReadFile(stateLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stateDir := strings.TrimSpace(string(stateDirBytes)); stateDir == "" {
+		t.Fatal("stub did not record state dir")
+	} else if _, err := os.Stat(stateDir); !os.IsNotExist(err) {
+		t.Fatalf("disposable state dir %q remains after failed run: %v", stateDir, err)
+	}
+}
+
+func TestStateRootSymlinkIntoWorkspaceIsRejected(t *testing.T) {
+	source := fakeStateSource(t)
+	base := t.TempDir()
+	workspace := filepath.Join(base, "ws")
+	if err := os.MkdirAll(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink(workspace, alias); err != nil {
+		t.Fatal(err)
+	}
+	h := codex.New(codex.Options{
+		Path:          os.Args[0],
+		Env:           []string{"ORCH_CODEX_STUB=1", "ORCH_CODEX_STUB_SCENARIO=state-check", "ORCH_CODEX_STUB_SOURCE=" + source},
+		ProbeEnv:      []string{"ORCH_CODEX_STUB=1"},
+		IsolationPath: stubIsolation(t),
+		StateSource:   source,
+		StateRoot:     filepath.Join(alias, "state"),
+	})
+	spec := stubSpec(t)
+	spec.Workspace = workspace
+	if handle, stream, err := h.Start(spec); !errors.Is(err, host.ErrInvalidSpec) || handle != (host.RunHandle{}) || stream != nil {
+		t.Fatalf("Start with symlinked state root inside workspace = handle %+v stream %v err %v", handle, stream, err)
+	}
+	entries, err := os.ReadDir(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("rejected symlinked state root created %d workspace entries", len(entries))
+	}
+}
+
+func TestStateRootInsideWorkspaceIsRejected(t *testing.T) {
+	source := fakeStateSource(t)
+	workspace := t.TempDir()
+	h := codex.New(codex.Options{
+		Path:          os.Args[0],
+		Env:           []string{"ORCH_CODEX_STUB=1", "ORCH_CODEX_STUB_SCENARIO=success"},
+		ProbeEnv:      []string{"ORCH_CODEX_STUB=1"},
+		IsolationPath: stubIsolation(t),
+		StateSource:   source,
+		StateRoot:     filepath.Join(workspace, "state"),
+	})
+	spec := stubSpec(t)
+	spec.Workspace = workspace
+	if handle, stream, err := h.Start(spec); !errors.Is(err, host.ErrInvalidSpec) || handle != (host.RunHandle{}) || stream != nil {
+		t.Fatalf("Start with state root inside workspace = handle %+v stream %v err %v", handle, stream, err)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "state")); !os.IsNotExist(err) {
+		t.Fatalf("rejected state root was created inside workspace: %v", err)
+	}
+}
+
+func stageTestBinary(t *testing.T) string {
+	t.Helper()
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		t.Skip("a writable home directory is required to stage the stub outside the boundary's fresh /tmp")
+	}
+	dir, err := os.MkdirTemp(home, ".orch-real-test-")
+	if err != nil {
+		t.Fatalf("stage stub dir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	src, err := os.Open(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	dstPath := filepath.Join(dir, "codex.test")
+	dst, err := os.OpenFile(dstPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		_ = dst.Close()
+		t.Fatal(err)
+	}
+	if err := dst.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return dstPath
+}
+
+func TestRealBoundaryDisposableState(t *testing.T) {
+	if os.Getenv("ORCH_TEST_REAL_ISOLATION") != "1" {
+		t.Skip("real isolation check is opt-in (set ORCH_TEST_REAL_ISOLATION=1 where bwrap is usable)")
+	}
+	source := fakeStateSource(t)
+	root := filepath.Join(t.TempDir(), "state-root")
+	workspace := t.TempDir()
+	stateLog := filepath.Join(workspace, "state-path.txt")
+	h := codex.New(codex.Options{
+		Path: stageTestBinary(t),
+		Env: []string{
+			"ORCH_CODEX_STUB=1",
+			"ORCH_CODEX_STUB_SCENARIO=state-check",
+			"ORCH_CODEX_STUB_EXPECT_PROMPT=" + stubPrompt,
+			"ORCH_CODEX_STUB_SOURCE=" + source,
+			"ORCH_CODEX_STUB_STATE_LOG=" + stateLog,
+		},
+		ProbeEnv:    []string{"ORCH_CODEX_STUB=1"},
+		StateSource: source,
+		StateRoot:   root,
+	})
+	spec := stubSpec(t)
+	spec.Workspace = workspace
+	handle, stream, err := h.Start(spec)
+	if err != nil {
+		t.Fatalf("real-boundary Start: %v", err)
+	}
+	events := hosttest.Collect(t, stream)
+	if last := events[len(events)-1]; last.Payload["outcome"] != host.OutcomeExited || last.Payload["result"] != "success" {
+		t.Fatalf("real-boundary terminal = %+v", last)
+	}
+	if err := h.Stop(handle); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	stateDirBytes, err := os.ReadFile(stateLog)
+	if err != nil {
+		t.Fatalf("stub did not record its writable CODEX_HOME under real bwrap: %v", err)
+	}
+	stateDir := strings.TrimSpace(string(stateDirBytes))
+	if stateDir == "" || stateDir == source {
+		t.Fatalf("real-boundary state dir = %q", stateDir)
+	}
+	if _, err := os.Stat(stateDir); !os.IsNotExist(err) {
+		t.Fatalf("real-boundary disposable state %q remains after run: %v", stateDir, err)
+	}
+}
+
+func TestPreflightChecksCodexStateAndBoundary(t *testing.T) {
+	noSource := codex.New(codex.Options{
+		Path:          os.Args[0],
+		ProbeEnv:      []string{"ORCH_CODEX_STUB=1"},
+		IsolationPath: stubIsolation(t),
+		StateRoot:     t.TempDir(),
+	})
+	if err := noSource.Preflight(); !errors.Is(err, host.ErrInvalidSpec) || !strings.Contains(err.Error(), "state source") {
+		t.Fatalf("Preflight without state source = %v", err)
+	}
+	invalidSource := codex.New(codex.Options{Path: os.Args[0], StateSource: filepath.Join(t.TempDir(), "missing")})
+	if caps := invalidSource.Probe(); caps.Version != "" || caps.Launch != host.Unsupported || caps.Detail == "" {
+		t.Fatalf("invalid source probe = %+v", caps)
+	}
+	source := fakeStateSource(t)
+	rootAlias := filepath.Join(t.TempDir(), "root-alias")
+	if err := os.Symlink(string(filepath.Separator), rootAlias); err != nil {
+		t.Fatal(err)
+	}
+	rootAliasHost := codex.New(codex.Options{
+		Path:          os.Args[0],
+		ProbeEnv:      []string{"ORCH_CODEX_STUB=1"},
+		IsolationPath: stubIsolation(t),
+		StateSource:   source,
+		StateRoot:     rootAlias,
+	})
+	if err := rootAliasHost.Preflight(); !errors.Is(err, host.ErrInvalidSpec) {
+		t.Fatalf("Preflight with state root symlinked to / = %v, want ErrInvalidSpec", err)
+	}
+	root := filepath.Join(t.TempDir(), "state-root")
+	h := codex.New(codex.Options{
+		Path:          os.Args[0],
+		ProbeEnv:      []string{"ORCH_CODEX_STUB=1"},
+		IsolationPath: stubIsolation(t),
+		StateSource:   source,
+		StateRoot:     root,
+	})
+	if err := h.Preflight(); err != nil {
+		t.Fatalf("Preflight = %v", err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "orch-codex-home-") {
+			t.Fatalf("Preflight left disposable state %q behind", entry.Name())
+		}
 	}
 }
 

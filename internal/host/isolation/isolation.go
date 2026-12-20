@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -107,19 +108,108 @@ func probe(boundary string, probeEnv []string) error {
 	return nil
 }
 
+// ValidateWritable checks directories that ArgsWithWritable will bind
+// writable in addition to the workspace. Each must be an existing absolute
+// directory, must not be the filesystem root (or a symlink to it), and must
+// not be equal to, inside or an ancestor of the workspace after resolving
+// symlinks (otherwise the bind would expose the workspace parent, overlap the
+// workspace bind or expose a workspace alias).
+func ValidateWritable(workspace string, extraWritable []string) error {
+	wsClean := ""
+	if workspace != "" {
+		real, err := realDir("workspace path", workspace)
+		if err != nil {
+			return err
+		}
+		wsClean = real
+	}
+	for _, raw := range extraWritable {
+		if raw == "" || strings.ContainsAny(raw, "\x00\r\n") {
+			return errors.New("invalid writable bind path")
+		}
+		if !filepath.IsAbs(raw) {
+			return fmt.Errorf("writable bind path %q is not absolute", raw)
+		}
+		clean := filepath.Clean(raw)
+		if clean == string(filepath.Separator) {
+			return errors.New("writable bind path must not be the filesystem root")
+		}
+		info, err := os.Stat(clean)
+		if err != nil {
+			return fmt.Errorf("writable bind path %q: %w", raw, err)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("writable bind path %q is not a directory", raw)
+		}
+		real, err := filepath.EvalSymlinks(clean)
+		if err != nil {
+			return fmt.Errorf("writable bind path %q: %w", raw, err)
+		}
+		real = filepath.Clean(real)
+		if real == string(filepath.Separator) {
+			return errors.New("writable bind path must not resolve to the filesystem root")
+		}
+		if wsClean != "" && pathsOverlap(wsClean, real) {
+			return fmt.Errorf("writable bind path %q overlaps workspace %q", raw, workspace)
+		}
+	}
+	return nil
+}
+
+func realDir(label, path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", label, err)
+	}
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", fmt.Errorf("%s %q: %w", label, path, err)
+	}
+	return filepath.Clean(real), nil
+}
+
+func pathsOverlap(a, b string) bool {
+	return a == b || pathWithin(a, b) || pathWithin(b, a)
+}
+
+func pathWithin(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	if err != nil || rel == "." || rel == ".." {
+		return false
+	}
+	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 // Args wraps a native command in the bubblewrap-style boundary. The workspace
 // is the only writable host directory; it is bind-mounted at the same absolute
 // path and the command starts there. Everything else is mounted read-only and
 // a fresh /proc, /dev and /tmp are provided.
 func Args(workspace string, argv ...string) []string {
+	return ArgsWithWritable(workspace, nil, argv...)
+}
+
+// ArgsWithWritable is Args plus additional already validated writable
+// directories bound at their same absolute paths. Callers must pass paths
+// accepted by ValidateWritable; they are intended for disposable per-run
+// state outside the workspace. Binds happen after the fresh /tmp mount and
+// before the working directory is selected.
+func ArgsWithWritable(workspace string, extraWritable []string, argv ...string) []string {
 	// Order matters: the fresh /tmp must be mounted before binding the
-	// workspace, otherwise a workspace under /tmp would be hidden by the
-	// later tmpfs mount.
+	// workspace or state directories, otherwise a workspace under /tmp would
+	// be hidden by the later tmpfs mount.
 	args := []string{"--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--ro-bind", "/", "/",
 		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"}
-	if workspace != "" {
+	workspaceBound := workspace != ""
+	if workspaceBound {
 		workspace = filepath.Clean(workspace)
-		args = append(args, "--bind", workspace, workspace, "--chdir", workspace)
+		args = append(args, "--bind", workspace, workspace)
+	}
+	for _, dir := range extraWritable {
+		dir = filepath.Clean(dir)
+		args = append(args, "--bind", dir, dir)
+	}
+	if workspaceBound {
+		args = append(args, "--chdir", workspace)
 	}
 	args = append(args, "--")
 	return append(args, argv...)

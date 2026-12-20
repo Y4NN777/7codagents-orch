@@ -59,6 +59,19 @@ type Options struct {
 	// fail closed with host.ErrIsolationUnavailable when the boundary is
 	// missing or its unprivileged probe fails.
 	IsolationPath string
+	// StateSource is the Codex home directory whose regular files (for
+	// example auth.json and config.toml) are copied into a fresh disposable
+	// per-run state directory. Empty starts from an empty state directory;
+	// the adapter never reads ~/.codex implicitly. Symlinks and special files
+	// are skipped, never followed or copied.
+	StateSource string
+	// StateRoot is the parent directory for disposable per-run state
+	// directories. Empty uses os.TempDir(). Every launch or resume receives
+	// a new mode-0700 directory, bind-mounted writable under the boundary as
+	// HOME and CODEX_HOME, and removed after the run is reaped. State is not
+	// retained between runs, so Codex native session resume cannot rely on
+	// local state kept here.
+	StateRoot string
 	// Grace is the delay between SIGTERM and SIGKILL when stopping a run.
 	Grace time.Duration
 	// Clock supplies event timestamps; nil uses time.Now in UTC.
@@ -85,6 +98,8 @@ type Host struct {
 	env           []string
 	probeEnv      []string
 	isolationPath string
+	stateSource   string
+	stateRoot     string
 	payload       host.PayloadPolicy
 	delivery      host.DeliveryPolicy
 	configErr     error
@@ -105,6 +120,7 @@ func New(opts Options) *Host {
 		grace:         opts.Grace,
 		clock:         opts.Clock,
 		isolationPath: opts.IsolationPath,
+		stateSource:   opts.StateSource,
 		runs:          make(map[string]*run),
 		completed:     make(map[string]completedRun),
 	}
@@ -131,6 +147,24 @@ func New(opts Options) *Host {
 	}
 	if err := isolation.ValidPath(opts.IsolationPath); err != nil && h.configErr == nil {
 		h.configErr = fmt.Errorf("%w: isolation path: %v", host.ErrInvalidSpec, err)
+	}
+	if err := validStateSource(opts.StateSource); err != nil && h.configErr == nil {
+		h.configErr = err
+	}
+	stateRoot := opts.StateRoot
+	if stateRoot == "" {
+		stateRoot = os.TempDir()
+	}
+	if strings.ContainsAny(stateRoot, "\x00\r\n") {
+		if h.configErr == nil {
+			h.configErr = fmt.Errorf("%w: state root path contains control characters", host.ErrInvalidSpec)
+		}
+	} else if abs, err := filepath.Abs(stateRoot); err != nil {
+		if h.configErr == nil {
+			h.configErr = fmt.Errorf("%w: state root path: %v", host.ErrInvalidSpec, err)
+		}
+	} else {
+		h.stateRoot = abs
 	}
 	h.payload = opts.Payload.Normalize()
 	h.delivery = opts.Delivery.Normalize()
@@ -173,6 +207,272 @@ func buildEnv(extra []string) []string {
 		env = append(env, key+"="+values[key])
 	}
 	return env
+}
+
+const (
+	stateDirPattern    = "orch-codex-home-"
+	maxStateFileBytes  = 1 << 20
+	maxStateTotalBytes = 8 << 20
+)
+
+func validStateSource(path string) error {
+	if path == "" {
+		return nil
+	}
+	if strings.ContainsAny(path, "\x00\r\n") {
+		return fmt.Errorf("%w: state source path contains control characters", host.ErrInvalidSpec)
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return fmt.Errorf("%w: state source is not an accessible directory", host.ErrInvalidSpec)
+	}
+	return nil
+}
+
+// Preflight performs the local checks required before a live Codex launch:
+// a configured state source, a writable disposable state root that can hold
+// the copied source, and a verified isolation boundary. It never contacts a
+// provider and never exposes credential values.
+func (h *Host) Preflight() error {
+	if h.configErr != nil {
+		return h.configErr
+	}
+	if h.stateSource == "" {
+		return fmt.Errorf("%w: codex state source is not configured (set ORCH_CODEX_HOME or authenticate Codex)", host.ErrInvalidSpec)
+	}
+	if _, err := h.isolationBoundary(); err != nil {
+		return err
+	}
+	dir, err := h.prepareStateDir("")
+	if err != nil {
+		return err
+	}
+	if err := cleanupStateDir(dir); err != nil {
+		return fmt.Errorf("codex: remove preflight state directory: %w", err)
+	}
+	return nil
+}
+
+// prepareStateDir creates a fresh disposable Codex home and copies the
+// configured source tree into it. On error nothing is left behind. The
+// caller owns cleanup of the returned directory. Paths are resolved through
+// symlinks before creating anything so a state root alias cannot land inside
+// the workspace or expose copied credentials there.
+func (h *Host) prepareStateDir(workspace string) (string, error) {
+	root := h.stateRoot
+	if root == "" {
+		root = os.TempDir()
+	}
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("%w: state root: %v", host.ErrInvalidSpec, err)
+	}
+	rootAbs = filepath.Clean(rootAbs)
+	if rootAbs == string(filepath.Separator) {
+		return "", fmt.Errorf("%w: state root must not be the filesystem root", host.ErrInvalidSpec)
+	}
+	wsReal := ""
+	if workspace != "" {
+		wsAbs, err := filepath.Abs(workspace)
+		if err != nil {
+			return "", fmt.Errorf("%w: workspace: %v", host.ErrInvalidSpec, err)
+		}
+		wsAbs = filepath.Clean(wsAbs)
+		wsReal, err = filepath.EvalSymlinks(wsAbs)
+		if err != nil {
+			return "", fmt.Errorf("%w: workspace: %v", host.ErrInvalidSpec, err)
+		}
+		wsReal = filepath.Clean(wsReal)
+		if sameOrWithin(wsAbs, rootAbs) {
+			return "", fmt.Errorf("%w: codex state root is inside the workspace", host.ErrInvalidSpec)
+		}
+		rootReal, err := resolvePath(rootAbs)
+		if err != nil {
+			return "", fmt.Errorf("%w: state root: %v", host.ErrInvalidSpec, err)
+		}
+		if rootReal == string(filepath.Separator) || sameOrWithin(wsReal, rootReal) {
+			return "", fmt.Errorf("%w: codex state root resolves inside the workspace", host.ErrInvalidSpec)
+		}
+	}
+	if err := os.MkdirAll(rootAbs, 0o700); err != nil {
+		return "", fmt.Errorf("codex: state root: %w", err)
+	}
+	info, err := os.Stat(rootAbs)
+	if err != nil || !info.IsDir() {
+		return "", fmt.Errorf("codex: state root %q is not a directory", rootAbs)
+	}
+	rootReal, err := filepath.EvalSymlinks(rootAbs)
+	if err != nil {
+		return "", fmt.Errorf("codex: state root: %w", err)
+	}
+	rootReal = filepath.Clean(rootReal)
+	if rootReal == string(filepath.Separator) || (wsReal != "" && sameOrWithin(wsReal, rootReal)) {
+		return "", fmt.Errorf("%w: codex state root resolves inside the workspace or to the filesystem root", host.ErrInvalidSpec)
+	}
+	dir, err := os.MkdirTemp(rootReal, stateDirPattern)
+	if err != nil {
+		return "", fmt.Errorf("codex: state directory: %w", err)
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = cleanupStateDir(dir)
+		}
+	}()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return "", fmt.Errorf("codex: state directory permissions: %w", err)
+	}
+	if h.stateSource != "" {
+		if err := copyStateTree(h.stateSource, dir); err != nil {
+			return "", fmt.Errorf("codex: copy state source: %w", err)
+		}
+	}
+	if workspace != "" {
+		if err := isolation.ValidateWritable(workspace, []string{dir}); err != nil {
+			return "", fmt.Errorf("%w: codex disposable state: %v", host.ErrInvalidSpec, err)
+		}
+	}
+	cleanup = false
+	return dir, nil
+}
+
+func sameOrWithin(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	if err != nil || rel == ".." {
+		return false
+	}
+	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// resolvePath resolves symlinks in the longest existing prefix of path and
+// appends the not-yet-existing suffix. It lets callers detect an alias that
+// would create a directory inside another path before creating anything.
+func resolvePath(path string) (string, error) {
+	cur := filepath.Clean(path)
+	var suffix []string
+	for {
+		real, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			parts := append([]string{real}, suffix...)
+			for i, j := 1, len(parts)-1; i < j; i, j = i+1, j-1 {
+				parts[i], parts[j] = parts[j], parts[i]
+			}
+			return filepath.Clean(filepath.Join(parts...)), nil
+		}
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", err
+		}
+		suffix = append(suffix, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+// cleanupStateDir removes a disposable state directory even when the child
+// left unreadable subdirectories behind, so copied credentials are not
+// retained in a parked temporary tree.
+func cleanupStateDir(path string) error {
+	if path == "" {
+		return nil
+	}
+	_ = filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
+		if d != nil && d.IsDir() {
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	return os.RemoveAll(path)
+}
+
+// copyStateTree copies regular files and directories from src into the
+// fresh dst. Symlinks and special files are skipped so a source entry cannot
+// redirect the copy outside the source or into another host location.
+func copyStateTree(src, dst string) error {
+	total := int64(0)
+	var walk func(rel string) error
+	walk = func(rel string) error {
+		entries, err := os.ReadDir(filepath.Join(src, rel))
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			childRel := filepath.Join(rel, entry.Name())
+			info, err := os.Lstat(filepath.Join(src, childRel))
+			if err != nil {
+				return err
+			}
+			switch {
+			case info.Mode()&os.ModeSymlink != 0:
+				continue
+			case info.IsDir():
+				if err := os.MkdirAll(filepath.Join(dst, childRel), 0o700); err != nil {
+					return err
+				}
+				if err := walk(childRel); err != nil {
+					return err
+				}
+			case info.Mode().IsRegular():
+				if info.Size() > maxStateFileBytes || total+info.Size() > maxStateTotalBytes {
+					continue
+				}
+				if err := copyStateFile(filepath.Join(src, childRel), filepath.Join(dst, childRel), info.Size()); err != nil {
+					return err
+				}
+				total += info.Size()
+			}
+		}
+		return nil
+	}
+	return walk(".")
+}
+
+func copyStateFile(src, dst string, size int64) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	written, copyErr := io.Copy(out, io.LimitReader(in, size))
+	closeErr := out.Close()
+	if copyErr != nil {
+		_ = os.Remove(dst)
+		return copyErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(dst)
+		return closeErr
+	}
+	if written != size {
+		_ = os.Remove(dst)
+		return fmt.Errorf("state file changed while copying")
+	}
+	return nil
+}
+
+func overrideEnv(env []string, overrides map[string]string) []string {
+	out := make([]string, 0, len(env)+len(overrides))
+	for _, entry := range env {
+		key, _, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		if _, replaced := overrides[key]; replaced {
+			continue
+		}
+		out = append(out, entry)
+	}
+	for key, value := range overrides {
+		out = append(out, key+"="+value)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Probe runs `codex --version` with a bounded timeout. Missing binaries,
@@ -390,10 +690,20 @@ func (h *Host) startRun(req runRequest) (host.RunHandle, <-chan host.Event, erro
 
 	argv := req.argv
 	workspace := req.workspace
+	stateDir, err := h.prepareStateDir(workspace)
+	if err != nil {
+		return host.RunHandle{}, nil, err
+	}
+	stateOwned := true
+	defer func() {
+		if stateOwned {
+			_ = cleanupStateDir(stateDir)
+		}
+	}()
 	wrapped := append([]string{h.path}, argv...)
-	cmd := exec.Command(boundary, isolation.Args(workspace, wrapped...)...)
+	cmd := exec.Command(boundary, isolation.ArgsWithWritable(workspace, []string{stateDir}, wrapped...)...)
 	cmd.Dir = workspace
-	cmd.Env = h.env
+	cmd.Env = overrideEnv(h.env, map[string]string{"HOME": stateDir, "CODEX_HOME": stateDir})
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	// Explicit pipes avoid races with cmd.Wait closing descriptors. Stdin is
@@ -485,6 +795,7 @@ func (h *Host) startRun(req runRequest) (host.RunHandle, <-chan host.Event, erro
 		missionID:    req.missionID,
 		assignmentID: req.assignmentID,
 		work:         workspace,
+		stateDir:     stateDir,
 		specDeadline: req.deadline,
 		events:       make(chan host.Event, 64),
 		stopCh:       make(chan struct{}),
@@ -493,6 +804,7 @@ func (h *Host) startRun(req runRequest) (host.RunHandle, <-chan host.Event, erro
 		sessionID:    req.resumedSessionID,
 	}
 	h.runs[runID] = r
+	stateOwned = false
 	h.mu.Unlock()
 
 	go r.pump()
@@ -570,6 +882,7 @@ type run struct {
 	missionID    string
 	assignmentID string
 	work         string
+	stateDir     string
 	specDeadline time.Time
 
 	events      chan host.Event
@@ -979,6 +1292,13 @@ loop:
 		}
 	}
 
+	// The child is reaped and its stream readers have finished; the
+	// disposable Codex home is no longer needed by this run. Remove it before
+	// sealing the terminal event so a completed run leaves no copied state.
+	if r.stateDir != "" {
+		_ = cleanupStateDir(r.stateDir)
+		r.stateDir = ""
+	}
 	code, signal := exitStatus(waitErr)
 	outcome := host.OutcomeExited
 	switch {
