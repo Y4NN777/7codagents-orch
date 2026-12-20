@@ -191,9 +191,9 @@ func buildEnv(extra []string) []string {
 
 // Probe runs `claude --version` with a bounded timeout. Missing binaries or
 // invalid configuration yield unsupported capabilities rather than an error.
-// Launch and event-stream are advisory until a live compatibility record
-// exists; stop reports the local process-group control actually implemented.
-// Resume remains unsupported.
+// Launch, resume and event-stream are advisory until a live compatibility
+// record exists; stop reports the local process-group control actually
+// implemented.
 func (h *Host) Probe() host.Capabilities {
 	caps := host.Capabilities{
 		Host:        HostName,
@@ -237,6 +237,7 @@ func (h *Host) Probe() host.Capabilities {
 		return caps
 	}
 	caps.Launch = host.Advisory
+	caps.Resume = host.Advisory
 	caps.EventStream = host.Advisory
 	caps.Stop = host.Enforced
 	return caps
@@ -267,33 +268,131 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 	if len(spec.Argv) > 0 || spec.Scenario != "" {
 		return host.RunHandle{}, nil, fmt.Errorf("%w: native Claude runs accept neither argv nor a fake scenario", host.ErrInvalidSpec)
 	}
-	if spec.Deadline.IsZero() {
-		return host.RunHandle{}, nil, fmt.Errorf("%w: native launch requires a non-zero deadline", host.ErrInvalidSpec)
+	if err := validDeadline(spec.Deadline); err != nil {
+		return host.RunHandle{}, nil, err
 	}
-	if !spec.Deadline.After(time.Now()) {
-		return host.RunHandle{}, nil, fmt.Errorf("%w: deadline %s has already passed", host.ErrInvalidSpec, spec.Deadline.UTC().Format(time.RFC3339Nano))
+	if err := validAttempt(spec.Attempt); err != nil {
+		return host.RunHandle{}, nil, err
 	}
-	if spec.Attempt < 0 {
-		return host.RunHandle{}, nil, fmt.Errorf("%w: attempt must be positive", host.ErrInvalidSpec)
-	}
-	if spec.Workspace == "" {
-		return host.RunHandle{}, nil, fmt.Errorf("%w: workspace is required", host.ErrInvalidSpec)
-	}
-	workspace, err := filepath.Abs(spec.Workspace)
+	workspace, err := workspaceDir(spec.Workspace)
 	if err != nil {
-		return host.RunHandle{}, nil, fmt.Errorf("%w: workspace: %v", host.ErrInvalidSpec, err)
+		return host.RunHandle{}, nil, err
+	}
+	argv := []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", h.mode}
+	return h.startRun(runRequest{
+		missionID:    spec.MissionID,
+		assignmentID: spec.AssignmentID,
+		workspace:    workspace,
+		prompt:       spec.Prompt,
+		argv:         argv,
+		runID:        spec.RunID,
+		attempt:      spec.Attempt,
+		deadline:     spec.Deadline,
+	})
+}
+
+// Resume continues a recorded Claude Code session in a new supervised run.
+// The native session ID is required and passed as --resume; a missing or
+// malformed spec is refused with ErrInvalidSpec rather than starting fresh.
+// Real CLI resume behavior remains unverified until an opt-in live smoke.
+func (h *Host) Resume(spec host.ResumeSpec) (host.RunHandle, <-chan host.Event, error) {
+	if h.configErr != nil {
+		return host.RunHandle{}, nil, h.configErr
+	}
+	if spec.RunID == "" {
+		return host.RunHandle{}, nil, fmt.Errorf("%w: resume requires a controller run_id", host.ErrInvalidSpec)
+	}
+	if spec.MissionID == "" || spec.AssignmentID == "" {
+		return host.RunHandle{}, nil, fmt.Errorf("%w: mission_id and assignment_id are required", host.ErrInvalidSpec)
+	}
+	if strings.TrimSpace(spec.Prompt) == "" {
+		return host.RunHandle{}, nil, fmt.Errorf("%w: prompt is required", host.ErrInvalidSpec)
+	}
+	if !validSessionID(spec.NativeSessionID) {
+		return host.RunHandle{}, nil, fmt.Errorf("%w: resume requires a valid native_session_id", host.ErrInvalidSpec)
+	}
+	if err := validDeadline(spec.Deadline); err != nil {
+		return host.RunHandle{}, nil, err
+	}
+	if err := validAttempt(spec.Attempt); err != nil {
+		return host.RunHandle{}, nil, err
+	}
+	workspace, err := workspaceDir(spec.Workspace)
+	if err != nil {
+		return host.RunHandle{}, nil, err
+	}
+	argv := []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", h.mode,
+		"--resume", spec.NativeSessionID}
+	return h.startRun(runRequest{
+		missionID:        spec.MissionID,
+		assignmentID:     spec.AssignmentID,
+		workspace:        workspace,
+		prompt:           spec.Prompt,
+		argv:             argv,
+		runID:            spec.RunID,
+		attempt:          spec.Attempt,
+		deadline:         spec.Deadline,
+		resumedSessionID: spec.NativeSessionID,
+	})
+}
+
+type runRequest struct {
+	missionID        string
+	assignmentID     string
+	workspace        string
+	prompt           string
+	argv             []string
+	runID            string
+	attempt          int
+	deadline         time.Time
+	resumedSessionID string
+}
+
+func validDeadline(deadline time.Time) error {
+	if deadline.IsZero() {
+		return fmt.Errorf("%w: native launch requires a non-zero deadline", host.ErrInvalidSpec)
+	}
+	if !deadline.After(time.Now()) {
+		return fmt.Errorf("%w: deadline %s has already passed", host.ErrInvalidSpec, deadline.UTC().Format(time.RFC3339Nano))
+	}
+	return nil
+}
+
+func validAttempt(attempt int) error {
+	if attempt < 0 {
+		return fmt.Errorf("%w: attempt must be positive", host.ErrInvalidSpec)
+	}
+	return nil
+}
+
+func validSessionID(id string) bool {
+	trimmed := strings.TrimSpace(id)
+	return trimmed != "" && len(trimmed) <= 256 && !strings.ContainsAny(trimmed, "\x00\r\n")
+}
+
+func workspaceDir(raw string) (string, error) {
+	if raw == "" {
+		return "", fmt.Errorf("%w: workspace is required", host.ErrInvalidSpec)
+	}
+	workspace, err := filepath.Abs(raw)
+	if err != nil {
+		return "", fmt.Errorf("%w: workspace: %v", host.ErrInvalidSpec, err)
 	}
 	info, err := os.Stat(workspace)
 	if err != nil || !info.IsDir() {
-		return host.RunHandle{}, nil, fmt.Errorf("%w: workspace %q is not a directory", host.ErrInvalidSpec, spec.Workspace)
+		return "", fmt.Errorf("%w: workspace %q is not a directory", host.ErrInvalidSpec, raw)
 	}
+	return workspace, nil
+}
 
+func (h *Host) startRun(req runRequest) (host.RunHandle, <-chan host.Event, error) {
 	boundary, err := h.isolationBoundary()
 	if err != nil {
 		return host.RunHandle{}, nil, err
 	}
 
-	argv := []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", h.mode}
+	argv := req.argv
+	workspace := req.workspace
 	wrapped := append([]string{h.path}, argv...)
 	cmd := exec.Command(boundary, isolationArgs(workspace, wrapped...)...)
 	cmd.Dir = workspace
@@ -326,11 +425,11 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 	cmd.Stderr = stderrW
 
 	h.mu.Lock()
-	attempt := spec.Attempt
+	attempt := req.attempt
 	if attempt == 0 {
 		attempt = 1
 	}
-	runID := spec.RunID
+	runID := req.runID
 	if runID != "" {
 		if _, active := h.runs[runID]; active {
 			h.mu.Unlock()
@@ -376,6 +475,7 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 		RunID:           runID,
 		Attempt:         attempt,
 		Host:            HostName,
+		NativeSessionID: req.resumedSessionID,
 		PID:             cmd.Process.Pid,
 		ProcessIdentity: identity,
 	}
@@ -385,30 +485,35 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 		pid:          cmd.Process.Pid,
 		cmd:          cmd,
 		stdinW:       stdinW,
-		missionID:    spec.MissionID,
-		assignmentID: spec.AssignmentID,
+		missionID:    req.missionID,
+		assignmentID: req.assignmentID,
 		work:         workspace,
-		specDeadline: spec.Deadline,
+		specDeadline: req.deadline,
 		events:       make(chan host.Event, 64),
 		stopCh:       make(chan struct{}),
 		done:         make(chan struct{}),
 		wake:         make(chan struct{}, 1),
+		sessionID:    req.resumedSessionID,
 	}
 	h.runs[runID] = r
 	h.mu.Unlock()
 
 	go r.pump()
 	go func() {
-		_, _ = io.WriteString(stdinW, spec.Prompt)
+		_, _ = io.WriteString(stdinW, req.prompt)
 		r.closeStdin()
 	}()
-	r.emit(host.EventRunStarted, map[string]any{
-		"assignment_id":    spec.AssignmentID,
+	startedPayload := map[string]any{
+		"assignment_id":    req.assignmentID,
 		"workspace":        workspace,
 		"argv":             argv,
 		"pid":              cmd.Process.Pid,
 		"process_identity": identity,
-	})
+	}
+	if req.resumedSessionID != "" {
+		startedPayload["resumed_from_session_id"] = req.resumedSessionID
+	}
+	r.emit(host.EventRunStarted, startedPayload)
 	go r.supervise(stdoutR, stderrR)
 	return handle, r.events, nil
 }
@@ -417,12 +522,6 @@ func closePipes(files ...*os.File) {
 	for _, f := range files {
 		_ = f.Close()
 	}
-}
-
-// Resume is not implemented for Claude Code yet; capabilities report it as
-// unsupported so callers cannot mistake a fresh launch for a resumed session.
-func (h *Host) Resume(spec host.ResumeSpec) (host.RunHandle, <-chan host.Event, error) {
-	return host.RunHandle{}, nil, fmt.Errorf("%w: Claude Code resume is not implemented", host.ErrUnsupported)
 }
 
 // Stop requests termination of handle's run, escalating from SIGTERM to

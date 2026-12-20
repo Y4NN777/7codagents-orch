@@ -17,6 +17,12 @@ type Factory struct {
 	New         func(t *testing.T) host.Host
 	ValidSpec   func(t *testing.T) host.LaunchSpec
 	InvalidSpec func(t *testing.T) host.LaunchSpec
+	// ValidResume and InvalidResume are required when Probe reports resume
+	// support other than unsupported. ValidResume returns a complete spec for
+	// a session the deterministic adapter fixture can resume; InvalidResume
+	// returns a spec that must be refused with host.ErrInvalidSpec.
+	ValidResume   func(t *testing.T) host.ResumeSpec
+	InvalidResume func(t *testing.T) host.ResumeSpec
 }
 
 var eventTypePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
@@ -137,9 +143,19 @@ func Run(t *testing.T, f Factory) {
 	})
 
 	t.Run("resume_contract", func(t *testing.T) {
+		plausible := host.ResumeSpec{
+			RunID:           "missing-run",
+			Attempt:         1,
+			MissionID:       "M-001",
+			AssignmentID:    "A-001",
+			Workspace:       t.TempDir(),
+			Prompt:          "resume prompt",
+			NativeSessionID: "sess-missing",
+			Deadline:        time.Now().Add(time.Minute),
+		}
 		h := f.New(t)
 		caps := h.Probe()
-		handle, stream, err := h.Resume(host.ResumeSpec{RunID: "missing-run"})
+		handle, stream, err := h.Resume(plausible)
 		if caps.Resume == host.Unsupported {
 			if !errors.Is(err, host.ErrUnsupported) {
 				t.Fatalf("Resume error = %v, want ErrUnsupported", err)
@@ -149,12 +165,51 @@ func Run(t *testing.T, f Factory) {
 			}
 			return
 		}
-		// Adapters that claim resume support must run their own successful and
-		// failing resume scenarios. The generic suite only checks that an
-		// unsupported result is not silently reported as enforced.
-		if errors.Is(err, host.ErrUnsupported) {
-			t.Fatalf("capabilities claim resume %q but Resume returned ErrUnsupported", caps.Resume)
+		if f.ValidResume == nil || f.InvalidResume == nil {
+			t.Fatalf("capabilities claim resume %q but conformance resume fixtures are missing", caps.Resume)
 		}
+		// A session ID that does not exist in a deterministic stub is not
+		// required to fail as ErrInvalidSpec; adapters may report a terminal
+		// failure. Only malformed specs are checked for ErrInvalidSpec below.
+		_ = plausible
+
+		t.Run("invalid_spec", func(t *testing.T) {
+			h := f.New(t)
+			handle, stream, err := h.Resume(f.InvalidResume(t))
+			if !errors.Is(err, host.ErrInvalidSpec) {
+				t.Fatalf("Resume error = %v, want ErrInvalidSpec", err)
+			}
+			if handle != (host.RunHandle{}) || stream != nil {
+				t.Fatalf("rejected Resume returned handle=%+v stream=%v", handle, stream)
+			}
+		})
+
+		t.Run("valid_resume_stream_stop", func(t *testing.T) {
+			h := f.New(t)
+			caps := h.Probe()
+			spec := f.ValidResume(t)
+			handle, stream, err := h.Resume(spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stream == nil {
+				t.Fatal("Resume returned a nil event stream")
+			}
+			if handle.RunID == "" || handle.Attempt < 1 || handle.Host != caps.Host {
+				t.Fatalf("handle = %+v, capabilities host %q", handle, caps.Host)
+			}
+			if spec.RunID != "" && handle.RunID != spec.RunID {
+				t.Fatalf("handle RunID = %q, want %q", handle.RunID, spec.RunID)
+			}
+			if handle.NativeSessionID != spec.NativeSessionID && handle.NativeSessionID != "" {
+				t.Fatalf("handle NativeSessionID = %q, want %q", handle.NativeSessionID, spec.NativeSessionID)
+			}
+			events := Collect(t, stream)
+			validateEventIdentity(t, spec.MissionID, handle, caps, events)
+			if err := h.Stop(handle); err != nil {
+				t.Fatalf("Stop after resumed termination: %v", err)
+			}
+		})
 	})
 }
 
@@ -180,6 +235,11 @@ func Collect(t *testing.T, stream <-chan host.Event) []host.Event {
 
 func validateEvents(t *testing.T, spec host.LaunchSpec, handle host.RunHandle, caps host.Capabilities, events []host.Event) {
 	t.Helper()
+	validateEventIdentity(t, spec.MissionID, handle, caps, events)
+}
+
+func validateEventIdentity(t *testing.T, missionID string, handle host.RunHandle, caps host.Capabilities, events []host.Event) {
+	t.Helper()
 	if len(events) < 2 {
 		t.Fatalf("got %d events, want at least run.started and run.terminated", len(events))
 	}
@@ -197,8 +257,8 @@ func validateEvents(t *testing.T, spec host.LaunchSpec, handle host.RunHandle, c
 			t.Errorf("event %d id = %q (empty or duplicate)", i, event.EventID)
 		}
 		seenIDs[event.EventID] = true
-		if event.MissionID != spec.MissionID {
-			t.Errorf("event %d mission = %q, want %q", i, event.MissionID, spec.MissionID)
+		if event.MissionID != missionID {
+			t.Errorf("event %d mission = %q, want %q", i, event.MissionID, missionID)
 		}
 		if event.RunID != handle.RunID || event.Attempt != handle.Attempt {
 			t.Errorf("event %d identity = %q/%d, want %q/%d", i, event.RunID, event.Attempt, handle.RunID, handle.Attempt)

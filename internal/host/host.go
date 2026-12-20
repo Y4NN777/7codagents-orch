@@ -88,10 +88,20 @@ type LaunchSpec struct {
 	Attempt int
 }
 
-// ResumeSpec identifies an attempt to continue after an interruption.
+// ResumeSpec identifies an attempt to continue an existing native session
+// after an interruption. Adapters must never turn an incomplete or unknown
+// resume request into a fresh launch: missing fields are invalid and unknown
+// sessions fail. RunID and Attempt are controller-assigned durable identity,
+// as in LaunchSpec.
 type ResumeSpec struct {
-	RunID    string
-	Deadline time.Time
+	RunID           string
+	Attempt         int
+	MissionID       string
+	AssignmentID    string
+	Workspace       string
+	Prompt          string
+	NativeSessionID string
+	Deadline        time.Time
 }
 
 // RunHandle identifies one durable execution attempt. PID and

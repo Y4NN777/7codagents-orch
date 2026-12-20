@@ -71,7 +71,8 @@ func runStub() int {
 		return 0
 	}
 	wantArgs := []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "default"}
-	if !reflect.DeepEqual(args, wantArgs) {
+	resumeArgs := []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "default", "--resume", "sess-stub-1"}
+	if !reflect.DeepEqual(args, wantArgs) && !(os.Getenv("ORCH_CLAUDE_STUB_ALLOW_RESUME") == "1" && reflect.DeepEqual(args, resumeArgs)) {
 		fmt.Fprintf(os.Stderr, "stub: unexpected argv %q\n", args)
 		return 2
 	}
@@ -245,6 +246,7 @@ func stubHost(t *testing.T, scenario string, extraEnv ...string) *claude.Host {
 		"ORCH_CLAUDE_STUB=1",
 		"ORCH_CLAUDE_STUB_SCENARIO=" + scenario,
 		"ORCH_CLAUDE_STUB_EXPECT_PROMPT=" + stubPrompt,
+		"ORCH_CLAUDE_STUB_ALLOW_RESUME=1",
 	}
 	env = append(env, extraEnv...)
 	fixed := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
@@ -291,6 +293,18 @@ func stubSpec(t *testing.T) host.LaunchSpec {
 	}
 }
 
+func stubResumeSpec(t *testing.T) host.ResumeSpec {
+	t.Helper()
+	return host.ResumeSpec{
+		MissionID:       "M-001",
+		AssignmentID:    "A-001",
+		Workspace:       t.TempDir(),
+		Prompt:          stubPrompt,
+		NativeSessionID: "sess-stub-1",
+		Deadline:        time.Now().Add(time.Minute),
+	}
+}
+
 func TestClaudeConformance(t *testing.T) {
 	hosttest.Run(t, hosttest.Factory{
 		New: func(t *testing.T) host.Host { return stubHost(t, "success") },
@@ -300,6 +314,16 @@ func TestClaudeConformance(t *testing.T) {
 		InvalidSpec: func(t *testing.T) host.LaunchSpec {
 			spec := stubSpec(t)
 			spec.Prompt = "   "
+			return spec
+		},
+		ValidResume: func(t *testing.T) host.ResumeSpec {
+			spec := stubResumeSpec(t)
+			spec.RunID = "resume-conformance-1"
+			return spec
+		},
+		InvalidResume: func(t *testing.T) host.ResumeSpec {
+			spec := stubResumeSpec(t)
+			spec.NativeSessionID = ""
 			return spec
 		},
 	})
@@ -313,8 +337,8 @@ func TestProbeStubAndMissingBinary(t *testing.T) {
 	if caps.Launch != host.Advisory || caps.EventStream != host.Advisory || caps.Stop != host.Enforced {
 		t.Fatalf("probe = %+v", caps)
 	}
-	if caps.Resume != host.Unsupported {
-		t.Fatalf("resume = %q, want unsupported", caps.Resume)
+	if caps.Resume != host.Advisory {
+		t.Fatalf("resume = %q, want advisory", caps.Resume)
 	}
 
 	missing := claude.New(claude.Options{Path: filepath.Join(t.TempDir(), "no-such-claude")}).Probe()
@@ -371,6 +395,97 @@ func TestStartRejectsInvalidSpecs(t *testing.T) {
 				t.Fatalf("handle=%+v stream=%v", handle, stream)
 			}
 		})
+	}
+}
+
+func TestResumeStreamsAndValidatesIdentity(t *testing.T) {
+	h := stubHost(t, "success")
+	spec := stubResumeSpec(t)
+	spec.RunID = "M-001-run-2"
+	spec.Attempt = 2
+	handle, stream, err := h.Resume(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handle.RunID != "M-001-run-2" || handle.Attempt != 2 || handle.Host != claude.HostName ||
+		handle.NativeSessionID != "sess-stub-1" || handle.PID <= 0 || handle.ProcessIdentity == "" {
+		t.Fatalf("handle = %+v", handle)
+	}
+	events := hosttest.Collect(t, stream)
+	if len(events) == 0 || events[0].Type != host.EventRunStarted ||
+		events[0].Payload["resumed_from_session_id"] != "sess-stub-1" {
+		t.Fatalf("started event = %+v", events)
+	}
+	if last := events[len(events)-1]; last.Type != host.EventRunTerminated ||
+		last.Payload["outcome"] != host.OutcomeExited || last.Payload["result"] != "success" ||
+		last.Payload["session_id"] != "sess-stub-1" {
+		t.Fatalf("terminal event = %+v", last)
+	}
+	if err := h.Stop(handle); err != nil {
+		t.Fatalf("Stop resumed run: %v", err)
+	}
+}
+
+func TestResumeFailureAndSpecRefusals(t *testing.T) {
+	h := stubHost(t, "failure")
+	spec := stubResumeSpec(t)
+	spec.RunID = "resume-fail-1"
+	spec.Deadline = time.Now().Add(time.Minute)
+	_, stream, err := h.Resume(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := hosttest.Collect(t, stream)
+	last := events[len(events)-1]
+	if last.Type != host.EventRunTerminated || last.Payload["outcome"] != host.OutcomeFailed ||
+		last.Payload["exit_code"] != 1 || last.Payload["result"] != "error" {
+		t.Fatalf("failed resume terminal = %+v", last)
+	}
+
+	valid := stubHost(t, "success")
+	cases := map[string]func(*host.ResumeSpec){
+		"missing run_id":     func(s *host.ResumeSpec) { s.RunID = "" },
+		"missing mission":    func(s *host.ResumeSpec) { s.MissionID = "" },
+		"missing assignment": func(s *host.ResumeSpec) { s.AssignmentID = "" },
+		"missing workspace":  func(s *host.ResumeSpec) { s.Workspace = "" },
+		"missing prompt":     func(s *host.ResumeSpec) { s.Prompt = "  " },
+		"missing session":    func(s *host.ResumeSpec) { s.NativeSessionID = "" },
+		"session newline":    func(s *host.ResumeSpec) { s.NativeSessionID = "sess\n1" },
+		"missing deadline":   func(s *host.ResumeSpec) { s.Deadline = time.Time{} },
+		"past deadline":      func(s *host.ResumeSpec) { s.Deadline = time.Now().Add(-time.Second) },
+		"negative attempt":   func(s *host.ResumeSpec) { s.Attempt = -1 },
+		"file workspace":     func(s *host.ResumeSpec) { s.Workspace = filepath.Join(t.TempDir(), "file") },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			candidate := stubResumeSpec(t)
+			if name == "file workspace" {
+				path := filepath.Join(t.TempDir(), "file")
+				if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				candidate.Workspace = path
+				mutate(&candidate)
+			} else {
+				mutate(&candidate)
+			}
+			handle, stream, err := valid.Resume(candidate)
+			if !errors.Is(err, host.ErrInvalidSpec) || handle != (host.RunHandle{}) || stream != nil {
+				t.Fatalf("Resume = handle %+v stream %v err %v", handle, stream, err)
+			}
+		})
+	}
+
+	unavailable := claude.New(claude.Options{
+		Path:          os.Args[0],
+		Env:           []string{"ORCH_CLAUDE_STUB=1", "ORCH_CLAUDE_STUB_SCENARIO=success", "ORCH_CLAUDE_STUB_ALLOW_RESUME=1"},
+		ProbeEnv:      []string{"ORCH_CLAUDE_STUB=1"},
+		IsolationPath: filepath.Join(t.TempDir(), "missing-boundary"),
+	})
+	unavailableSpec := stubResumeSpec(t)
+	unavailableSpec.RunID = "resume-no-boundary-1"
+	if handle, stream, err := unavailable.Resume(unavailableSpec); !errors.Is(err, host.ErrIsolationUnavailable) || handle != (host.RunHandle{}) || stream != nil {
+		t.Fatalf("Resume without boundary = handle %+v stream %v err %v", handle, stream, err)
 	}
 }
 
