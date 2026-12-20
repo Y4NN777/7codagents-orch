@@ -22,15 +22,15 @@ The socle supports the first managed feature mission (increment 1, previously ca
 - streamed Host port with ordered single-pump event delivery, a shared adapter conformance suite, and Claude Code and Codex CLI adapters that probe, require a verified isolation boundary and deadline, normalize stream-json/JSONL events, stop the process group, and support stub-tested resume (P0.4, deterministic stubs only);
 - payload digest/size policy and bounded/spooled event delivery (P0.4 integration);
 - SQLite schema v4 host attempt/native-session identity, idempotent host observation persistence and fake-host wiring into `mission run` (P0.4 integration);
-- fail-closed bubblewrap-style isolation boundary probing and explicit stdin/process-identity handling for native launches, plus an opt-in live smoke harness and template that have not been executed (P0.4 integration).
+- fail-closed bubblewrap-style isolation boundary probing (with bounded launcher diagnostics), explicit stdin/process-identity handling, opt-in `--isolate` local wrapping and explicit non-default gated native mission wiring, plus an opt-in live smoke harness and template that have not been executed (P0.4 integration follow-up).
 
 Not implemented or not verified: a general worker sandbox or network
 isolation (local fixture execution remains file coordination, and the
-bubblewrap-style boundary required by native adapters confines filesystem and
-process namespaces but was not validated in this environment); live-host
+bubblewrap-style boundary confines filesystem writes and process namespaces
+but was not validated in this environment); live-host
 behavior, compatibility, cost or resume verification (no live call has been
-authorized or executed); wiring Claude Code or Codex into automatic
-`mission run`; native host output verification; dependency-aware task
+authorized or executed); default/automatic wiring of Claude Code or Codex
+into `mission run`; native host output verification; dependency-aware task
 dispatch, approval policy, independent verifier receipts, ontology,
 evaluations, external agent delegation or direct capabilities. Local fixture
 execution is advisory in effect even when the CLI does not use a separate
@@ -72,6 +72,7 @@ consent flag; it does not establish a completed feature mission.
 | ADR-028 | P0.4 durable host observation identity and fake mission wiring: schema v4 adds `attempts.host`, `attempts.native_session_id`, `events.host_event_id`, `events.host_sequence` and a partial unique index on `events(run_id, attempt, host_event_id)` for non-empty host event IDs. The store exposes `BeginHostRun`, `RecordNativeSession` (idempotent for same value, conflict for different) and `AppendObservation` (idempotent by host event identity, rejects control/mission event types and inactive attempts); conflicts return `ErrIdentityConflict`/`ErrObservationConflict`. `mission run --host fake` accepts `--scenario`, `--assignment` and simulated argv, persists the host attempt, and has the controller own `run.started`/`run.terminated` while appending adapter observations and caching native session IDs. Native hosts remain refused by `mission run`; the local path is unchanged and not a sandbox. | accepted | Durable, idempotent host observations and a deterministic end-to-end fake mission path without paid calls; no worker-output verification claim. |
 | ADR-029 | P0.4 native launch hardening and resume conformance: Claude and Codex `Start`/`Resume` require a non-zero future deadline and a verified bubblewrap-style boundary resolved from `IsolationPath` or `bwrap` on `PATH`. A shared `internal/host/isolation` package wraps commands with read-only root, fresh `/proc`, `/dev` and `/tmp` before the workspace bind/chdir, probes with a harmless `true` under minimal environment, and fails closed with `ErrIsolationUnavailable`; it does not unshare the network. The prompt is written through an explicit stdin pipe with a closer on termination; handles and `run.started` expose PID and `/proc` `boot_id:starttime` identity. `ResumeSpec` requires controller `RunID`, workspace, prompt, a valid native session ID and deadline; Claude uses fixed `--resume` argv and Codex `exec resume`, missing/malformed specs return `ErrInvalidSpec` rather than a fresh launch, and conformance requires fixtures when resume is claimed. Both adapters report launch/resume/event-stream `advisory` and stop `enforced`, stub-tested only. The local `bwrap` failed here (`setting up uid map: Permission denied`), so real boundary enforcement is unverified. | accepted | Fail-closed isolation/deadline/stdin behavior with deterministic boundary-stub tests and honest resume semantics without overclaiming live support. |
 | ADR-030 | P0.4 Codex adapter and opt-in live smoke: `internal/host/codex` runs fixed `codex exec --json --sandbox workspace-write --skip-git-repo-check -` (resume: `codex exec resume --json --skip-git-repo-check <session> -`) with the prompt on stdin, normalizes known JSONL records, preserves unknown/malformed records opaquely, shares isolation/deadline/identity/payload/delivery behavior with Claude, and passes the shared conformance suite against a deterministic stub. `orch host list` includes Codex and `orch host probe --adapter codex` probes it; real CLI flags, schema and resume are unverified. `scripts/live-smoke.sh` plus `internal/host/hosttest/live.go` (behind the `live` build tag) provide an opt-in live Claude/Codex harness requiring explicit double opt-in, adapter, budget up to 10 USD and bounded timeout, logging environment/lifecycle/cost metadata under the digest policy. It refuses by default, is excluded from checks, and has not been authorized or executed; `docs/verification/P0.4-live-smoke-template.md` records the required evidence fields. | accepted | Adds the second host through the same boundary and prepares an auditable live verification path without any paid call in CI or during this increment. |
+| ADR-031 | P0.4 follow-up limits: `host.Capabilities.Detail` exposes isolation probe failure in `host list`/`host probe` and native `mission run` refusals; the boundary probe includes up to 512 bytes of launcher stderr so environment failures such as `bwrap: setting up uid map: Permission denied` are diagnosable without credentials. `ORCH_ISOLATION` selects the boundary path (empty means `bwrap` from `PATH`). `mission run --host claude|claude-code|codex` is gated behind explicit `--native-opt-in`, positive `--timeout`, `--prompt` or `--prompt-file` (up to 64 KiB, no argv, prompt kept out of the attempt journal and errors) and a successful local probe before workspace/state creation; without opt-in it is a usage error, and the path is deterministic injected-host tested only. `mission run --host local --isolate` wraps local worker argv in the shared probed boundary before `BeginRun`, records wrapped argv and fails with exit 4 before state on boundary failure. The boundary is filesystem-write confinement only: host root remains readable, network is not isolated and real `bwrap` enforcement remains unvalidated here. | accepted; amends ADR-028–030 | Makes isolation unavailability diagnosable and adds explicit non-default guarded paths without claiming live-verified native support, default automatic wiring or a general sandbox. |
 
 ## Evidence
 
@@ -84,6 +85,7 @@ consent flag; it does not establish a completed feature mission.
 - `docs/verification/P0.4-claude-host.md`: P0.4 Claude Code adapter, initial stub conformance and observed limits.
 - `docs/verification/P0.4-hardening.md`: adversarial-review hardening of the Claude adapter, event pump, identity and probe, with deterministic regression evidence and remaining limits.
 - `docs/verification/P0.4-integration.md`: P0.4 integration hardening evidence for payload/delivery policy, schema v4 durable observations and fake mission wiring, isolation/deadline/stdin requirements, resume conformance, Codex adapter and the unexecuted live smoke harness.
+- `docs/verification/P0.4-limits.md`: follow-up evidence for isolation probe diagnostics, gated non-default native mission wiring and opt-in local `--isolate`, with observed limits.
 - `docs/verification/P0.4-live-smoke-template.md`: fill-in template for a future owner-authorized live smoke; not evidence of live support.
 - `.github/workflows/check.yml`: invokes the common `scripts/check.sh` entry point.
 - `docs/ai-usage/`: provenance and unverified risks.
@@ -97,12 +99,13 @@ improvement over direct agent execution.
 P0.4 integration hardening is implemented and deterministically tested:
 payload/delivery limits, schema v4 observation persistence, fake-host mission
 wiring, fail-closed isolation/deadline/stdin handling, resume conformance,
-Claude Code and Codex adapters (stub-tested only), and an unexecuted opt-in
-live smoke harness. The next gated step is an owner-authorized live smoke on a
-host where the isolation boundary actually works, recorded with environment,
-cost and observed behavior in a new verification record; only evidence from
-that record could justify upgrading native capability claims. Do not wire
-Claude Code or Codex into automatic `mission run` until that evidence exists.
-P0.5 enforces policy and independent verification; P0.6 exercises the first
-mixed-mode mission. Retain the full capability vision and claim only observed
-guarantees.
+Claude Code and Codex adapters (stub-tested only), isolation diagnostics,
+opt-in local `--isolate` wrapping and explicit non-default gated native
+mission wiring, and an unexecuted opt-in live smoke harness. The next gated
+step is an owner-authorized live smoke on a host where the isolation boundary
+actually works, recorded with environment, cost and observed behavior in a
+new verification record; only evidence from that record could justify
+upgrading native capability claims or promoting the explicit opt-in native
+path to default/automatic wiring. P0.5 enforces policy and independent
+verification; P0.6 exercises the first mixed-mode mission. Retain the full
+capability vision and claim only observed guarantees.

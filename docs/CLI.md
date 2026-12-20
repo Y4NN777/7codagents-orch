@@ -1,10 +1,12 @@
 # Current CLI reference
 
 These commands exercise the available build on Linux, including trusted local
-fixture processes and deterministic fake-host simulation. They do not isolate
-local workers or prove a completed feature mission. `host probe --adapter
+fixture processes, deterministic fake-host simulation and explicit opt-in
+paths. They do not prove a completed feature mission. `host probe --adapter
 claude` or `codex` runs the local CLI version check and a harmless isolation
-boundary probe; mission execution still does not call a real coding agent.
+boundary probe; native hosts are wired into `mission run` only behind explicit
+`--native-opt-in` plus a verified isolation boundary, and no live native call
+has been verified in this environment.
 
 ## Build and inspect
 
@@ -52,17 +54,27 @@ boundary enforcement is unverified even though fail-closed and stub-boundary
 behavior are tested.
 
 The Claude Code and Codex adapters are library boundaries exercised by
-deterministic stub tests against the shared conformance suite. They are not
-invoked by `mission run` (`--host claude`, `--host claude-code` and `--host
-codex` return unsupported), and resume is stub-tested only (`advisory`), with
-no live verification of CLI flags, stream schema, authentication, permission
-mode behavior or cost. Payloads are bounded by the host policy: by default
-native content fields are replaced recursively with `<key>_bytes` and
-`<key>_sha256`, strings longer than 4 KiB are digested, and payloads above 64
-KiB are reduced to a `payload_omitted` summary with safe control fields. Raw
-content requires an explicit library opt-in (`ContentRaw`) and remains capped.
-Event delivery keeps 64 events in memory, spills to an unlinked temporary
-spool up to 8 MiB (64 MiB hard bound) and counts dropped observations as
+deterministic stub tests against the shared conformance suite. `host list`
+and `host probe` include a `detail` line when native controls are unavailable,
+for example the isolation boundary probe failure with bounded launcher error
+text. `mission run --host claude`, `--host claude-code` and `--host codex` are
+gated: they require explicit `--native-opt-in`, a positive `--timeout`
+deadline, a prompt via `--prompt` or `--prompt-file` (never argv, capped at
+64 KiB, kept out of the attempt journal and errors) and a successful local
+probe of the isolation boundary before any workspace or state is created.
+Without `--native-opt-in` the command is a usage error (exit 2); when the probe
+reports launch unsupported it exits 4 with the probe detail. This gated path
+has deterministic injected-host tests only: it has not been run against a
+live Claude Code or Codex call. Resume remains a library API and is
+stub-tested (`advisory`), with no live verification of CLI flags, stream
+schema, authentication, permission mode behavior or cost; `mission run` does
+not resume. Payloads are bounded by the host policy: by default native content
+fields are replaced recursively with `<key>_bytes` and `<key>_sha256`, strings
+longer than 4 KiB are digested, and payloads above 64 KiB are reduced to a
+`payload_omitted` summary with safe control fields. Raw content requires an
+explicit library opt-in (`ContentRaw`) and remains capped. Event delivery
+keeps 64 events in memory, spills to an unlinked temporary spool up to 8 MiB
+(64 MiB hard bound) and counts dropped observations as
 `events_dropped`/`spool_failed` in the terminal event. Digesting is not a
 general secret-detection guarantee.
 
@@ -108,6 +120,18 @@ the worker has the current user's filesystem, network and environment access
 (its environment is reduced to `PATH`, `HOME`, `TMPDIR`, `LANG` and `TZ`).
 Use trusted sources and commands, and no production credentials.
 
+`--isolate` (with the default `--host local`) resolves and probes an isolation
+boundary before creating the workspace: `ORCH_ISOLATION` when set, otherwise
+`bwrap` from `PATH`, using a minimal credential-free probe environment. The
+resolved boundary wraps the worker argv with a read-only host root, fresh
+`/proc`, `/dev` and `/tmp`, a writable bind of the workspace and a chdir to it;
+the wrapped argv is what the attempt records. A missing or failing boundary
+exits 4 and creates no workspace or state. This is filesystem-write
+confinement only: the host root remains readable, the network is not
+isolated, and real `bwrap` enforcement could not be validated in this
+environment (`bwrap: setting up uid map: Permission denied`). Without
+`--isolate`, local runs remain unchanged and are not a sandbox.
+
 ```bash
 ./var/bin/orch mission run --id M-LOCAL --source tests/fixtures/feature-repo \
   --workspace /tmp/orch-M-LOCAL --timeout 30s -- \
@@ -141,8 +165,9 @@ cached when observed. The controller writes `run.started` and
 `run.terminated` and validates but does not duplicate the adapter's control
 events. Fake runs update the mission, attempt and journal like local runs, but
 no worker process, model call or output verification occurs. Native host
-values (`claude`, `claude-code`, `codex`) are refused with exit 4 before any
-workspace or state is created.
+values (`claude`, `claude-code`, `codex`) use the same controller and
+observation path only through the explicit opt-in described above;
+`--scenario` and `--isolate` are usage errors there.
 
 `mission attempts --id ID` lists one mission's history; `--active` lists open
 attempts across missions. `mission reconcile --id ID --attempt N` checks the

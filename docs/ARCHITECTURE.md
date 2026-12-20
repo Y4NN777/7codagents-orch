@@ -233,11 +233,16 @@ remains unsupported; malformed specs are refused, never silently launched
 fresh. `internal/host/hosttest` holds the shared conformance suite (including
 stalled-consumer and resume cases); adapter tests use deterministic stubs and
 boundary stubs, and CLI tests inject deterministic hosts. Native adapters are
-still not called by `mission run`, and real boundary enforcement was not
+still not called automatically by `mission run` (only an explicit
+`--native-opt-in` path with prompt, deadline and a verified boundary exists),
+and real boundary enforcement was not
 validated here because local `bwrap` fails (`setting up uid map: Permission
-denied`). No live paid call is part of verification; the gated live harness
-and template remain unexecuted. See ADR-025–030 and the P0.4 verification
-records.
+denied`). The opt-in `mission run --host local --isolate` path wraps a local
+worker in the same probed filesystem boundary and records the wrapped argv;
+it is filesystem-write confinement only, leaves the host root readable and
+does not isolate the network. No live paid call is part of verification; the
+gated live harness and template remain unexecuted. See ADR-025–031 and the
+P0.4 verification records.
 
 ```mermaid
 sequenceDiagram
@@ -286,7 +291,7 @@ These are useful increments, not mandatory phase gates. Start evaluation and sec
 
 ## First implementation slice
 
-Continue from the existing P0.1 CLI/fake host and P0.2 SQLite mission store. P0.3 added workspace preparation, supervision and recovery. P0.4 now has the hardened streamed Host port, payload/delivery limits, schema v4 durable host observations, fake-host mission wiring, fail-closed isolation/deadline handling, stub-tested Claude Code and Codex adapters with resume conformance, and a gated live smoke harness/template. The next gate is an owner-authorized live smoke on a host with a working isolation boundary, recorded with environment, cost and observed behavior; no live call has been executed. Only after that evidence should native hosts be considered for automatic `mission run` wiring. Create a disposable repository with prewritten acceptance tests. Execute a mission, supervise the worker, run independent checks, produce a revision-bound readiness record and stop for approval. Test interruption, stale approvals, process cleanup, prohibited operations, missing evidence and changed artifacts. Only claim the guarantees that pass.
+Continue from the existing P0.1 CLI/fake host and P0.2 SQLite mission store. P0.3 added workspace preparation, supervision and recovery. P0.4 now has the hardened streamed Host port, payload/delivery limits, schema v4 durable host observations, fake-host mission wiring, fail-closed isolation/deadline handling, stub-tested Claude Code and Codex adapters with resume conformance, and a gated live smoke harness/template. Follow-up commits add isolation probe details, an explicit non-default `--native-opt-in` native mission path and opt-in `--host local --isolate` wrapping; all require the probed boundary and none are live-validated. The next gate is an owner-authorized live smoke on a host with a working isolation boundary, recorded with environment, cost and observed behavior; no live call has been executed. Only after that evidence should native hosts be promoted beyond the explicit opt-in path or automatic `mission run` wiring be considered. Create a disposable repository with prewritten acceptance tests. Execute a mission, supervise the worker, run independent checks, produce a revision-bound readiness record and stop for approval. Test interruption, stale approvals, process cleanup, prohibited operations, missing evidence and changed artifacts. Only claim the guarantees that pass.
 
 Compare with direct agent execution using the same task, starting revision, model, tools and limits. Record all attempts, costs where available, time, human interventions and functional results. Repeat across tasks before generalizing. Skill evaluations should also compare a candidate against no skill and the previous version where relevant.
 

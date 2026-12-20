@@ -63,15 +63,19 @@ Currently implemented:
 - Process supervision, deadlines and cancellation.
 - Persistent execution attempts, crash reconciliation and durable host observations.
 - Bounded host payload policy with digest-by-default content and spooled event delivery.
-- Claude Code and Codex host adapters behind the Host port, requiring a verified isolation boundary and deadline; tested only against deterministic stubs so far.
+- Claude Code and Codex host adapters behind the Host port, requiring a verified isolation boundary and deadline; exercised only against deterministic stubs so far.
+- Opt-in local isolation (`mission run --isolate`) and explicit gated native mission runs (`--native-opt-in`), both requiring a probed isolation boundary.
 
-Neither native adapter is wired into mission execution or verified against a
-live service. The opt-in live smoke harness exists as a gated script and
-template but has not been authorized or run, and the required bubblewrap
-boundary could not be validated in this environment. Resume is stub-tested
-only; local workspaces remain file coordination rather than a sandbox, and
-network isolation, external capabilities and independent verification are not
-yet implemented.
+Neither native adapter is verified against a live service: `mission run`
+reaches them only through explicit non-default `--native-opt-in` with a
+prompt, deadline and verified isolation boundary, and deterministic
+injected-host tests are the only evidence. The opt-in live smoke harness
+exists as a gated script and template but has not been authorized or run, and
+the required bubblewrap boundary could not be validated in this environment.
+Resume is stub-tested only; local workspaces remain file coordination rather
+than a sandbox, the optional isolation boundary does not isolate the network,
+and external capabilities and independent verification are not yet
+implemented.
 
 Follow the [engineering progress](docs/socle.md) and [verification records](docs/verification/) for details.
 
