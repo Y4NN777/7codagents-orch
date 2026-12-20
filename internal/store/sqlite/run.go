@@ -1,11 +1,13 @@
 package sqlite
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -63,14 +65,35 @@ func transitionTx(ctx context.Context, tx *sql.Tx, current mission.Mission, to m
 // its mission.transitioned and run.started events in one transaction. Nothing
 // is written when the revision is stale or the transition is refused.
 func (s *DB) BeginRun(ctx context.Context, missionID string, expectRevision int64, workspace string, argv []string, now time.Time) (mission.Mission, store.Attempt, mission.Event, error) {
+	return s.beginRun(ctx, missionID, expectRevision, workspace, argv, "", now)
+}
+
+// BeginHostRun is BeginRun for an attempt executed through a host adapter. It
+// records the adapter host name on the attempt and in run.started. argv may be
+// empty for native hosts whose prompt is delivered out of band.
+func (s *DB) BeginHostRun(ctx context.Context, missionID string, expectRevision int64, workspace string, argv []string, hostName string, now time.Time) (mission.Mission, store.Attempt, mission.Event, error) {
+	hostName = strings.TrimSpace(hostName)
+	if hostName == "" {
+		return mission.Mission{}, store.Attempt{}, mission.Event{}, fmt.Errorf("%w: empty host", store.ErrInvalidRun)
+	}
+	if len(hostName) > 64 {
+		return mission.Mission{}, store.Attempt{}, mission.Event{}, fmt.Errorf("%w: host name too long", store.ErrInvalidRun)
+	}
+	return s.beginRun(ctx, missionID, expectRevision, workspace, argv, hostName, now)
+}
+
+func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int64, workspace string, argv []string, hostName string, now time.Time) (mission.Mission, store.Attempt, mission.Event, error) {
 	workspace = strings.TrimSpace(workspace)
 	if workspace == "" {
 		return mission.Mission{}, store.Attempt{}, mission.Event{}, fmt.Errorf("%w: empty workspace", store.ErrInvalidRun)
 	}
-	if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
+	if hostName == "" && (len(argv) == 0 || strings.TrimSpace(argv[0]) == "") {
 		return mission.Mission{}, store.Attempt{}, mission.Event{}, fmt.Errorf("%w: empty argv", store.ErrInvalidRun)
 	}
 	argvCopy := append([]string(nil), argv...)
+	if argvCopy == nil {
+		argvCopy = []string{}
+	}
 	argvJSON, err := json.Marshal(argvCopy)
 	if err != nil {
 		return mission.Mission{}, store.Attempt{}, mission.Event{}, err
@@ -105,19 +128,23 @@ func (s *DB) BeginRun(ctx context.Context, missionID string, expectRevision int6
 		}
 		runID := fmt.Sprintf("%s-run-%d", missionID, next)
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO attempts(mission_id, attempt, run_id, workspace, argv_json, started_at)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
-			missionID, next, runID, workspace, string(argvJSON), formatTime(at)); err != nil {
+			`INSERT INTO attempts(mission_id, attempt, run_id, workspace, argv_json, host, started_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			missionID, next, runID, workspace, string(argvJSON), hostName, formatTime(at)); err != nil {
 			return fmt.Errorf("insert attempt: %w", err)
 		}
 		seq, err := nextSequence(ctx, tx, missionID)
 		if err != nil {
 			return err
 		}
-		started = makeEvent(missionID, seq, "run.started", "", at, map[string]any{
+		payload := map[string]any{
 			"workspace": workspace,
 			"argv":      argvCopy,
-		})
+		}
+		if hostName != "" {
+			payload["host"] = hostName
+		}
+		started = makeEvent(missionID, seq, "run.started", "", at, payload)
 		started.RunID = runID
 		started.Attempt = next
 		if err := insertEvent(ctx, tx, started); err != nil {
@@ -128,6 +155,7 @@ func (s *DB) BeginRun(ctx context.Context, missionID string, expectRevision int6
 			Attempt:   next,
 			RunID:     runID,
 			Workspace: workspace,
+			Host:      hostName,
 			Argv:      argvCopy,
 			StartedAt: at,
 		}
@@ -176,7 +204,7 @@ func (s *DB) RecordProcess(ctx context.Context, missionID, runID string, pid int
 	})
 }
 
-const attemptColumns = `mission_id, attempt, run_id, workspace, argv_json, pid, pid_start,
+const attemptColumns = `mission_id, attempt, run_id, workspace, host, native_session_id, argv_json, pid, pid_start,
 	outcome, exit_code, signal, reason, started_at, ended_at`
 
 func scanAttempt(row rowScanner) (store.Attempt, error) {
@@ -185,7 +213,7 @@ func scanAttempt(row rowScanner) (store.Attempt, error) {
 		argvJSON, outcome  string
 		startedAt, endedAt string
 	)
-	if err := row.Scan(&a.MissionID, &a.Attempt, &a.RunID, &a.Workspace, &argvJSON,
+	if err := row.Scan(&a.MissionID, &a.Attempt, &a.RunID, &a.Workspace, &a.Host, &a.NativeSessionID, &argvJSON,
 		&a.PID, &a.PIDStart, &outcome, &a.ExitCode, &a.Signal, &a.Reason,
 		&startedAt, &endedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -213,6 +241,225 @@ func scanAttempt(row rowScanner) (store.Attempt, error) {
 		a.EndedAt = &ended
 	}
 	return a, nil
+}
+
+// RecordNativeSession stores the native session identity reported by a host
+// for an active attempt. Re-recording the same value is idempotent; a
+// different value is refused with ErrIdentityConflict. It appends no event.
+func (s *DB) RecordNativeSession(ctx context.Context, missionID, runID, sessionID string) error {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" || len(sessionID) > 256 || strings.ContainsAny(sessionID, "\x00\r\n") {
+		return fmt.Errorf("%w: invalid native session id", store.ErrInvalidRun)
+	}
+	return inTx(ctx, s.db, func(tx *sql.Tx) error {
+		var (
+			existing string
+			endedAt  string
+		)
+		err := tx.QueryRowContext(ctx,
+			`SELECT native_session_id, ended_at FROM attempts WHERE mission_id = ? AND run_id = ?`,
+			missionID, runID).Scan(&existing, &endedAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: %q", store.ErrAttemptNotFound, runID)
+		}
+		if err != nil {
+			return err
+		}
+		if existing == sessionID {
+			return nil
+		}
+		if existing != "" {
+			return fmt.Errorf("%w: attempt %q already has a different native session id", store.ErrIdentityConflict, runID)
+		}
+		if endedAt != "" {
+			return fmt.Errorf("%w: %q", store.ErrAttemptNotActive, runID)
+		}
+		res, err := tx.ExecContext(ctx,
+			`UPDATE attempts SET native_session_id = ?
+			 WHERE mission_id = ? AND run_id = ? AND ended_at = '' AND native_session_id = ''`,
+			sessionID, missionID, runID)
+		if err != nil {
+			return err
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected != 1 {
+			return fmt.Errorf("%w: %q", store.ErrAttemptNotActive, runID)
+		}
+		return nil
+	})
+}
+
+const (
+	maxObservationHostIDBytes  = 256
+	maxObservationPayloadBytes = 2 << 20
+)
+
+var observationTypePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
+
+func validObservationType(typ string) bool {
+	if !observationTypePattern.MatchString(typ) {
+		return false
+	}
+	switch typ {
+	case "run.started", "run.terminated", "run.reconciled":
+		return false
+	}
+	return !strings.HasPrefix(typ, "mission.")
+}
+
+// AppendObservation appends one non-control host observation to the mission
+// journal idempotently. Identity is (RunID, Attempt, HostEventID). Replaying
+// the same observation returns the already-recorded event with appended=false;
+// reusing the identity with a different type, source, sequence or payload
+// returns ErrObservationConflict. The controller owns run.started,
+// run.terminated and run.reconciled, so those types are refused.
+func (s *DB) AppendObservation(ctx context.Context, missionID string, observation store.Observation) (mission.Event, bool, error) {
+	if strings.TrimSpace(missionID) == "" || strings.TrimSpace(observation.RunID) == "" || observation.Attempt < 1 {
+		return mission.Event{}, false, fmt.Errorf("%w: mission_id, run_id and attempt are required", store.ErrInvalidRun)
+	}
+	hostEventID := strings.TrimSpace(observation.HostEventID)
+	if hostEventID == "" || len(hostEventID) > maxObservationHostIDBytes {
+		return mission.Event{}, false, fmt.Errorf("%w: valid host_event_id is required", store.ErrInvalidRun)
+	}
+	if observation.HostSequence < 1 {
+		return mission.Event{}, false, fmt.Errorf("%w: host sequence must be positive", store.ErrInvalidRun)
+	}
+	typ := strings.TrimSpace(observation.Type)
+	if !validObservationType(typ) {
+		return mission.Event{}, false, fmt.Errorf("%w: observation type %q is invalid or controller-owned", store.ErrInvalidRun, observation.Type)
+	}
+	source := strings.TrimSpace(observation.Source)
+	if source == "" {
+		return mission.Event{}, false, fmt.Errorf("%w: observation source is required", store.ErrInvalidRun)
+	}
+	if observation.Timestamp.IsZero() {
+		return mission.Event{}, false, fmt.Errorf("%w: observation timestamp is required", store.ErrInvalidRun)
+	}
+	payload := observation.Payload
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	payloadJSON, err := json.Marshal(payload)
+	if err != nil {
+		return mission.Event{}, false, fmt.Errorf("%w: observation payload: %v", store.ErrInvalidRun, err)
+	}
+	if len(payloadJSON) > maxObservationPayloadBytes {
+		return mission.Event{}, false, fmt.Errorf("%w: observation payload %d bytes exceeds limit", store.ErrInvalidRun, len(payloadJSON))
+	}
+
+	var (
+		event    mission.Event
+		appended bool
+	)
+	err = inTx(ctx, s.db, func(tx *sql.Tx) error {
+		var (
+			existing     mission.Event
+			taskID       sql.NullString
+			existingSeq  int64
+			timestamp    string
+			existingJSON string
+		)
+		err := tx.QueryRowContext(ctx,
+			`SELECT event_id, mission_id, task_id, run_id, attempt, sequence, type, source, timestamp, payload_json, host_sequence
+			 FROM events WHERE run_id = ? AND attempt = ? AND host_event_id = ?`,
+			observation.RunID, observation.Attempt, hostEventID).Scan(
+			&existing.EventID, &existing.MissionID, &taskID, &existing.RunID, &existing.Attempt,
+			&existing.Sequence, &existing.Type, &existing.Source, &timestamp, &existingJSON, &existingSeq)
+		if err == nil {
+			if existing.MissionID != missionID || existing.Type != typ || existing.Source != source ||
+				existingSeq != observation.HostSequence {
+				return fmt.Errorf("%w: host event %q", store.ErrObservationConflict, hostEventID)
+			}
+			if err := json.Unmarshal([]byte(existingJSON), &existing.Payload); err != nil {
+				return fmt.Errorf("event %s payload: %w", existing.EventID, err)
+			}
+			var incoming map[string]any
+			if err := json.Unmarshal(payloadJSON, &incoming); err != nil {
+				return err
+			}
+			same, err := sameJSON(existing.Payload, incoming)
+			if err != nil {
+				return err
+			}
+			if !same {
+				return fmt.Errorf("%w: host event %q payload differs", store.ErrObservationConflict, hostEventID)
+			}
+			at, err := parseTime(timestamp)
+			if err != nil {
+				return err
+			}
+			existing.SchemaVersion = "1"
+			existing.TaskID = taskID.String
+			existing.Timestamp = at
+			event = existing
+			appended = false
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+
+		var (
+			attempt int
+			endedAt string
+		)
+		err = tx.QueryRowContext(ctx,
+			`SELECT attempt, ended_at FROM attempts WHERE mission_id = ? AND run_id = ? AND attempt = ?`,
+			missionID, observation.RunID, observation.Attempt).Scan(&attempt, &endedAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: %q attempt %d", store.ErrAttemptNotFound, observation.RunID, observation.Attempt)
+		}
+		if err != nil {
+			return err
+		}
+		if endedAt != "" {
+			return fmt.Errorf("%w: %q", store.ErrAttemptNotActive, observation.RunID)
+		}
+		seq, err := nextSequence(ctx, tx, missionID)
+		if err != nil {
+			return err
+		}
+		at := observation.Timestamp.UTC()
+		event = mission.Event{
+			SchemaVersion: "1",
+			EventID:       fmt.Sprintf("%s-%06d", missionID, seq),
+			MissionID:     missionID,
+			RunID:         observation.RunID,
+			Attempt:       observation.Attempt,
+			Sequence:      seq,
+			Timestamp:     at,
+			Source:        source,
+			Type:          typ,
+			Payload:       payload,
+		}
+		if err := insertEventWithHost(ctx, tx, event, hostEventID, observation.HostSequence); err != nil {
+			if isUnique(err) {
+				return fmt.Errorf("%w: host event %q", store.ErrObservationConflict, hostEventID)
+			}
+			return err
+		}
+		appended = true
+		return nil
+	})
+	if err != nil {
+		return mission.Event{}, false, err
+	}
+	return event, appended, nil
+}
+
+func sameJSON(a, b any) (bool, error) {
+	left, err := json.Marshal(a)
+	if err != nil {
+		return false, err
+	}
+	right, err := json.Marshal(b)
+	if err != nil {
+		return false, err
+	}
+	return bytes.Equal(left, right), nil
 }
 
 // FinishRun records the observed end of the active attempt, moves the mission
@@ -284,12 +531,30 @@ func (s *DB) FinishRun(ctx context.Context, missionID, runID string, result stor
 		if err != nil {
 			return err
 		}
-		terminated = makeEvent(missionID, seq, "run.terminated", "", at, map[string]any{
+		payload := map[string]any{
 			"outcome":   string(result.Outcome),
 			"exit_code": result.ExitCode,
 			"signal":    result.Signal,
 			"reason":    reason,
-		})
+		}
+		if attempt.Host != "" {
+			payload["host"] = attempt.Host
+		}
+		for key, value := range result.Extra {
+			switch key {
+			case "outcome", "exit_code", "signal", "reason", "host":
+				continue
+			}
+			payload[key] = value
+		}
+		extraJSON, err := json.Marshal(payload)
+		if err != nil {
+			return fmt.Errorf("%w: terminated payload: %v", store.ErrInvalidRun, err)
+		}
+		if len(extraJSON) > maxObservationPayloadBytes {
+			return fmt.Errorf("%w: terminated payload %d bytes exceeds limit", store.ErrInvalidRun, len(extraJSON))
+		}
+		terminated = makeEvent(missionID, seq, "run.terminated", "", at, payload)
 		terminated.RunID = runID
 		terminated.Attempt = attempt.Attempt
 		if err := insertEvent(ctx, tx, terminated); err != nil {

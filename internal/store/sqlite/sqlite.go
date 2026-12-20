@@ -20,7 +20,7 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
-const schemaVersion = 3
+const schemaVersion = 4
 
 // DB is an opened state database.
 type DB struct {
@@ -190,6 +190,16 @@ var migrations = []migration{
 			`CREATE UNIQUE INDEX attempts_open ON attempts(mission_id) WHERE ended_at = ''`,
 		},
 	},
+	{
+		version: 4,
+		stmts: []string{
+			`ALTER TABLE attempts ADD COLUMN host TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE attempts ADD COLUMN native_session_id TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE events ADD COLUMN host_event_id TEXT NOT NULL DEFAULT ''`,
+			`ALTER TABLE events ADD COLUMN host_sequence INTEGER NOT NULL DEFAULT 0 CHECK (host_sequence >= 0)`,
+			`CREATE UNIQUE INDEX events_host_identity ON events(run_id, attempt, host_event_id) WHERE host_event_id <> ''`,
+		},
+	},
 }
 
 // migrate applies missing schema steps, one transaction per step. Each step
@@ -329,14 +339,18 @@ func makeEvent(missionID string, seq int64, typ, taskID string, at time.Time, pa
 }
 
 func insertEvent(ctx context.Context, tx *sql.Tx, ev mission.Event) error {
+	return insertEventWithHost(ctx, tx, ev, "", 0)
+}
+
+func insertEventWithHost(ctx context.Context, tx *sql.Tx, ev mission.Event, hostEventID string, hostSequence int64) error {
 	payload, err := json.Marshal(ev.Payload)
 	if err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx,
-		`INSERT INTO events(event_id, mission_id, task_id, run_id, attempt, sequence, type, source, timestamp, payload_json)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ev.EventID, ev.MissionID, ev.TaskID, ev.RunID, ev.Attempt, ev.Sequence, ev.Type, ev.Source, formatTime(ev.Timestamp), string(payload))
+		`INSERT INTO events(event_id, mission_id, task_id, run_id, attempt, sequence, type, source, timestamp, payload_json, host_event_id, host_sequence)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		ev.EventID, ev.MissionID, ev.TaskID, ev.RunID, ev.Attempt, ev.Sequence, ev.Type, ev.Source, formatTime(ev.Timestamp), string(payload), hostEventID, hostSequence)
 	if err != nil {
 		return fmt.Errorf("append event: %w", err)
 	}

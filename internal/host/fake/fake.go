@@ -107,7 +107,7 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 		)
 	case ScenarioCrash:
 		events = append(events,
-			h.event(spec, handle, 2, host.EventRunTerminated, map[string]any{"outcome": host.OutcomeSignaled, "crash": true, "exit_code": 137}),
+			h.event(spec, handle, 2, host.EventRunTerminated, map[string]any{"outcome": host.OutcomeSignaled, "crash": true, "exit_code": -1, "signal": 9}),
 		)
 	case ScenarioTimeout:
 		events = append(events,

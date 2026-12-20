@@ -50,7 +50,7 @@ func (a *App) missionCmd(args []string) (any, error) {
 	case "dag":
 		return missionDAG(open, args[1:])
 	case "run":
-		return missionRun(open, args[1:])
+		return a.missionRun(open, args[1:])
 	case "attempts":
 		return missionAttempts(open, args[1:])
 	case "reconcile":

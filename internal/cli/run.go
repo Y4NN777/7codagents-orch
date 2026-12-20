@@ -20,12 +20,15 @@ import (
 // missionRun materialises a disposable workspace, moves the mission to
 // Running, supervises the worker and records its observed outcome. The
 // workspace is kept for inspection; it is never removed automatically.
-func missionRun(open storeOpener, args []string) (any, error) {
+func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission run")
 	id := fs.String("id", "", "mission identifier")
 	source := fs.String("source", "", "source directory to copy into the workspace")
 	dest := fs.String("workspace", "", "destination workspace path; must not exist")
 	timeout := fs.Duration("timeout", 0, "worker timeout (0 means no timeout)")
+	hostName := fs.String("host", "local", "execution mode: local or fake")
+	scenario := fs.String("scenario", "", "fake host scenario (success, failure, crash, timeout)")
+	assignment := fs.String("assignment", "", "assignment identifier for host runs")
 	if err := fs.Parse(args); err != nil {
 		return nil, usagef("mission run: %v", err)
 	}
@@ -33,11 +36,45 @@ func missionRun(open storeOpener, args []string) (any, error) {
 	if *id == "" || *source == "" || *dest == "" {
 		return nil, usagef("mission run requires --id, --source and --workspace")
 	}
-	if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
-		return nil, usagef("mission run requires a worker command after --")
-	}
 	if *timeout < 0 {
 		return nil, usagef("mission run: --timeout must not be negative")
+	}
+	switch *hostName {
+	case "local":
+		if *scenario != "" || *assignment != "" {
+			return nil, usagef("mission run: --scenario and --assignment require --host fake")
+		}
+		if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
+			return nil, usagef("mission run requires a worker command after --")
+		}
+	case "fake":
+		if a.Fake == nil {
+			return nil, &codedError{code: ExitUnsupported, kind: "unsupported", err: errors.New("fake host adapter is not configured")}
+		}
+		if *scenario == "" {
+			*scenario = "success"
+		}
+		switch *scenario {
+		case "success", "failure", "crash", "timeout":
+		default:
+			return nil, usagef("mission run: unknown fake scenario %q", *scenario)
+		}
+		if *assignment == "" {
+			*assignment = "default"
+		}
+		if len(argv) == 0 {
+			argv = []string{"fake-agent", "--noop"}
+		} else if strings.TrimSpace(argv[0]) == "" {
+			return nil, usagef("mission run requires a non-empty simulated argv")
+		}
+	case "claude", "claude-code":
+		return nil, &codedError{code: ExitUnsupported, kind: "unsupported",
+			err: errors.New("mission run: native hosts require an isolation boundary and explicit opt-in; only --host fake is wired for mission execution")}
+	default:
+		return nil, usagef("mission run: unknown host %q (want local or fake)", *hostName)
+	}
+	if *hostName == "fake" {
+		return a.missionRunHost(open, *id, *source, *dest, *hostName, *scenario, *assignment, argv, *timeout)
 	}
 	return withStore(open, func(st store.Store) (any, error) {
 		ctx := context.Background()

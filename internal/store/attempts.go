@@ -48,19 +48,21 @@ func MissionStateFor(o RunOutcome) (mission.State, bool) {
 // Attempt is one supervised run of a mission. An attempt without EndedAt is
 // active.
 type Attempt struct {
-	MissionID string     `json:"mission_id"`
-	Attempt   int        `json:"attempt"`
-	RunID     string     `json:"run_id"`
-	Workspace string     `json:"workspace"`
-	Argv      []string   `json:"argv"`
-	PID       int        `json:"pid,omitempty"`
-	PIDStart  string     `json:"pid_start,omitempty"`
-	Outcome   RunOutcome `json:"outcome,omitempty"`
-	ExitCode  int        `json:"exit_code"`
-	Signal    int        `json:"signal,omitempty"`
-	Reason    string     `json:"reason,omitempty"`
-	StartedAt time.Time  `json:"started_at"`
-	EndedAt   *time.Time `json:"ended_at,omitempty"`
+	MissionID       string     `json:"mission_id"`
+	Attempt         int        `json:"attempt"`
+	RunID           string     `json:"run_id"`
+	Workspace       string     `json:"workspace"`
+	Host            string     `json:"host,omitempty"`
+	NativeSessionID string     `json:"native_session_id,omitempty"`
+	Argv            []string   `json:"argv"`
+	PID             int        `json:"pid,omitempty"`
+	PIDStart        string     `json:"pid_start,omitempty"`
+	Outcome         RunOutcome `json:"outcome,omitempty"`
+	ExitCode        int        `json:"exit_code"`
+	Signal          int        `json:"signal,omitempty"`
+	Reason          string     `json:"reason,omitempty"`
+	StartedAt       time.Time  `json:"started_at"`
+	EndedAt         *time.Time `json:"ended_at,omitempty"`
 }
 
 // Active reports whether the attempt has no recorded end yet.
@@ -77,12 +79,33 @@ const (
 	LivenessUnknown Liveness = "unknown"
 )
 
+// Observation is one host-emitted observation to append idempotently. The
+// host event identity is (RunID, Attempt, HostEventID); replaying the same
+// observation returns the existing journal event and appended=false. The
+// controller owns run.started/run.terminated/run.reconciled and allocates
+// mission journal event IDs and sequences.
+type Observation struct {
+	HostEventID  string
+	HostSequence int64
+	RunID        string
+	Attempt      int
+	Timestamp    time.Time
+	Source       string
+	Type         string
+	Payload      map[string]any
+}
+
 // RunResult is the observed end of a supervised run, passed to FinishRun.
+// Extra carries optional already-sanitized adapter terminal fields (for
+// example result, session_id, events_dropped) merged into the run.terminated
+// payload. Reserved keys (outcome, exit_code, signal, reason, host) always
+// come from the store's canonical values and cannot be overridden.
 type RunResult struct {
 	Outcome  RunOutcome
 	ExitCode int
 	Signal   int
 	Reason   string
+	Extra    map[string]any
 }
 
 // Validate checks that a result can finish a run and that its outcome, exit

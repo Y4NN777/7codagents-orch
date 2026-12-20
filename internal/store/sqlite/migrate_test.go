@@ -251,7 +251,7 @@ func createV2Database(t *testing.T, path string) {
 	}
 }
 
-func TestMigrateV2ToV3PreservesAttemptsAndEnforcesIntegrity(t *testing.T) {
+func TestMigrateV2ToLatestPreservesAttemptsAndEnforcesIntegrity(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy-v2.db")
 	createV2Database(t, path)
 
@@ -266,8 +266,8 @@ func TestMigrateV2ToV3PreservesAttemptsAndEnforcesIntegrity(t *testing.T) {
 	if err := db.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 3 {
-		t.Fatalf("user_version = %d, want 3", version)
+	if version != schemaVersion {
+		t.Fatalf("user_version = %d, want %d", version, schemaVersion)
 	}
 	attempts, err := db.Attempts(ctx, "M-LEGACY")
 	if err != nil {
@@ -326,5 +326,121 @@ func TestSchemaConstraintsRejectInvalidRows(t *testing.T) {
 		`INSERT INTO attempts(mission_id, attempt, run_id, started_at) VALUES ('M-001', 2, 'M-001-run-2', ?)`,
 		formatTime(at)); err == nil {
 		t.Fatal("schema accepted a second active attempt")
+	}
+}
+
+// v3AttemptsMigration is the historical schema v3 as shipped after P0.3
+// integrity hardening. It is kept as an independent fixture for v3→v4.
+const v3AttemptsMigration = `
+CREATE TABLE attempts_v3 (
+	mission_id TEXT NOT NULL REFERENCES missions(mission_id) ON DELETE CASCADE,
+	attempt INTEGER NOT NULL CHECK (attempt >= 1),
+	run_id TEXT NOT NULL UNIQUE CHECK (run_id <> ''),
+	workspace TEXT NOT NULL DEFAULT '',
+	argv_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(argv_json) AND json_type(argv_json) = 'array'),
+	pid INTEGER NOT NULL DEFAULT 0 CHECK (pid >= 0),
+	pid_start TEXT NOT NULL DEFAULT '',
+	outcome TEXT NOT NULL DEFAULT '' CHECK (outcome IN ('', 'exited', 'failed', 'timed_out', 'cancelled', 'signaled', 'lost')),
+	exit_code INTEGER NOT NULL DEFAULT 0 CHECK (exit_code >= -1 AND exit_code <= 255),
+	signal INTEGER NOT NULL DEFAULT 0 CHECK (signal >= 0 AND signal <= 64),
+	reason TEXT NOT NULL DEFAULT '',
+	started_at TEXT NOT NULL CHECK (started_at <> ''),
+	ended_at TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (mission_id, attempt),
+	CHECK ((pid = 0 AND pid_start = '') OR (pid > 0 AND pid_start <> '')),
+	CHECK (
+		(ended_at = '' AND outcome = '' AND exit_code = 0 AND signal = 0)
+		OR
+		(ended_at <> '' AND (
+			(outcome = 'lost' AND exit_code = 0 AND signal = 0)
+			OR (outcome = 'exited' AND exit_code = 0 AND signal = 0)
+			OR (outcome = 'failed' AND exit_code <> 0 AND signal = 0)
+			OR (outcome = 'signaled' AND exit_code = -1 AND signal > 0)
+			OR (outcome IN ('timed_out', 'cancelled') AND (
+				(exit_code = -1 AND signal > 0)
+				OR (exit_code >= 0 AND signal = 0)
+			))
+		))
+	)
+);
+INSERT INTO attempts_v3 (
+	mission_id, attempt, run_id, workspace, argv_json, pid, pid_start,
+	outcome, exit_code, signal, reason, started_at, ended_at
+) SELECT
+	mission_id, attempt, run_id, workspace, argv_json, pid, pid_start,
+	outcome, exit_code, signal, reason, started_at, ended_at
+FROM attempts;
+DROP TABLE attempts;
+ALTER TABLE attempts_v3 RENAME TO attempts;
+CREATE UNIQUE INDEX attempts_open ON attempts(mission_id) WHERE ended_at = '';
+PRAGMA user_version=3;
+`
+
+func createV3Database(t *testing.T, path string) {
+	t.Helper()
+	createV2Database(t, path)
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if _, err := raw.Exec(v3AttemptsMigration); err != nil {
+		t.Fatalf("v3 fixture: %v", err)
+	}
+}
+
+func TestMigrateV3ToV4AddsHostIdentityWithoutLosingAttempts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy-v3.db")
+	createV3Database(t, path)
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+
+	var version int
+	if err := db.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != 4 || schemaVersion != 4 {
+		t.Fatalf("user_version = %d, want 4", version)
+	}
+	attempts, err := db.Attempts(ctx, "M-LEGACY")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(attempts) != 2 || attempts[0].Host != "" || attempts[0].NativeSessionID != "" || !attempts[1].Active() {
+		t.Fatalf("migrated attempts = %+v", attempts)
+	}
+	var hostEventID string
+	var hostSequence int64
+	if err := db.db.QueryRow(
+		`SELECT host_event_id, host_sequence FROM events WHERE mission_id = 'M-LEGACY' LIMIT 1`,
+	).Scan(&hostEventID, &hostSequence); err != nil {
+		t.Fatal(err)
+	}
+	if hostEventID != "" || hostSequence != 0 {
+		t.Fatalf("legacy event host fields = %q/%d", hostEventID, hostSequence)
+	}
+
+	// v4 identity columns accept writes for new attempts and enforce a unique
+	// host event identity per run and attempt, and non-negative host sequence.
+	if _, err := db.db.Exec(
+		`UPDATE attempts SET host = 'fake', native_session_id = 'sess-1' WHERE run_id = 'M-LEGACY-run-1'`); err != nil {
+		t.Fatalf("update host identity: %v", err)
+	}
+	ts := formatTime(at)
+	insert := `INSERT INTO events(event_id, mission_id, run_id, attempt, sequence, type, source, timestamp, host_event_id, host_sequence)
+		VALUES (?, 'M-LEGACY', 'M-LEGACY-run-1', 1, ?, 'run.output', 'host.fake', ?, ?, ?)`
+	if _, err := db.db.Exec(insert, "M-LEGACY-000002", 2, ts, "host-ev-1", 2); err != nil {
+		t.Fatalf("insert host event: %v", err)
+	}
+	if _, err := db.db.Exec(insert, "M-LEGACY-000003", 3, ts, "host-ev-1", 3); err == nil {
+		t.Fatal("duplicate host event identity was accepted")
+	}
+	if _, err := db.db.Exec(insert, "M-LEGACY-000004", 4, ts, "host-ev-2", -1); err == nil {
+		t.Fatal("negative host sequence was accepted")
 	}
 }
