@@ -67,7 +67,7 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 		} else if strings.TrimSpace(argv[0]) == "" {
 			return nil, usagef("mission run requires a non-empty simulated argv")
 		}
-	case "claude", "claude-code":
+	case "claude", "claude-code", "codex":
 		return nil, &codedError{code: ExitUnsupported, kind: "unsupported",
 			err: errors.New("mission run: native hosts require an isolation boundary and explicit opt-in; only --host fake is wired for mission execution")}
 	default:

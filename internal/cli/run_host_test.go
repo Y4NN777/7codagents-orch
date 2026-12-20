@@ -188,7 +188,8 @@ func TestMissionRunHostRefusalsLeaveNoState(t *testing.T) {
 		{"unknown scenario", []string{"--host", "fake", "--scenario", "party"}, ExitUsage},
 		{"scenario on local", []string{"--scenario", "success", "--", "true"}, ExitUsage},
 		{"assignment on local", []string{"--assignment", "A-1", "--", "true"}, ExitUsage},
-		{"native host", []string{"--host", "claude-code"}, ExitUnsupported},
+		{"native host claude", []string{"--host", "claude-code"}, ExitUnsupported},
+		{"native host codex", []string{"--host", "codex"}, ExitUnsupported},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
