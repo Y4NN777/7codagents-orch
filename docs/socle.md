@@ -22,14 +22,17 @@ The socle supports the first managed feature mission (increment 1, previously ca
 - streamed Host port with ordered single-pump event delivery, a shared adapter conformance suite, and Claude Code and Codex CLI adapters that probe, require a verified isolation boundary and deadline, normalize stream-json/JSONL events, stop the process group, and support stub-tested resume (P0.4, deterministic stubs only);
 - payload digest/size policy and bounded/spooled event delivery (P0.4 integration);
 - SQLite schema v4 host attempt/native-session identity, idempotent host observation persistence and fake-host wiring into `mission run` (P0.4 integration);
-- fail-closed bubblewrap-style isolation boundary probing (with bounded launcher diagnostics), explicit stdin/process-identity handling, opt-in `--isolate` local wrapping and explicit non-default gated native mission wiring, plus an opt-in live smoke harness and template that have not been executed (P0.4 integration follow-up).
+- fail-closed bubblewrap-style isolation boundary probing (with bounded launcher diagnostics), explicit stdin/process-identity handling, opt-in `--isolate` local wrapping and explicit non-default gated native mission wiring, plus an opt-in live smoke harness, disposable-VM validation of real `bwrap` filesystem-write confinement, and owner-authorized live smoke attempts that failed before a successful turn (P0.4 integration follow-up).
 
 Not implemented or not verified: a general worker sandbox or network
 isolation (local fixture execution remains file coordination, and the
-bubblewrap-style boundary confines filesystem writes and process namespaces
-but was not validated in this environment); live-host
-behavior, compatibility, cost or resume verification (no live call has been
-authorized or executed); default/automatic wiring of Claude Code or Codex
+bubblewrap-style boundary confines filesystem writes and process namespaces in
+a disposable VM but leaves the host root readable, does not isolate the
+network, and remains fail-closed on the host where `bwrap` cannot map uids);
+host enforcement; successful live-host behavior, compatibility, cost or
+resume verification (authorized live smoke attempts failed on an expired
+Claude login, Codex read-only `CODEX_HOME` and Codex account usage limit; no
+live turn succeeded); default/automatic wiring of Claude Code or Codex
 into `mission run`; native host output verification; dependency-aware task
 dispatch, approval policy, independent verifier receipts, ontology,
 evaluations, external agent delegation or direct capabilities. Local fixture
@@ -57,6 +60,7 @@ consent flag; it does not establish a completed feature mission.
 | ADR-013 | Transition and event commit atomically with optimistic revision; rejected writes leave no state or journal change. Sequence per mission. | accepted | P0.2 state and journal semantics. |
 | ADR-014 | Persist task dependencies; validate DAG on insertion and on demand with deterministic order. | accepted | P0.2 partial FR03 coverage; ADR-004 remains open. |
 | ADR-015 | Agent Zero is the initial optional external provider. | accepted | Reuse its operational infrastructure without replacing the core or native coding agents. |
+| ADR-032 | P0.4 follow-up validation: real `bwrap` filesystem-write confinement was validated in a disposable Ubuntu 26.04 VM (`bubblewrap 0.11.1`, `uidmap`, Go `1.26.8`, unprivileged user namespace restriction disabled in the VM only), not on the host where `bwrap` still fails and paths fail closed. In the VM, `mission run --host local --isolate` recorded the wrapped argv, allowed only workspace writes, mounted fresh `/tmp`, kept the host root readable and left the network namespace unchanged. Owner-authorized live smoke attempts with resume (`0.50 USD` cap per adapter, `120 s`) were executed with temporary copied logins and failed before a successful turn: Claude reported an expired/time-limited login, Codex needed a writable `CODEX_HOME` under the boundary and reported an account usage limit when given one in a writable diagnostic workspace. No live native launch or resume succeeded; no host boundary claim or automatic native wiring is promoted. | accepted; amends ADR-029–031 | Records VM-only enforcement and honest live-attempt failures; defines account re-authentication, quota and writable per-run Codex state as the next gate before capability claims. |
 | ADR-016 | Support both A (auxiliary delegation) and B (direct invocation without auxiliary model for deterministic operations). | accepted | Complementary use cases; no silent fallback. |
 | ADR-017 | 7 owns mission state, policy, resource accounting and verification; the provider owns its native runtime. | accepted | Single authority for mission outcomes; provider output is an observation. |
 | ADR-018 | Integrate via ports and adapters, without mandatory fork or Python in the first-party core. | accepted | Preserve native hosts and allow alternative providers. A separately packaged upstream extension may be evaluated. |
@@ -86,7 +90,8 @@ consent flag; it does not establish a completed feature mission.
 - `docs/verification/P0.4-hardening.md`: adversarial-review hardening of the Claude adapter, event pump, identity and probe, with deterministic regression evidence and remaining limits.
 - `docs/verification/P0.4-integration.md`: P0.4 integration hardening evidence for payload/delivery policy, schema v4 durable observations and fake mission wiring, isolation/deadline/stdin requirements, resume conformance, Codex adapter and the unexecuted live smoke harness.
 - `docs/verification/P0.4-limits.md`: follow-up evidence for isolation probe diagnostics, gated non-default native mission wiring and opt-in local `--isolate`, with observed limits.
-- `docs/verification/P0.4-live-smoke-template.md`: fill-in template for a future owner-authorized live smoke; not evidence of live support.
+- `docs/verification/P0.4-vm-live-attempt.md`: disposable-VM validation of real `bwrap` filesystem-write confinement, real CLI probes, and owner-authorized live smoke attempts that failed before a successful turn (expired Claude login, Codex read-only `CODEX_HOME` and account usage limit).
+- `docs/verification/P0.4-live-smoke-template.md`: fill-in template for a future successful owner-authorized live smoke; not evidence of live support.
 - `.github/workflows/check.yml`: invokes the common `scripts/check.sh` entry point.
 - `docs/ai-usage/`: provenance and unverified risks.
 
@@ -101,10 +106,13 @@ payload/delivery limits, schema v4 observation persistence, fake-host mission
 wiring, fail-closed isolation/deadline/stdin handling, resume conformance,
 Claude Code and Codex adapters (stub-tested only), isolation diagnostics,
 opt-in local `--isolate` wrapping and explicit non-default gated native
-mission wiring, and an unexecuted opt-in live smoke harness. The next gated
-step is an owner-authorized live smoke on a host where the isolation boundary
-actually works, recorded with environment, cost and observed behavior in a
-new verification record; only evidence from that record could justify
+mission wiring. Real `bwrap` filesystem-write confinement was validated in a
+disposable VM, and owner-authorized live smoke attempts were executed there
+but failed before a successful turn (expired Claude login; Codex read-only
+`CODEX_HOME` and account usage limit). The next gated step is resolving those
+account and state-directory blockers and recording a successful owner-authorized
+live smoke with environment, cost and observed behavior in a new verification
+record; only evidence from that record could justify
 upgrading native capability claims or promoting the explicit opt-in native
 path to default/automatic wiring. P0.5 enforces policy and independent
 verification; P0.6 exercises the first mixed-mode mission. Retain the full

@@ -52,7 +52,7 @@ Both modes are intended to keep the engineer in control of important decisions a
 
 ## Development status
 
-**Early development — P0.4 integration hardened; live verification pending**
+**Early development — P0.4 integration hardened; real boundary validated in a disposable VM, live host verification pending**
 
 Currently implemented:
 
@@ -69,13 +69,15 @@ Currently implemented:
 Neither native adapter is verified against a live service: `mission run`
 reaches them only through explicit non-default `--native-opt-in` with a
 prompt, deadline and verified isolation boundary, and deterministic
-injected-host tests are the only evidence. The opt-in live smoke harness
-exists as a gated script and template but has not been authorized or run, and
-the required bubblewrap boundary could not be validated in this environment.
-Resume is stub-tested only; local workspaces remain file coordination rather
-than a sandbox, the optional isolation boundary does not isolate the network,
-and external capabilities and independent verification are not yet
-implemented.
+injected-host tests are the only successful-execution evidence. The opt-in
+live smoke harness was executed with owner authorization in a disposable VM,
+but both providers failed before a successful turn (expired Claude login;
+Codex usage limit and a read-only `CODEX_HOME` requirement), so no live
+success is claimed. Real bubblewrap filesystem-write confinement was validated
+in that disposable VM; host `bwrap` still fails to map uids and fails closed,
+and the boundary does not isolate the network. Resume is stub-tested only;
+local workspaces remain file coordination rather than a sandbox, and external
+capabilities and independent verification are not yet implemented.
 
 Follow the [engineering progress](docs/socle.md) and [verification records](docs/verification/) for details.
 

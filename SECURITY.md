@@ -12,13 +12,24 @@ real credentials or private data.
 
 ## Current boundaries (honest status)
 
-- No sandbox or OS isolation is implemented or claimed. Disposable Git copies
-  coordinate files for one run; they are not a security boundary.
-- No real Claude/Codex host adapter is connected. The fake host executes nothing.
+- Default workspaces and fake-host runs are disposable Git copies for file
+  coordination, not sandboxes. Optional `mission run --host local --isolate`
+  and the gated native adapters use a probed bubblewrap-style boundary. Real
+  `bwrap` filesystem-write confinement was validated only in a disposable VM;
+  on this host `bwrap` fails to map uids and paths fail closed. The boundary
+  leaves the host root readable, does not isolate the network and is not a
+  general sandbox or confidentiality boundary.
+- Claude Code and Codex adapters exist behind the explicit non-default
+  `mission run --native-opt-in` gate and local probes only. No successful live
+  native call has been verified. Owner-authorized live smoke attempts failed
+  on an expired Claude login, a Codex read-only `CODEX_HOME` failure and a
+  Codex account usage limit. Codex currently requires a writable `CODEX_HOME`
+  that the boundary does not provide.
 - Policy enforcement, approvals and independent verification are not
   implemented (P0.5). Missing enforcement must block, not degrade silently.
 - The CLI accepts no untrusted shell fragments and does not `eval` text, but it
-  is not hardened against a malicious local repository.
+  is not hardened against a malicious local repository. The opt-in live smoke
+  can contact providers and incur cost only with explicit opt-in variables.
 - Secrets must stay out of the repository, fixtures, logs, tests and AI prompts.
 
 ## Supported versions

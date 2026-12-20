@@ -6,7 +6,10 @@ paths. They do not prove a completed feature mission. `host probe --adapter
 claude` or `codex` runs the local CLI version check and a harmless isolation
 boundary probe; native hosts are wired into `mission run` only behind explicit
 `--native-opt-in` plus a verified isolation boundary, and no live native call
-has been verified in this environment.
+has succeeded in verification. Authorized live smoke attempts in a disposable
+VM failed before a successful turn (expired Claude login; Codex usage limit
+and a read-only `CODEX_HOME` requirement); see
+[`verification/P0.4-vm-live-attempt.md`](verification/P0.4-vm-live-attempt.md).
 
 ## Build and inspect
 
@@ -48,10 +51,12 @@ Native launches and resumes require a non-zero future deadline and a verified
 bubblewrap-style boundary (bubblewrap from `PATH` by default, or an explicit
 `IsolationPath`). The boundary mounts the root read-only, provides fresh
 `/proc`, `/dev` and `/tmp`, and bind-mounts only the workspace writable; it
-does not unshare the network. The `bwrap` boundary could not be validated in
-this environment (`bwrap: setting up uid map: Permission denied`), so real
-boundary enforcement is unverified even though fail-closed and stub-boundary
-behavior are tested.
+does not unshare the network. Real `bwrap` enforcement was validated only in a
+disposable VM (workspace writes allowed; `/etc`, host project writes and
+outside `/tmp` artifacts confined; root still readable; network namespace
+unchanged). On this host `bwrap` still fails (`bwrap: setting up uid map:
+Permission denied`), so host enforcement remains unvalidated and fails closed.
+See [`verification/P0.4-vm-live-attempt.md`](verification/P0.4-vm-live-attempt.md).
 
 The Claude Code and Codex adapters are library boundaries exercised by
 deterministic stub tests against the shared conformance suite. `host list`
@@ -64,11 +69,14 @@ deadline, a prompt via `--prompt` or `--prompt-file` (never argv, capped at
 probe of the isolation boundary before any workspace or state is created.
 Without `--native-opt-in` the command is a usage error (exit 2); when the probe
 reports launch unsupported it exits 4 with the probe detail. This gated path
-has deterministic injected-host tests only: it has not been run against a
-live Claude Code or Codex call. Resume remains a library API and is
+has deterministic injected-host tests only: no live mission launch has
+succeeded. Authorized ad-hoc live smoke attempts failed on the account or
+adapter-state checks noted below. Resume remains a library API and is
 stub-tested (`advisory`), with no live verification of CLI flags, stream
 schema, authentication, permission mode behavior or cost; `mission run` does
-not resume. Payloads are bounded by the host policy: by default native content
+not resume. Codex requires a writable `CODEX_HOME` and fails initialization
+under the current boundary when its home is read-only; Claude needs a valid
+login or token. Payloads are bounded by the host policy: by default native content
 fields are replaced recursively with `<key>_bytes` and `<key>_sha256`, strings
 longer than 4 KiB are digested, and payloads above 64 KiB are reduced to a
 `payload_omitted` summary with safe control fields. Raw content requires an
@@ -127,10 +135,11 @@ resolved boundary wraps the worker argv with a read-only host root, fresh
 `/proc`, `/dev` and `/tmp`, a writable bind of the workspace and a chdir to it;
 the wrapped argv is what the attempt records. A missing or failing boundary
 exits 4 and creates no workspace or state. This is filesystem-write
-confinement only: the host root remains readable, the network is not
-isolated, and real `bwrap` enforcement could not be validated in this
-environment (`bwrap: setting up uid map: Permission denied`). Without
-`--isolate`, local runs remain unchanged and are not a sandbox.
+confinement only: the host root remains readable and the network is not
+isolated. Real `bwrap` enforcement was validated only in the disposable VM;
+on this host `bwrap` still fails (`bwrap: setting up uid map: Permission
+denied`) and the command exits 4 without creating state. Without `--isolate`,
+local runs remain unchanged and are not a sandbox.
 
 ```bash
 ./var/bin/orch mission run --id M-LOCAL --source tests/fixtures/feature-repo \
@@ -228,10 +237,16 @@ the fake-host mission controller lives in `internal/cli/hostrun.go`.
 Opt-in live smoke is available through `scripts/live-smoke.sh` and is never
 run by `scripts/check.sh` or CI. It refuses unless `ORCH_LIVE_SMOKE=1`,
 `ORCH_LIVE_SMOKE_CONFIRM=YES`, an adapter, an authorized budget up to 10 USD
-and a bounded timeout are supplied explicitly. No live call has been
-authorized or executed. See
+and a bounded timeout are supplied explicitly. Launch and probe environments
+are allowlisted; proxy variables such as `HTTP_PROXY`, `HTTPS_PROXY`,
+`NO_PROXY` and their lower-case equivalents must be named in
+`ORCH_LIVE_SMOKE_ENV_KEYS` when provider access requires them. Owner-authorized
+attempts were executed in a disposable VM with a `0.50 USD` cap per adapter
+and failed before a successful turn; see
+[`verification/P0.4-vm-live-attempt.md`](verification/P0.4-vm-live-attempt.md).
+The fill-in template remains
 [`verification/P0.4-live-smoke-template.md`](verification/P0.4-live-smoke-template.md)
-for the required record.
+for a future successful record.
 
 The trusted Bash fixture is under `tests/fixtures/feature-repo`; its acceptance
 and regression scripts check the fixture feature, not orchestration. See
