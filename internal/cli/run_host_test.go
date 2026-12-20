@@ -249,6 +249,8 @@ func TestMissionRunNativeFlagRefusalsLeaveNoState(t *testing.T) {
 		{"fake with prompt", []string{"--host", "fake", "--prompt", "do work"}},
 		{"fake with prompt-file", []string{"--host", "fake", "--prompt-file", oversize}},
 		{"fake with native opt-in", []string{"--host", "fake", "--native-opt-in"}},
+		{"fake with isolate", []string{"--host", "fake", "--isolate"}},
+		{"native with isolate", []string{"--host", "claude", "--native-opt-in", "--prompt", "do work", "--timeout", "30s", "--isolate"}},
 		{"local with native opt-in", []string{"--native-opt-in", "--", "true"}},
 		{"local with prompt", []string{"--prompt", "do work", "--", "true"}},
 		{"local with assignment", []string{"--assignment", "A-1", "--", "true"}},

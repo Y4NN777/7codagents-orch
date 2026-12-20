@@ -35,6 +35,7 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 	prompt := fs.String("prompt", "", "prompt text for native hosts (visible in process list; prefer --prompt-file)")
 	promptFile := fs.String("prompt-file", "", "file containing the prompt for native hosts")
 	nativeOptIn := fs.Bool("native-opt-in", false, "explicitly authorize a real native host launch that may contact a provider and incur cost")
+	isolate := fs.Bool("isolate", false, "run a local worker inside a verified isolation boundary (ORCH_ISOLATION or bwrap)")
 	if err := fs.Parse(args); err != nil {
 		return nil, usagef("mission run: %v", err)
 	}
@@ -46,10 +47,11 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 		return nil, usagef("mission run: --timeout must not be negative")
 	}
 	var (
-		adapter    host.Host
-		canonical  = *hostName
-		native     bool
-		nativeText string
+		adapter       host.Host
+		canonical     = *hostName
+		native        bool
+		nativeText    string
+		localBoundary string
 	)
 	switch *hostName {
 	case "local":
@@ -59,9 +61,19 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 		if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
 			return nil, usagef("mission run requires a worker command after --")
 		}
+		if *isolate {
+			boundary, err := resolveLocalBoundary()
+			if err != nil {
+				return nil, err
+			}
+			localBoundary = boundary
+		}
 	case "fake":
 		if *prompt != "" || *promptFile != "" || *nativeOptIn {
 			return nil, usagef("mission run: --prompt, --prompt-file and --native-opt-in require a native host")
+		}
+		if *isolate {
+			return nil, usagef("mission run: --isolate requires --host local")
 		}
 		if *scenario == "" {
 			*scenario = "success"
@@ -92,7 +104,10 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 		if *scenario != "" {
 			return nil, usagef("mission run: --scenario requires --host fake")
 		}
-		if *nativeOptIn != true {
+		if *isolate {
+			return nil, usagef("mission run: --isolate requires --host local; native hosts always require isolation")
+		}
+		if !*nativeOptIn {
 			return nil, usagef("mission run: native hosts require explicit --native-opt-in (may contact a provider and incur cost)")
 		}
 		if len(argv) > 0 {
@@ -163,6 +178,11 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 
 		// Prepare the run metadata and stream files before opening the
 		// attempt, so a filesystem failure cannot leave the mission Running.
+		runArgv := argv
+		if localBoundary != "" {
+			runArgv = wrapLocalArgv(localBoundary, ws.Root, argv)
+		}
+
 		runDir := filepath.Join(ws.Root, ".orch")
 		stdoutPath := filepath.Join(runDir, "stdout.log")
 		stderrPath := filepath.Join(runDir, "stderr.log")
@@ -175,7 +195,7 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 			return nil, &codedError{code: ExitBlocked, kind: "worker_cancelled", err: errors.New("run cancelled before start")}
 		}
 
-		m, attempt, _, err := st.BeginRun(ctx, *id, current.Revision, ws.Root, argv, time.Now())
+		m, attempt, _, err := st.BeginRun(ctx, *id, current.Revision, ws.Root, runArgv, time.Now())
 		if err != nil {
 			// The attempt was never opened; do not leave a fresh workspace
 			// behind for a run that does not exist in the journal.
@@ -184,7 +204,7 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 		}
 
 		spec := execution.Spec{
-			Argv:       argv,
+			Argv:       runArgv,
 			Dir:        ws.Root,
 			StdoutPath: stdoutPath,
 			StderrPath: stderrPath,
