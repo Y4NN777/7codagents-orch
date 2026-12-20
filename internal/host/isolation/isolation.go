@@ -85,11 +85,15 @@ func probe(boundary string, probeEnv []string) error {
 // path and the command starts there. Everything else is mounted read-only and
 // a fresh /proc, /dev and /tmp are provided.
 func Args(workspace string, argv ...string) []string {
-	args := []string{"--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--ro-bind", "/", "/"}
+	// Order matters: the fresh /tmp must be mounted before binding the
+	// workspace, otherwise a workspace under /tmp would be hidden by the
+	// later tmpfs mount.
+	args := []string{"--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--ro-bind", "/", "/",
+		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"}
 	if workspace != "" {
 		workspace = filepath.Clean(workspace)
 		args = append(args, "--bind", workspace, workspace, "--chdir", workspace)
 	}
-	args = append(args, "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--")
+	args = append(args, "--")
 	return append(args, argv...)
 }

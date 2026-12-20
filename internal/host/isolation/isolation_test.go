@@ -41,8 +41,8 @@ func TestArgsWrapWorkspaceAndCommand(t *testing.T) {
 	got := Args("/tmp/ws/../ws/", "/usr/bin/true", "--flag")
 	want := []string{
 		"--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts",
-		"--ro-bind", "/", "/", "--bind", "/tmp/ws", "/tmp/ws", "--chdir", "/tmp/ws",
-		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--", "/usr/bin/true", "--flag",
+		"--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+		"--bind", "/tmp/ws", "/tmp/ws", "--chdir", "/tmp/ws", "--", "/usr/bin/true", "--flag",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Args = %q, want %q", got, want)

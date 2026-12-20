@@ -383,8 +383,8 @@ func TestSuccessNormalizationAndBoundary(t *testing.T) {
 	gotArgs := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 	wantArgs := []string{
 		"--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--ro-bind", "/", "/",
-		"--bind", workspace, workspace, "--chdir", workspace,
-		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--",
+		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+		"--bind", workspace, workspace, "--chdir", workspace, "--",
 		os.Args[0], "exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check", "-",
 	}
 	if !reflect.DeepEqual(gotArgs, wantArgs) {
