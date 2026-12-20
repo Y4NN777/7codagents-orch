@@ -1,7 +1,11 @@
 // Package claude adapts the Claude Code CLI to the host port. It invokes the
 // CLI in non-interactive stream-json mode, parses its JSONL output into
-// normalized events and supervises the child process group. It is not a
-// sandbox: the CLI runs with the invoking user's filesystem and network access.
+// normalized events and supervises the child process group. Native launches
+// require a non-zero future deadline and are wrapped in a bubblewrap-style
+// isolation boundary that is probed by execution before every Start; if the
+// boundary cannot run, Start fails closed with host.ErrIsolationUnavailable.
+// The adapter itself does not claim stronger isolation than that boundary
+// provides (network access and credential exposure are boundary policy).
 package claude
 
 import (
@@ -51,6 +55,11 @@ type Options struct {
 	// ProbeEnv holds extra environment entries for `--version` only. It is
 	// separate from Env so launch credentials are not exposed to a probe.
 	ProbeEnv []string
+	// IsolationPath selects the isolation boundary launcher used for native
+	// launches. Empty means bubblewrap ("bwrap") from PATH. Starts fail closed
+	// with host.ErrIsolationUnavailable when the boundary is missing or its
+	// unprivileged probe fails.
+	IsolationPath string
 	// PermissionMode is passed to --permission-mode. Allowed values are
 	// "default", "acceptEdits" and "plan"; bypass modes are refused.
 	PermissionMode string
@@ -74,15 +83,16 @@ type completedRun struct {
 
 // Host is a Claude Code adapter. It may be used concurrently.
 type Host struct {
-	path      string
-	mode      string
-	grace     time.Duration
-	clock     func() time.Time
-	env       []string
-	probeEnv  []string
-	payload   host.PayloadPolicy
-	delivery  host.DeliveryPolicy
-	configErr error
+	path          string
+	mode          string
+	grace         time.Duration
+	clock         func() time.Time
+	env           []string
+	probeEnv      []string
+	isolationPath string
+	payload       host.PayloadPolicy
+	delivery      host.DeliveryPolicy
+	configErr     error
 
 	mu             sync.Mutex
 	runSeq         int
@@ -96,12 +106,13 @@ type Host struct {
 // falls back to another mode.
 func New(opts Options) *Host {
 	h := &Host{
-		path:      opts.Path,
-		mode:      opts.PermissionMode,
-		grace:     opts.Grace,
-		clock:     opts.Clock,
-		runs:      make(map[string]*run),
-		completed: make(map[string]completedRun),
+		path:          opts.Path,
+		mode:          opts.PermissionMode,
+		grace:         opts.Grace,
+		clock:         opts.Clock,
+		isolationPath: opts.IsolationPath,
+		runs:          make(map[string]*run),
+		completed:     make(map[string]completedRun),
 	}
 	if h.path == "" {
 		h.path = "claude"
@@ -131,6 +142,9 @@ func New(opts Options) *Host {
 	}
 	if err := opts.Delivery.Validate(); err != nil && h.configErr == nil {
 		h.configErr = err
+	}
+	if err := validIsolationPath(opts.IsolationPath); err != nil && h.configErr == nil {
+		h.configErr = fmt.Errorf("%w: isolation path: %v", host.ErrInvalidSpec, err)
 	}
 	h.payload = opts.Payload.Normalize()
 	h.delivery = opts.Delivery.Normalize()
@@ -217,6 +231,11 @@ func (h *Host) Probe() host.Capabilities {
 		return caps
 	}
 	caps.Version = version
+	if _, err := h.isolationBoundary(); err != nil {
+		// Report the CLI version but do not claim launch, stream or stop
+		// support when native execution cannot cross a verified boundary.
+		return caps
+	}
 	caps.Launch = host.Advisory
 	caps.EventStream = host.Advisory
 	caps.Stop = host.Enforced
@@ -248,6 +267,12 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 	if len(spec.Argv) > 0 || spec.Scenario != "" {
 		return host.RunHandle{}, nil, fmt.Errorf("%w: native Claude runs accept neither argv nor a fake scenario", host.ErrInvalidSpec)
 	}
+	if spec.Deadline.IsZero() {
+		return host.RunHandle{}, nil, fmt.Errorf("%w: native launch requires a non-zero deadline", host.ErrInvalidSpec)
+	}
+	if !spec.Deadline.After(time.Now()) {
+		return host.RunHandle{}, nil, fmt.Errorf("%w: deadline %s has already passed", host.ErrInvalidSpec, spec.Deadline.UTC().Format(time.RFC3339Nano))
+	}
 	if spec.Attempt < 0 {
 		return host.RunHandle{}, nil, fmt.Errorf("%w: attempt must be positive", host.ErrInvalidSpec)
 	}
@@ -263,21 +288,36 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 		return host.RunHandle{}, nil, fmt.Errorf("%w: workspace %q is not a directory", host.ErrInvalidSpec, spec.Workspace)
 	}
 
+	boundary, err := h.isolationBoundary()
+	if err != nil {
+		return host.RunHandle{}, nil, err
+	}
+
 	argv := []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", h.mode}
-	cmd := exec.Command(h.path, argv...)
+	wrapped := append([]string{h.path}, argv...)
+	cmd := exec.Command(boundary, isolationArgs(workspace, wrapped...)...)
 	cmd.Dir = workspace
 	cmd.Env = h.env
-	cmd.Stdin = strings.NewReader(spec.Prompt)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
-	// Use explicit pipes so reading the final stream lines never races
-	// cmd.Wait closing the descriptors.
+	// Explicit pipes avoid races with cmd.Wait closing descriptors. Stdin is
+	// an *os.File so cmd.Wait never waits for a stdin-copy goroutine; the
+	// writer is unblocked by closing stdinW when the run ends.
+	stdinR, stdinW, err := os.Pipe()
+	if err != nil {
+		return host.RunHandle{}, nil, fmt.Errorf("claude: stdin pipe: %w", err)
+	}
+	cmd.Stdin = stdinR
 	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
+		_ = stdinR.Close()
+		_ = stdinW.Close()
 		return host.RunHandle{}, nil, fmt.Errorf("claude: stdout pipe: %w", err)
 	}
 	stderrR, stderrW, err := os.Pipe()
 	if err != nil {
+		_ = stdinR.Close()
+		_ = stdinW.Close()
 		stdoutR.Close()
 		stdoutW.Close()
 		return host.RunHandle{}, nil, fmt.Errorf("claude: stderr pipe: %w", err)
@@ -294,12 +334,12 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 	if runID != "" {
 		if _, active := h.runs[runID]; active {
 			h.mu.Unlock()
-			closePipes(stdoutR, stdoutW, stderrR, stderrW)
+			closePipes(stdinR, stdinW, stdoutR, stdoutW, stderrR, stderrW)
 			return host.RunHandle{}, nil, fmt.Errorf("%w: duplicate run id %q", host.ErrInvalidSpec, runID)
 		}
 		if _, done := h.completed[runID]; done {
 			h.mu.Unlock()
-			closePipes(stdoutR, stdoutW, stderrR, stderrW)
+			closePipes(stdinR, stdinW, stdoutR, stdoutW, stderrR, stderrW)
 			return host.RunHandle{}, nil, fmt.Errorf("%w: duplicate run id %q", host.ErrInvalidSpec, runID)
 		}
 	} else {
@@ -317,17 +357,34 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 	}
 	if err := cmd.Start(); err != nil {
 		h.mu.Unlock()
-		closePipes(stdoutR, stdoutW, stderrR, stderrW)
+		closePipes(stdinR, stdinW, stdoutR, stdoutW, stderrR, stderrW)
 		return host.RunHandle{}, nil, fmt.Errorf("claude: start: %w", err)
 	}
+	_ = stdinR.Close()
 	stdoutW.Close()
 	stderrW.Close()
-	handle := host.RunHandle{RunID: runID, Attempt: attempt, Host: HostName}
+	identity, err := processIdentity(cmd.Process.Pid)
+	if err != nil {
+		h.mu.Unlock()
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		closePipes(stdinW, stdoutR, stderrR)
+		return host.RunHandle{}, nil, err
+	}
+	handle := host.RunHandle{
+		RunID:           runID,
+		Attempt:         attempt,
+		Host:            HostName,
+		PID:             cmd.Process.Pid,
+		ProcessIdentity: identity,
+	}
 	r := &run{
 		h:            h,
 		handle:       handle,
 		pid:          cmd.Process.Pid,
 		cmd:          cmd,
+		stdinW:       stdinW,
 		missionID:    spec.MissionID,
 		assignmentID: spec.AssignmentID,
 		work:         workspace,
@@ -341,10 +398,16 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 	h.mu.Unlock()
 
 	go r.pump()
+	go func() {
+		_, _ = io.WriteString(stdinW, spec.Prompt)
+		r.closeStdin()
+	}()
 	r.emit(host.EventRunStarted, map[string]any{
-		"assignment_id": spec.AssignmentID,
-		"workspace":     workspace,
-		"argv":          argv,
+		"assignment_id":    spec.AssignmentID,
+		"workspace":        workspace,
+		"argv":             argv,
+		"pid":              cmd.Process.Pid,
+		"process_identity": identity,
 	})
 	go r.supervise(stdoutR, stderrR)
 	return handle, r.events, nil
@@ -406,6 +469,8 @@ type run struct {
 	handle       host.RunHandle
 	pid          int
 	cmd          *exec.Cmd
+	stdinW       *os.File
+	stdinOnce    sync.Once
 	missionID    string
 	assignmentID string
 	work         string
@@ -802,6 +867,9 @@ loop:
 	if timer != nil {
 		timer.Stop()
 	}
+	// Closing the write end unblocks a prompt writer whose pipe read end is
+	// still held by an escaped descendant after the direct child exited.
+	r.closeStdin()
 	// Join stream readers before emitting the terminal event so it stays last.
 	select {
 	case <-readDone:
@@ -848,6 +916,14 @@ loop:
 	r.closeQueue()
 	r.h.markCompleted(r)
 	close(r.done)
+}
+
+func (r *run) closeStdin() {
+	r.stdinOnce.Do(func() {
+		if r.stdinW != nil {
+			_ = r.stdinW.Close()
+		}
+	})
 }
 
 func (r *run) terminate(waitCh <-chan error) (waitErr error, reapErr error) {

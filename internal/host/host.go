@@ -53,6 +53,9 @@ var (
 	ErrUnsupported = errors.New("host: unsupported capability")
 	// ErrInvalidSpec is returned for a launch/resume spec that cannot be honored.
 	ErrInvalidSpec = errors.New("host: invalid spec")
+	// ErrIsolationUnavailable is returned when a native host cannot launch
+	// inside a verified isolation boundary. Adapters must fail closed.
+	ErrIsolationUnavailable = errors.New("host: isolation boundary unavailable")
 	// ErrUnknownRun is returned when a handle does not belong to this adapter.
 	ErrUnknownRun = errors.New("host: unknown run")
 )
@@ -91,12 +94,16 @@ type ResumeSpec struct {
 	Deadline time.Time
 }
 
-// RunHandle identifies one durable execution attempt.
+// RunHandle identifies one durable execution attempt. PID and
+// ProcessIdentity are populated by local process adapters when available so
+// the controller can persist them for crash reconciliation.
 type RunHandle struct {
 	RunID           string `json:"run_id"`
 	Attempt         int    `json:"attempt"`
 	Host            string `json:"host"`
 	NativeSessionID string `json:"native_session_id,omitempty"`
+	PID             int    `json:"pid,omitempty"`
+	ProcessIdentity string `json:"process_identity,omitempty"`
 }
 
 // Event is a normalized execution observation. Sequence is assigned by the

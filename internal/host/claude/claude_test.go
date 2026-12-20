@@ -75,6 +75,25 @@ func runStub() int {
 		fmt.Fprintf(os.Stderr, "stub: unexpected argv %q\n", args)
 		return 2
 	}
+	scenario := os.Getenv("ORCH_CLAUDE_STUB_SCENARIO")
+	if scenario == "stdin-descendant" {
+		child := exec.Command(os.Args[0], "stdin-child")
+		child.Env = append(os.Environ(), "ORCH_CLAUDE_STUB=1", "ORCH_CLAUDE_STUB_ROLE=child")
+		child.Stdin = os.Stdin
+		if err := child.Start(); err != nil {
+			fmt.Fprintf(os.Stderr, "stub: start stdin child: %v\n", err)
+			return 2
+		}
+		if pidfile := os.Getenv("ORCH_CLAUDE_STUB_PIDFILE"); pidfile != "" {
+			if err := os.WriteFile(pidfile, []byte(strconv.Itoa(child.Process.Pid)), 0o600); err != nil {
+				fmt.Fprintf(os.Stderr, "stub: write pidfile: %v\n", err)
+				return 2
+			}
+		}
+		fmt.Println(`{"type":"system","subtype":"init","session_id":"sess-stub-1","model":"claude-stub","cwd":"/work"}`)
+		fmt.Println(resultSuccessLine)
+		return 0
+	}
 	prompt, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "stub: read prompt: %v\n", err)
@@ -85,7 +104,7 @@ func runStub() int {
 		return 2
 	}
 	initLine := `{"type":"system","subtype":"init","session_id":"sess-stub-1","model":"claude-stub","cwd":"/work"}`
-	switch os.Getenv("ORCH_CLAUDE_STUB_SCENARIO") {
+	switch scenario {
 	case "success":
 		fmt.Println(initLine)
 		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"text","text":"hello from stub"}]}}`)
@@ -189,6 +208,37 @@ func signalIgnoreTerm() {
 	signal.Ignore(syscall.SIGTERM)
 }
 
+// stubIsolation writes a deterministic stand-in boundary launcher. It records
+// its arguments when ORCH_BOUNDARY_LOG is set, then execs the command after
+// the "--" separator. It is never a real sandbox.
+func stubIsolation(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "stub-boundary")
+	script := `#!/bin/sh
+if [ -n "$ORCH_BOUNDARY_LOG" ]; then
+  : > "$ORCH_BOUNDARY_LOG"
+  for arg in "$@"; do printf '%s\n' "$arg" >> "$ORCH_BOUNDARY_LOG"; done
+fi
+while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done
+shift
+[ "$#" -gt 0 ] || exit 2
+exec "$@"
+`
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func failingIsolation(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "failing-boundary")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func stubHost(t *testing.T, scenario string, extraEnv ...string) *claude.Host {
 	t.Helper()
 	env := []string{
@@ -199,11 +249,12 @@ func stubHost(t *testing.T, scenario string, extraEnv ...string) *claude.Host {
 	env = append(env, extraEnv...)
 	fixed := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	return claude.New(claude.Options{
-		Path:     os.Args[0],
-		Env:      env,
-		ProbeEnv: []string{"ORCH_CLAUDE_STUB=1"},
-		Grace:    100 * time.Millisecond,
-		Clock:    func() time.Time { return fixed },
+		Path:          os.Args[0],
+		Env:           env,
+		ProbeEnv:      []string{"ORCH_CLAUDE_STUB=1"},
+		IsolationPath: stubIsolation(t),
+		Grace:         100 * time.Millisecond,
+		Clock:         func() time.Time { return fixed },
 		// Normalization assertions inspect raw content; default-policy tests
 		// build their own host without this opt-in.
 		Payload: host.PayloadPolicy{Content: host.ContentRaw},
@@ -219,12 +270,13 @@ func policyHost(t *testing.T, policy host.PayloadPolicy, delivery host.DeliveryP
 	}
 	env = append(env, extraEnv...)
 	return claude.New(claude.Options{
-		Path:     os.Args[0],
-		Env:      env,
-		ProbeEnv: []string{"ORCH_CLAUDE_STUB=1"},
-		Grace:    100 * time.Millisecond,
-		Payload:  policy,
-		Delivery: delivery,
+		Path:          os.Args[0],
+		Env:           env,
+		ProbeEnv:      []string{"ORCH_CLAUDE_STUB=1"},
+		IsolationPath: stubIsolation(t),
+		Grace:         100 * time.Millisecond,
+		Payload:       policy,
+		Delivery:      delivery,
 	})
 }
 
@@ -235,6 +287,7 @@ func stubSpec(t *testing.T) host.LaunchSpec {
 		MissionID:    "M-001",
 		Workspace:    t.TempDir(),
 		Prompt:       stubPrompt,
+		Deadline:     time.Now().Add(time.Minute),
 	}
 }
 
@@ -297,6 +350,8 @@ func TestStartRejectsInvalidSpecs(t *testing.T) {
 		"argv supplied":      func(s *host.LaunchSpec) { s.Argv = []string{"sh", "-c", "true"} },
 		"scenario supplied":  func(s *host.LaunchSpec) { s.Scenario = "success" },
 		"missing workspace":  func(s *host.LaunchSpec) { s.Workspace = "" },
+		"missing deadline":   func(s *host.LaunchSpec) { s.Deadline = time.Time{} },
+		"past deadline":      func(s *host.LaunchSpec) { s.Deadline = time.Now().Add(-time.Second) },
 	}
 	file := filepath.Join(t.TempDir(), "not-a-dir")
 	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
@@ -316,6 +371,117 @@ func TestStartRejectsInvalidSpecs(t *testing.T) {
 				t.Fatalf("handle=%+v stream=%v", handle, stream)
 			}
 		})
+	}
+}
+
+func TestIsolationBoundaryIsRequiredAndFailsClosed(t *testing.T) {
+	for name, boundary := range map[string]string{
+		"missing": filepath.Join(t.TempDir(), "no-such-boundary"),
+		"failing": failingIsolation(t),
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := claude.New(claude.Options{
+				Path:          os.Args[0],
+				Env:           []string{"ORCH_CLAUDE_STUB=1", "ORCH_CLAUDE_STUB_SCENARIO=success"},
+				ProbeEnv:      []string{"ORCH_CLAUDE_STUB=1"},
+				IsolationPath: boundary,
+				Grace:         100 * time.Millisecond,
+			})
+			caps := h.Probe()
+			if caps.Version != "2.1.334 (Claude Code)" || caps.Launch != host.Unsupported ||
+				caps.EventStream != host.Unsupported || caps.Stop != host.Unsupported || caps.Resume != host.Unsupported {
+				t.Fatalf("probe with unavailable boundary = %+v", caps)
+			}
+			handle, stream, err := h.Start(stubSpec(t))
+			if !errors.Is(err, host.ErrIsolationUnavailable) {
+				t.Fatalf("Start error = %v, want ErrIsolationUnavailable", err)
+			}
+			if handle != (host.RunHandle{}) || stream != nil {
+				t.Fatalf("Start returned handle=%+v stream=%v", handle, stream)
+			}
+		})
+	}
+}
+
+func TestIsolationBoundaryWrapsLaunchAndWorkspace(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "boundary.args")
+	h := stubHost(t, "success", "ORCH_BOUNDARY_LOG="+log)
+	spec := stubSpec(t)
+	handle, stream, err := h.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := hosttest.Collect(t, stream)
+	if last := events[len(events)-1]; last.Type != host.EventRunTerminated || last.Payload["outcome"] != host.OutcomeExited {
+		t.Fatalf("last event = %+v", last)
+	}
+	workspace, err := filepath.Abs(spec.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotArgs := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	wantArgs := []string{
+		"--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--ro-bind", "/", "/",
+		"--bind", workspace, workspace, "--chdir", workspace,
+		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--",
+		os.Args[0], "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "default",
+	}
+	if !reflect.DeepEqual(gotArgs, wantArgs) {
+		t.Fatalf("boundary argv = %q, want %q", gotArgs, wantArgs)
+	}
+	if handle.PID <= 0 || handle.ProcessIdentity == "" || !strings.Contains(handle.ProcessIdentity, ":") {
+		t.Fatalf("handle process identity = %+v", handle)
+	}
+	if started := events[0]; started.Payload["pid"] != handle.PID || started.Payload["process_identity"] != handle.ProcessIdentity {
+		t.Fatalf("run.started identity = %+v", started)
+	}
+}
+
+func TestStdinWriterUnblockedWhenDescendantHoldsPipe(t *testing.T) {
+	pidfile := filepath.Join(t.TempDir(), "stdin-child.pid")
+	h := stubHost(t, "stdin-descendant", "ORCH_CLAUDE_STUB_PIDFILE="+pidfile)
+	spec := stubSpec(t)
+	// Larger than the pipe buffer so the stdin writer blocks while the child
+	// that inherited the read end keeps it open after its parent exits.
+	spec.Prompt = strings.Repeat("p", 512*1024)
+	start := time.Now()
+	handle, stream, err := h.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := hosttest.Collect(t, stream)
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("run with stdin-holding descendant took %v", elapsed)
+	}
+	if len(events) == 0 {
+		t.Fatal("no events")
+	}
+	last := events[len(events)-1]
+	if last.Type != host.EventRunTerminated || last.Payload["outcome"] != host.OutcomeExited {
+		t.Fatalf("last event = %+v", last)
+	}
+	if err := h.Stop(handle); err != nil {
+		t.Fatalf("Stop completed run error = %v", err)
+	}
+	data, err := os.ReadFile(pidfile)
+	if err != nil {
+		t.Fatalf("read descendant pidfile: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for processAliveOrZombie(pid) {
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Fatalf("descendant %d survived run cleanup", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -544,9 +710,10 @@ func TestDeadlineTerminatesRun(t *testing.T) {
 
 func TestProbeDoesNotReceiveLaunchEnv(t *testing.T) {
 	h := claude.New(claude.Options{
-		Path:     os.Args[0],
-		Env:      []string{"ORCH_CLAUDE_STUB=1", "ORCH_CLAUDE_STUB_PROBE_LEAK=topsecret"},
-		ProbeEnv: []string{"ORCH_CLAUDE_STUB=1"},
+		Path:          os.Args[0],
+		Env:           []string{"ORCH_CLAUDE_STUB=1", "ORCH_CLAUDE_STUB_PROBE_LEAK=topsecret"},
+		ProbeEnv:      []string{"ORCH_CLAUDE_STUB=1"},
+		IsolationPath: stubIsolation(t),
 	})
 	caps := h.Probe()
 	if caps.Version != "2.1.334 (Claude Code)" {
@@ -572,7 +739,8 @@ func TestInvalidEnvConfigurationIsRefused(t *testing.T) {
 func TestProbeTimeoutIsBoundedWithPipeHoldingDescendant(t *testing.T) {
 	pidfile := filepath.Join(t.TempDir(), "probe-child.pid")
 	h := claude.New(claude.Options{
-		Path: os.Args[0],
+		Path:          os.Args[0],
+		IsolationPath: stubIsolation(t),
 		ProbeEnv: []string{
 			"ORCH_CLAUDE_STUB=1",
 			"ORCH_CLAUDE_STUB_PROBE_DESCENDANT=1",
@@ -770,7 +938,8 @@ func TestControllerSuppliedIdentityAndActiveStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if handle != (host.RunHandle{RunID: "run-durable-001", Attempt: 2, Host: claude.HostName}) {
+	if handle.RunID != "run-durable-001" || handle.Attempt != 2 || handle.Host != claude.HostName ||
+		handle.PID <= 0 || handle.ProcessIdentity == "" {
 		t.Fatalf("handle = %+v", handle)
 	}
 	if first := <-stream; first.Type != host.EventRunStarted || first.RunID != "run-durable-001" || first.Attempt != 2 {
