@@ -10,6 +10,11 @@ has succeeded in verification. Authorized live smoke attempts in a disposable
 VM failed before a successful turn (expired Claude login; Codex usage limit
 and a read-only `CODEX_HOME` requirement); see
 [`verification/P0.4-vm-live-attempt.md`](verification/P0.4-vm-live-attempt.md).
+A follow-up adds a disposable writable per-run Codex home, a free live
+preflight (`scripts/live-smoke.sh --check`) and an opt-in reproducible
+isolation check (`scripts/verify-isolation.sh`), recorded in
+[`verification/P0.4-isolation-verification.md`](verification/P0.4-isolation-verification.md).
+No live provider call succeeded or was added to checks.
 
 ## Build and inspect
 
@@ -50,13 +55,27 @@ or delivery policies are configuration errors and report unsupported controls.
 Native launches and resumes require a non-zero future deadline and a verified
 bubblewrap-style boundary (bubblewrap from `PATH` by default, or an explicit
 `IsolationPath`). The boundary mounts the root read-only, provides fresh
-`/proc`, `/dev` and `/tmp`, and bind-mounts only the workspace writable; it
-does not unshare the network. Real `bwrap` enforcement was validated only in a
-disposable VM (workspace writes allowed; `/etc`, host project writes and
-outside `/tmp` artifacts confined; root still readable; network namespace
-unchanged). On this host `bwrap` still fails (`bwrap: setting up uid map:
-Permission denied`), so host enforcement remains unvalidated and fails closed.
-See [`verification/P0.4-vm-live-attempt.md`](verification/P0.4-vm-live-attempt.md).
+`/proc`, `/dev` and `/tmp`, and bind-mounts the workspace writable; it does
+not unshare the network. The Codex adapter additionally requires a disposable
+per-run state directory, described below; it is bind-mounted writable next to
+the workspace. Real `bwrap` enforcement was validated only in a disposable VM
+(workspace writes allowed; `/etc`, host project writes and outside `/tmp`
+artifacts confined; root still readable; network namespace unchanged). On
+this host `bwrap` still fails (`bwrap: setting up uid map: Permission
+denied`), so host enforcement remains unvalidated and fails closed. See
+[`verification/P0.4-vm-live-attempt.md`](verification/P0.4-vm-live-attempt.md).
+
+Where the boundary works (such as that VM), `ORCH_VERIFY_ISOLATION=1
+./scripts/verify-isolation.sh` reproducibly checks the local `--isolate` path:
+it builds `orch`, runs a temporary mission with local worker probes, and
+reports workspace read/write success, denied `/etc` and host-project writes,
+an invisible host `/tmp` marker, a writable boundary `/tmp`, readable host
+root, unchanged network namespace, changed PID namespace, recorded wrapped
+argv with the resolved launcher and workspace bind, and absent escape
+artifacts. It is opt-in, never run by `scripts/check.sh` or CI, makes no
+provider call, and fails closed when the boundary is unavailable. Optional
+local `host probe` results for Claude and Codex are printed; `advisory`
+controls remain unverified live behavior.
 
 The Claude Code and Codex adapters are library boundaries exercised by
 deterministic stub tests against the shared conformance suite. `host list`
@@ -74,9 +93,20 @@ succeeded. Authorized ad-hoc live smoke attempts failed on the account or
 adapter-state checks noted below. Resume remains a library API and is
 stub-tested (`advisory`), with no live verification of CLI flags, stream
 schema, authentication, permission mode behavior or cost; `mission run` does
-not resume. Codex requires a writable `CODEX_HOME` and fails initialization
-under the current boundary when its home is read-only; Claude needs a valid
-login or token. Payloads are bounded by the host policy: by default native content
+not resume. Claude needs a valid login or token. Codex requires a writable
+`CODEX_HOME`: each Codex launch or resume copies the configured state source
+(`ORCH_CODEX_HOME` for the CLI, otherwise an existing `~/.codex`; explicit
+missing paths fail configuration) into a fresh mode-0700 disposable directory
+under `ORCH_CODEX_STATE_ROOT` or the temp directory, binds it writable as both
+`HOME` and `CODEX_HOME` alongside the workspace, and removes it after the run
+is reaped (or after a failed start). Only regular files and directories are
+copied; symlinks and special files are skipped, individual files above 1 MiB
+and content beyond 8 MiB total are skipped, and the source tree is never
+modified. State is not retained between runs, so native resume that depends
+on local Codex rollout state is unverified and not guaranteed. The disposable
+path is validated through resolved symlinks and rejected if it would overlap
+the workspace or resolve to the filesystem root. Payloads are bounded by the
+host policy: by default native content
 fields are replaced recursively with `<key>_bytes` and `<key>_sha256`, strings
 longer than 4 KiB are digested, and payloads above 64 KiB are reduced to a
 `payload_omitted` summary with safe control fields. Raw content requires an
@@ -237,16 +267,31 @@ the fake-host mission controller lives in `internal/cli/hostrun.go`.
 Opt-in live smoke is available through `scripts/live-smoke.sh` and is never
 run by `scripts/check.sh` or CI. It refuses unless `ORCH_LIVE_SMOKE=1`,
 `ORCH_LIVE_SMOKE_CONFIRM=YES`, an adapter, an authorized budget up to 10 USD
-and a bounded timeout are supplied explicitly. Launch and probe environments
+and a bounded timeout are supplied explicitly. Before any paid launch,
+`./scripts/live-smoke.sh --check` performs free local preflight only (CLI
+probe, boundary verification and, for Codex, disposable state readiness) and
+needs no opt-in or budget; it makes no provider call and does not validate
+provider authentication or live compatibility. Launch and probe environments
 are allowlisted; proxy variables such as `HTTP_PROXY`, `HTTPS_PROXY`,
 `NO_PROXY` and their lower-case equivalents must be named in
-`ORCH_LIVE_SMOKE_ENV_KEYS` when provider access requires them. Owner-authorized
-attempts were executed in a disposable VM with a `0.50 USD` cap per adapter
-and failed before a successful turn; see
+`ORCH_LIVE_SMOKE_ENV_KEYS` when provider access requires them. If proxy URL
+variables are present but any proxy variable is missing from that allowlist,
+both `--check` and the paid path refuse before probe or launch. Live logs
+retain only allowlisted key names (never values) and numeric usage counters
+with plain key names. For the live Codex test only,
+`ORCH_LIVE_SMOKE_CODEX_HOME` (fallback `CODEX_HOME`, then an existing
+`~/.codex`) chooses the state source and `ORCH_LIVE_SMOKE_CODEX_STATE_ROOT`
+overrides the disposable parent directory.
+Owner-authorized attempts were executed in a disposable VM with a `0.50 USD`
+cap per adapter and failed before a successful turn; see
 [`verification/P0.4-vm-live-attempt.md`](verification/P0.4-vm-live-attempt.md).
+Follow-up free checks were observed in that VM with temporary fake Codex
+state, and the host check fails closed on `bwrap`; no live call was made. See
+[`verification/P0.4-isolation-verification.md`](verification/P0.4-isolation-verification.md).
 The fill-in template remains
 [`verification/P0.4-live-smoke-template.md`](verification/P0.4-live-smoke-template.md)
-for a future successful record.
+for a future successful record and includes instructions for running the
+Claude smoke on a machine with a working boundary.
 
 The trusted Bash fixture is under `tests/fixtures/feature-repo`; its acceptance
 and regression scripts check the fixture feature, not orchestration. See

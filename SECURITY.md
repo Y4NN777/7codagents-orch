@@ -23,14 +23,29 @@ real credentials or private data.
   `mission run --native-opt-in` gate and local probes only. No successful live
   native call has been verified. Owner-authorized live smoke attempts failed
   on an expired Claude login, a Codex read-only `CODEX_HOME` failure and a
-  Codex account usage limit. Codex currently requires a writable `CODEX_HOME`
-  that the boundary does not provide.
+  Codex account usage limit. Each Codex run now copies a configured state
+  source (`ORCH_CODEX_HOME` or an existing `~/.codex`) into a fresh mode-0700
+  disposable directory outside the workspace, binds it writable as `HOME` and
+  `CODEX_HOME` for that run, and removes it after success, failure or start
+  failure. Symlinks and special files are skipped, copies are size-bounded,
+  the source is not modified and credentials are not persisted in the
+  workspace. The copy still exists in the temporary state directory during
+  the run, and because the boundary leaves the host root readable it is not a
+  confidentiality boundary. State is not retained across runs, so native
+  Codex resume that depends on local state remains unverified.
 - Policy enforcement, approvals and independent verification are not
   implemented (P0.5). Missing enforcement must block, not degrade silently.
 - The CLI accepts no untrusted shell fragments and does not `eval` text, but it
   is not hardened against a malicious local repository. The opt-in live smoke
-  can contact providers and incur cost only with explicit opt-in variables.
+  can contact providers and incur cost only with explicit opt-in variables;
+  its free `--check` preflight, local isolation verification script and
+  `scripts/check.sh` make no provider call. Proxy variables present in the
+  environment must be explicitly allowlisted for the live child or the
+  harness refuses before launching. Live logs keep only allowlisted key names
+  and numeric usage counters, never values or raw provider output.
 - Secrets must stay out of the repository, fixtures, logs, tests and AI prompts.
+  Do not place credentials in the workspace; copied Codex state is disposable
+  and removed, and temporary homes used for live attempts must be cleaned up.
 
 ## Supported versions
 

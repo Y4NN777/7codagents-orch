@@ -242,9 +242,17 @@ worker in the same probed filesystem boundary and records the wrapped argv;
 it is filesystem-write confinement only, leaves the host root readable and
 does not isolate the network. Authorized live smoke attempts in that VM failed
 before a successful turn (expired Claude login; Codex usage limit and a
-read-only `CODEX_HOME` requirement). No live native launch has succeeded, and
-Codex still needs a writable state directory under the boundary. See
-ADR-025–032 and the P0.4 verification records.
+read-only `CODEX_HOME` requirement). Codex launches now copy a configured
+state source into a fresh mode-0700 disposable state directory outside the
+workspace, bind it writable into the same boundary as `HOME`/`CODEX_HOME` and
+remove it after the run or failed start; symlinks and special files are
+skipped and copies are bounded, the source is untouched and state is not kept
+across runs. A free `--check` live preflight verifies probe, boundary and
+adapter state readiness without a provider call, and the opt-in
+`scripts/verify-isolation.sh` reproducibly checks local `--isolate` behavior
+where `bwrap` works (including in the VM; host `bwrap` still fails closed).
+No live native launch has succeeded, and resume with disposable Codex state
+is unverified. See ADR-025–033 and the P0.4 verification records.
 
 ```mermaid
 sequenceDiagram
@@ -293,7 +301,7 @@ These are useful increments, not mandatory phase gates. Start evaluation and sec
 
 ## First implementation slice
 
-Continue from the existing P0.1 CLI/fake host and P0.2 SQLite mission store. P0.3 added workspace preparation, supervision and recovery. P0.4 now has the hardened streamed Host port, payload/delivery limits, schema v4 durable host observations, fake-host mission wiring, fail-closed isolation/deadline handling, stub-tested Claude Code and Codex adapters with resume conformance, and a gated live smoke harness/template. Follow-up commits add isolation probe details, an explicit non-default `--native-opt-in` native mission path and opt-in `--host local --isolate` wrapping; all require the probed boundary. Real bubblewrap enforcement and the local isolate path were validated in a disposable VM, while owner-authorized live smoke attempts failed before a successful turn; no live native launch has succeeded. The next gate is resolving Claude authentication, Codex quota and a writable per-run Codex state directory, then recording a successful live smoke with environment, cost and observed behavior. Only after that evidence should native hosts be promoted beyond the explicit opt-in path or automatic `mission run` wiring be considered. Create a disposable repository with prewritten acceptance tests. Execute a mission, supervise the worker, run independent checks, produce a revision-bound readiness record and stop for approval. Test interruption, stale approvals, process cleanup, prohibited operations, missing evidence and changed artifacts. Only claim the guarantees that pass.
+Continue from the existing P0.1 CLI/fake host and P0.2 SQLite mission store. P0.3 added workspace preparation, supervision and recovery. P0.4 now has the hardened streamed Host port, payload/delivery limits, schema v4 durable host observations, fake-host mission wiring, fail-closed isolation/deadline handling, stub-tested Claude Code and Codex adapters with resume conformance, and a gated live smoke harness/template. Follow-up commits add isolation probe details, an explicit non-default `--native-opt-in` native mission path and opt-in `--host local --isolate` wrapping; all require the probed boundary. Real bubblewrap enforcement and the local isolate path were validated in a disposable VM, while owner-authorized live smoke attempts failed before a successful turn; no live native launch has succeeded. Follow-up code adds a disposable per-run writable Codex home (source copied outside the workspace, bounded, removed after the run; not persisted), enforces proxy allowlisting and adapter state preflight in the live harness, adds a free `--check` mode and an opt-in `scripts/verify-isolation.sh` reproducible boundary check. The next gate is resolving Claude authentication on another machine with a working boundary, Codex quota and live behavior with disposable state, then recording a successful live smoke with environment, cost and observed behavior. Only after that evidence should native hosts be promoted beyond the explicit opt-in path or automatic `mission run` wiring be considered. Create a disposable repository with prewritten acceptance tests. Execute a mission, supervise the worker, run independent checks, produce a revision-bound readiness record and stop for approval. Test interruption, stale approvals, process cleanup, prohibited operations, missing evidence and changed artifacts. Only claim the guarantees that pass.
 
 Compare with direct agent execution using the same task, starting revision, model, tools and limits. Record all attempts, costs where available, time, human interventions and functional results. Repeat across tasks before generalizing. Skill evaluations should also compare a candidate against no skill and the previous version where relevant.
 

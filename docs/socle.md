@@ -22,7 +22,8 @@ The socle supports the first managed feature mission (increment 1, previously ca
 - streamed Host port with ordered single-pump event delivery, a shared adapter conformance suite, and Claude Code and Codex CLI adapters that probe, require a verified isolation boundary and deadline, normalize stream-json/JSONL events, stop the process group, and support stub-tested resume (P0.4, deterministic stubs only);
 - payload digest/size policy and bounded/spooled event delivery (P0.4 integration);
 - SQLite schema v4 host attempt/native-session identity, idempotent host observation persistence and fake-host wiring into `mission run` (P0.4 integration);
-- fail-closed bubblewrap-style isolation boundary probing (with bounded launcher diagnostics), explicit stdin/process-identity handling, opt-in `--isolate` local wrapping and explicit non-default gated native mission wiring, plus an opt-in live smoke harness, disposable-VM validation of real `bwrap` filesystem-write confinement, and owner-authorized live smoke attempts that failed before a successful turn (P0.4 integration follow-up).
+- fail-closed bubblewrap-style isolation boundary probing (with bounded launcher diagnostics), explicit stdin/process-identity handling, opt-in `--isolate` local wrapping and explicit non-default gated native mission wiring, plus an opt-in live smoke harness, disposable-VM validation of real `bwrap` filesystem-write confinement, and owner-authorized live smoke attempts that failed before a successful turn (P0.4 integration follow-up);
+- a disposable per-run writable Codex state home copied from a configured source outside the workspace (bounded, symlink-skipping, removed after the run or failed start), a free live-preflight harness with proxy allowlist enforcement and sanitized usage logs, and an opt-in reproducible isolation verification script (P0.4 integration follow-up; VM script pass and host fail-closed observed, no live provider call).
 
 Not implemented or not verified: a general worker sandbox or network
 isolation (local fixture execution remains file coordination, and the
@@ -32,7 +33,9 @@ network, and remains fail-closed on the host where `bwrap` cannot map uids);
 host enforcement; successful live-host behavior, compatibility, cost or
 resume verification (authorized live smoke attempts failed on an expired
 Claude login, Codex read-only `CODEX_HOME` and Codex account usage limit; no
-live turn succeeded); default/automatic wiring of Claude Code or Codex
+live turn succeeded, and free `--check` preflight was observed without any
+provider call); Codex state persistence or resume with disposable state;
+default/automatic wiring of Claude Code or Codex
 into `mission run`; native host output verification; dependency-aware task
 dispatch, approval policy, independent verifier receipts, ontology,
 evaluations, external agent delegation or direct capabilities. Local fixture
@@ -61,6 +64,7 @@ consent flag; it does not establish a completed feature mission.
 | ADR-014 | Persist task dependencies; validate DAG on insertion and on demand with deterministic order. | accepted | P0.2 partial FR03 coverage; ADR-004 remains open. |
 | ADR-015 | Agent Zero is the initial optional external provider. | accepted | Reuse its operational infrastructure without replacing the core or native coding agents. |
 | ADR-032 | P0.4 follow-up validation: real `bwrap` filesystem-write confinement was validated in a disposable Ubuntu 26.04 VM (`bubblewrap 0.11.1`, `uidmap`, Go `1.26.8`, unprivileged user namespace restriction disabled in the VM only), not on the host where `bwrap` still fails and paths fail closed. In the VM, `mission run --host local --isolate` recorded the wrapped argv, allowed only workspace writes, mounted fresh `/tmp`, kept the host root readable and left the network namespace unchanged. Owner-authorized live smoke attempts with resume (`0.50 USD` cap per adapter, `120 s`) were executed with temporary copied logins and failed before a successful turn: Claude reported an expired/time-limited login, Codex needed a writable `CODEX_HOME` under the boundary and reported an account usage limit when given one in a writable diagnostic workspace. No live native launch or resume succeeded; no host boundary claim or automatic native wiring is promoted. | accepted; amends ADR-029–031 | Records VM-only enforcement and honest live-attempt failures; defines account re-authentication, quota and writable per-run Codex state as the next gate before capability claims. |
+| ADR-033 | P0.4 follow-up disposable Codex state and free verification: Codex `Options.StateSource`/`StateRoot` (CLI `ORCH_CODEX_HOME`/`ORCH_CODEX_STATE_ROOT`; live test overrides `ORCH_LIVE_SMOKE_CODEX_HOME`/`ORCH_LIVE_SMOKE_CODEX_STATE_ROOT`) copy a configured state source (`ORCH_CODEX_HOME` or existing `~/.codex`) into a fresh mode-0700 per-run directory outside the workspace, skip symlinks and special files, bound copied files to 1 MiB each and 8 MiB total, override `HOME` and `CODEX_HOME`, bind the directory writable through the shared isolation boundary (`ArgsWithWritable` after the fresh `/tmp` mount, validated by symlink-resolving `ValidateWritable` that rejects root and workspace overlap), and remove it after success, failure, start failure or `Preflight`. State is not retained between runs, so Codex native resume relying on local state is unverified and not guaranteed. The live harness adds free `TestLiveCheck`/`--check` preflight (probe, boundary, adapter state readiness), refuses before probe/launch when proxy variables present in the environment are missing from `ORCH_LIVE_SMOKE_ENV_KEYS`, and restricts usage diagnostics to numeric counters with plain key names. `ORCH_VERIFY_ISOLATION=1 scripts/verify-isolation.sh` reproducibly checks local `--isolate` writes, confinement, namespace invariants, recorded wrapped argv, escape absence and local probes with no provider call; it fails closed. In the VM the real-boundary disposable-state test, Codex/Claude free checks with temporary fake Codex state and the verification script passed; on this host `--check` and the script failed closed on `bwrap` uid-map denial. No live provider call was made. | accepted; amends ADR-029–032 | Unblocks Codex's writable-home requirement without placing credentials in the workspace or modifying the source, and adds reproducible local and preflight verification without claiming live compatibility or persistence. |
 | ADR-016 | Support both A (auxiliary delegation) and B (direct invocation without auxiliary model for deterministic operations). | accepted | Complementary use cases; no silent fallback. |
 | ADR-017 | 7 owns mission state, policy, resource accounting and verification; the provider owns its native runtime. | accepted | Single authority for mission outcomes; provider output is an observation. |
 | ADR-018 | Integrate via ports and adapters, without mandatory fork or Python in the first-party core. | accepted | Preserve native hosts and allow alternative providers. A separately packaged upstream extension may be evaluated. |
@@ -91,7 +95,8 @@ consent flag; it does not establish a completed feature mission.
 - `docs/verification/P0.4-integration.md`: P0.4 integration hardening evidence for payload/delivery policy, schema v4 durable observations and fake mission wiring, isolation/deadline/stdin requirements, resume conformance, Codex adapter and the unexecuted live smoke harness.
 - `docs/verification/P0.4-limits.md`: follow-up evidence for isolation probe diagnostics, gated non-default native mission wiring and opt-in local `--isolate`, with observed limits.
 - `docs/verification/P0.4-vm-live-attempt.md`: disposable-VM validation of real `bwrap` filesystem-write confinement, real CLI probes, and owner-authorized live smoke attempts that failed before a successful turn (expired Claude login, Codex read-only `CODEX_HOME` and account usage limit).
-- `docs/verification/P0.4-live-smoke-template.md`: fill-in template for a future successful owner-authorized live smoke; not evidence of live support.
+- `docs/verification/P0.4-isolation-verification.md`: disposable Codex state tests including a real-boundary VM pass, free `--check` live preflight pass in the VM with temporary fake state and fail-closed result on the host, reproducible `verify-isolation.sh` VM pass and host fail-closed result, with no live provider call.
+- `docs/verification/P0.4-live-smoke-template.md`: fill-in template and Claude-on-another-machine runbook for a future successful owner-authorized live smoke; not evidence of live support.
 - `.github/workflows/check.yml`: invokes the common `scripts/check.sh` entry point.
 - `docs/ai-usage/`: provenance and unverified risks.
 
@@ -109,9 +114,15 @@ opt-in local `--isolate` wrapping and explicit non-default gated native
 mission wiring. Real `bwrap` filesystem-write confinement was validated in a
 disposable VM, and owner-authorized live smoke attempts were executed there
 but failed before a successful turn (expired Claude login; Codex read-only
-`CODEX_HOME` and account usage limit). The next gated step is resolving those
-account and state-directory blockers and recording a successful owner-authorized
-live smoke with environment, cost and observed behavior in a new verification
+`CODEX_HOME` and account usage limit). Follow-up code adds disposable
+writable per-run Codex state outside the workspace (not retained between
+runs), free live preflight with proxy allowlist enforcement, and an opt-in
+reproducible isolation verification script; the VM verification script and
+real-boundary state test passed, while the host fails closed. The next gated
+step is re-authenticating Claude on another machine with a working boundary
+(instructions in the live-smoke template and verification record), restoring
+Codex quota and running an owner-authorized live smoke with resume, then
+recording environment, cost and observed behavior in a new verification
 record; only evidence from that record could justify
 upgrading native capability claims or promoting the explicit opt-in native
 path to default/automatic wiring. P0.5 enforces policy and independent
