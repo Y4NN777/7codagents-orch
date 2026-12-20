@@ -267,7 +267,7 @@ func TestProbeAndCapabilities(t *testing.T) {
 		t.Fatalf("probe = %+v", caps)
 	}
 	missing := codex.New(codex.Options{Path: filepath.Join(t.TempDir(), "no-such-codex")}).Probe()
-	if missing.Version != "" || missing.Launch != host.Unsupported || missing.Stop != host.Unsupported {
+	if missing.Version != "" || missing.Launch != host.Unsupported || missing.Stop != host.Unsupported || missing.Detail == "" {
 		t.Fatalf("missing binary probe = %+v", missing)
 	}
 	unavailable := codex.New(codex.Options{
@@ -278,7 +278,8 @@ func TestProbeAndCapabilities(t *testing.T) {
 	})
 	caps = unavailable.Probe()
 	if caps.Version != "codex-cli 0.176.0-stub" || caps.Launch != host.Unsupported ||
-		caps.Resume != host.Unsupported || caps.Stop != host.Unsupported || caps.EventStream != host.Unsupported {
+		caps.Resume != host.Unsupported || caps.Stop != host.Unsupported || caps.EventStream != host.Unsupported ||
+		!strings.Contains(caps.Detail, "isolation boundary unavailable") {
 		t.Fatalf("probe without isolation = %+v", caps)
 	}
 	if handle, stream, err := unavailable.Start(stubSpec(t)); !errors.Is(err, host.ErrIsolationUnavailable) || handle != (host.RunHandle{}) || stream != nil {

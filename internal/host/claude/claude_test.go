@@ -342,7 +342,7 @@ func TestProbeStubAndMissingBinary(t *testing.T) {
 	}
 
 	missing := claude.New(claude.Options{Path: filepath.Join(t.TempDir(), "no-such-claude")}).Probe()
-	if missing.Version != "" || missing.Launch != host.Unsupported || missing.Stop != host.Unsupported || missing.EventStream != host.Unsupported {
+	if missing.Version != "" || missing.Launch != host.Unsupported || missing.Stop != host.Unsupported || missing.EventStream != host.Unsupported || missing.Detail == "" {
 		t.Fatalf("missing binary probe = %+v", missing)
 	}
 }
@@ -504,7 +504,8 @@ func TestIsolationBoundaryIsRequiredAndFailsClosed(t *testing.T) {
 			})
 			caps := h.Probe()
 			if caps.Version != "2.1.334 (Claude Code)" || caps.Launch != host.Unsupported ||
-				caps.EventStream != host.Unsupported || caps.Stop != host.Unsupported || caps.Resume != host.Unsupported {
+				caps.EventStream != host.Unsupported || caps.Stop != host.Unsupported || caps.Resume != host.Unsupported ||
+				!strings.Contains(caps.Detail, "isolation boundary unavailable") {
 				t.Fatalf("probe with unavailable boundary = %+v", caps)
 			}
 			handle, stream, err := h.Start(stubSpec(t))

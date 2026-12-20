@@ -68,6 +68,10 @@ type Capabilities struct {
 	Resume      Enforcement `json:"resume"`
 	Stop        Enforcement `json:"stop"`
 	EventStream Enforcement `json:"event_stream"`
+	// Detail explains why a capability is unavailable (for example a failed
+	// isolation boundary probe). It must not contain credentials or prompt
+	// content.
+	Detail string `json:"detail,omitempty"`
 }
 
 // LaunchSpec is an immutable, already-resolved assignment. Argv is passed as a

@@ -203,6 +203,7 @@ func (h *Host) Probe() host.Capabilities {
 		EventStream: host.Unsupported,
 	}
 	if h.configErr != nil {
+		caps.Detail = h.configErr.Error()
 		return caps
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), defaultProbeTimeout)
@@ -228,12 +229,18 @@ func (h *Host) Probe() host.Capabilities {
 	_ = err // ErrWaitDelay still leaves the captured version usable.
 	version := firstLine(out)
 	if version == "" {
+		if err != nil {
+			caps.Detail = fmt.Sprintf("version probe failed: %v", err)
+		} else {
+			caps.Detail = "version probe returned no version"
+		}
 		return caps
 	}
 	caps.Version = version
 	if _, err := h.isolationBoundary(); err != nil {
 		// Report the CLI version but do not claim launch, stream or stop
 		// support when native execution cannot cross a verified boundary.
+		caps.Detail = err.Error()
 		return caps
 	}
 	caps.Launch = host.Advisory

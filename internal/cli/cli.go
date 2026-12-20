@@ -80,12 +80,13 @@ type App struct {
 
 // New returns an App wired with the fake host.
 func New(stdout, stderr io.Writer) *App {
+	isolationPath := strings.TrimSpace(os.Getenv("ORCH_ISOLATION"))
 	return &App{
 		Stdout: stdout,
 		Stderr: stderr,
 		Fake:   fake.New(nil),
-		Claude: claude.New(claude.Options{}),
-		Codex:  codex.New(codex.Options{}),
+		Claude: claude.New(claude.Options{IsolationPath: isolationPath}),
+		Codex:  codex.New(codex.Options{IsolationPath: isolationPath}),
 	}
 }
 

@@ -203,8 +203,12 @@ func renderAttempts(scope string, attempts []store.Attempt) string {
 }
 
 func renderCapabilities(c host.Capabilities) string {
-	return fmt.Sprintf("host: %s\nversion: %s\nlaunch: %s\nresume: %s\nstop: %s\nevent_stream: %s\n",
+	out := fmt.Sprintf("host: %s\nversion: %s\nlaunch: %s\nresume: %s\nstop: %s\nevent_stream: %s\n",
 		c.Host, c.Version, c.Launch, c.Resume, c.Stop, c.EventStream)
+	if c.Detail != "" {
+		out += "detail: " + c.Detail + "\n"
+	}
+	return out
 }
 
 func renderSimulation(m map[string]any) string {
