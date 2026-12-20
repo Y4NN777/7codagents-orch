@@ -52,7 +52,7 @@ Both modes are intended to keep the engineer in control of important decisions a
 
 ## Development status
 
-**Early development — P0.4 isolation boundary validated in a disposable VM; live host preflight available, live success pending**
+**Early development — P0.4 isolation boundary validated in a Docker dev container; live host preflight available, live success pending**
 
 Currently implemented:
 
@@ -69,22 +69,26 @@ Currently implemented:
 Neither native adapter is verified against a live service: `mission run`
 reaches them only through explicit non-default `--native-opt-in` with a
 prompt, deadline and verified isolation boundary, and deterministic
-injected-host tests are the only successful-execution evidence. The opt-in
-live smoke harness was executed with owner authorization in a disposable VM,
-but both providers failed before a successful turn (expired Claude login;
-Codex usage limit and a read-only `CODEX_HOME` requirement), so no live
-success is claimed. Codex runs now copy a configured state source into a
-fresh disposable per-run writable directory outside the workspace and remove
-it afterward; state is not kept across runs. The live harness offers a free
-local `--check` preflight (unsupported here because host `bwrap` still cannot
-map uids, and observed pass in the VM with temporary fake Codex state), and
-`ORCH_VERIFY_ISOLATION=1 ./scripts/verify-isolation.sh` reproducibly checks
-local `--isolate` boundary behavior where `bwrap` works. Real bubblewrap
-filesystem-write confinement was validated in the disposable VM and observed
-again with that script; it does not isolate the network and leaves the host
-root readable. Resume is stub-tested only and local workspaces remain file
-coordination rather than a sandbox; external capabilities and independent
-verification are not yet implemented.
+injected-host tests are the only successful-execution evidence. Earlier
+owner-authorized live smoke attempts failed before a successful turn (expired
+Claude login; Codex usage limit and a read-only `CODEX_HOME` requirement), so
+no live success is claimed. Codex runs now copy a configured state source
+into a fresh disposable per-run writable directory outside the workspace and
+remove it afterward; state is not kept across runs. The live harness offers a
+free local `--check` preflight (observed pass in the Docker dev container with
+temporary fake Codex state; unsupported on the host where `bwrap` cannot map
+uids), and `ORCH_VERIFY_ISOLATION=1 ./scripts/verify-isolation.sh`
+reproducibly checks local `--isolate` boundary behavior where `bwrap` works.
+The repository ships a Docker dev container (`.devcontainer/`) with Go, Git
+and `bubblewrap`; its `runArgs` grant `SYS_ADMIN` and disable the default
+AppArmor/seccomp profiles so nested `bwrap` works, so it is a development
+environment rather than a hardened security boundary. Agent CLIs and
+credentials are operator-provided and not baked into the image. Real
+bubblewrap filesystem-write confinement was validated in that dev container;
+it does not isolate the network and leaves the host root readable. Resume is
+stub-tested only and local workspaces remain file coordination rather than a
+sandbox; external capabilities and independent verification are not yet
+implemented.
 
 Follow the [engineering progress](docs/socle.md) and [verification records](docs/verification/) for details.
 

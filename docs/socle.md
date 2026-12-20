@@ -65,6 +65,7 @@ consent flag; it does not establish a completed feature mission.
 | ADR-015 | Agent Zero is the initial optional external provider. | accepted | Reuse its operational infrastructure without replacing the core or native coding agents. |
 | ADR-032 | P0.4 follow-up validation: real `bwrap` filesystem-write confinement was validated in a disposable Ubuntu 26.04 VM (`bubblewrap 0.11.1`, `uidmap`, Go `1.26.8`, unprivileged user namespace restriction disabled in the VM only), not on the host where `bwrap` still fails and paths fail closed. In the VM, `mission run --host local --isolate` recorded the wrapped argv, allowed only workspace writes, mounted fresh `/tmp`, kept the host root readable and left the network namespace unchanged. Owner-authorized live smoke attempts with resume (`0.50 USD` cap per adapter, `120 s`) were executed with temporary copied logins and failed before a successful turn: Claude reported an expired/time-limited login, Codex needed a writable `CODEX_HOME` under the boundary and reported an account usage limit when given one in a writable diagnostic workspace. No live native launch or resume succeeded; no host boundary claim or automatic native wiring is promoted. | accepted; amends ADR-029–031 | Records VM-only enforcement and honest live-attempt failures; defines account re-authentication, quota and writable per-run Codex state as the next gate before capability claims. |
 | ADR-033 | P0.4 follow-up disposable Codex state and free verification: Codex `Options.StateSource`/`StateRoot` (CLI `ORCH_CODEX_HOME`/`ORCH_CODEX_STATE_ROOT`; live test overrides `ORCH_LIVE_SMOKE_CODEX_HOME`/`ORCH_LIVE_SMOKE_CODEX_STATE_ROOT`) copy a configured state source (`ORCH_CODEX_HOME` or existing `~/.codex`) into a fresh mode-0700 per-run directory outside the workspace, skip symlinks and special files, bound copied files to 1 MiB each and 8 MiB total, override `HOME` and `CODEX_HOME`, bind the directory writable through the shared isolation boundary (`ArgsWithWritable` after the fresh `/tmp` mount, validated by symlink-resolving `ValidateWritable` that rejects root and workspace overlap), and remove it after success, failure, start failure or `Preflight`. State is not retained between runs, so Codex native resume relying on local state is unverified and not guaranteed. The live harness adds free `TestLiveCheck`/`--check` preflight (probe, boundary, adapter state readiness), refuses before probe/launch when proxy variables present in the environment are missing from `ORCH_LIVE_SMOKE_ENV_KEYS`, and restricts usage diagnostics to numeric counters with plain key names. `ORCH_VERIFY_ISOLATION=1 scripts/verify-isolation.sh` reproducibly checks local `--isolate` writes, confinement, namespace invariants, recorded wrapped argv, escape absence and local probes with no provider call; it fails closed. In the VM the real-boundary disposable-state test, Codex/Claude free checks with temporary fake Codex state and the verification script passed; on this host `--check` and the script failed closed on `bwrap` uid-map denial. No live provider call was made. | accepted; amends ADR-029–032 | Unblocks Codex's writable-home requirement without placing credentials in the workspace or modifying the source, and adds reproducible local and preflight verification without claiming live compatibility or persistence. |
+| ADR-034 | P0.4 dev container verification: `.devcontainer/Dockerfile` provides Go `1.24`, Git and `bubblewrap` without agent CLIs or credentials, and `.devcontainer/devcontainer.json` mounts the workspace, sets `remoteEnv.PATH` for Go and `safe.directory` for the mounted repository, and adds `--cap-add=SYS_ADMIN`, `--security-opt=apparmor=unconfined` and `--security-opt=seccomp=unconfined` so nested `bwrap` can create namespaces. This is a development environment, not a hardened security boundary; untrusted code and credentials must not be placed in it. On this Linux Docker host, `@devcontainers/cli@0.80.0` started the container, `./scripts/check.sh` and `ORCH_VERIFY_ISOLATION=1 ./scripts/verify-isolation.sh` passed, and free `scripts/live-smoke.sh --check` passed for Claude Code and Codex when operator-provided CLIs (no credentials) and fake Codex state were present. No live provider call was made; authentication, live turns, resume, cost and the host `bwrap` path remain unverified. | accepted; amends ADR-032–033 | Replaces the VM-centric verification path with a reproducible Docker dev container, records its required capability/security tradeoff honestly, and keeps live compatibility unclaimed. |
 | ADR-016 | Support both A (auxiliary delegation) and B (direct invocation without auxiliary model for deterministic operations). | accepted | Complementary use cases; no silent fallback. |
 | ADR-017 | 7 owns mission state, policy, resource accounting and verification; the provider owns its native runtime. | accepted | Single authority for mission outcomes; provider output is an observation. |
 | ADR-018 | Integrate via ports and adapters, without mandatory fork or Python in the first-party core. | accepted | Preserve native hosts and allow alternative providers. A separately packaged upstream extension may be evaluated. |
@@ -96,7 +97,8 @@ consent flag; it does not establish a completed feature mission.
 - `docs/verification/P0.4-limits.md`: follow-up evidence for isolation probe diagnostics, gated non-default native mission wiring and opt-in local `--isolate`, with observed limits.
 - `docs/verification/P0.4-vm-live-attempt.md`: disposable-VM validation of real `bwrap` filesystem-write confinement, real CLI probes, and owner-authorized live smoke attempts that failed before a successful turn (expired Claude login, Codex read-only `CODEX_HOME` and account usage limit).
 - `docs/verification/P0.4-isolation-verification.md`: disposable Codex state tests including a real-boundary VM pass, free `--check` live preflight pass in the VM with temporary fake state and fail-closed result on the host, reproducible `verify-isolation.sh` VM pass and host fail-closed result, with no live provider call.
-- `docs/verification/P0.4-live-smoke-template.md`: fill-in template and Claude-on-another-machine runbook for a future successful owner-authorized live smoke; not evidence of live support.
+- `docs/verification/P0.4-devcontainer.md`: Docker dev container build and start, `check.sh` and `verify-isolation.sh` passes inside the container, and free Claude/Codex `--check` passes with operator-provided CLIs and fake Codex state; no provider call or credential.
+- `docs/verification/P0.4-live-smoke-template.md`: fill-in template and dev-container runbook for a future successful owner-authorized live smoke; not evidence of live support.
 - `.github/workflows/check.yml`: invokes the common `scripts/check.sh` entry point.
 - `docs/ai-usage/`: provenance and unverified risks.
 
@@ -117,14 +119,16 @@ but failed before a successful turn (expired Claude login; Codex read-only
 `CODEX_HOME` and account usage limit). Follow-up code adds disposable
 writable per-run Codex state outside the workspace (not retained between
 runs), free live preflight with proxy allowlist enforcement, and an opt-in
-reproducible isolation verification script; the VM verification script and
-real-boundary state test passed, while the host fails closed. The next gated
-step is re-authenticating Claude on another machine with a working boundary
-(instructions in the live-smoke template and verification record), restoring
-Codex quota and running an owner-authorized live smoke with resume, then
-recording environment, cost and observed behavior in a new verification
-record; only evidence from that record could justify
-upgrading native capability claims or promoting the explicit opt-in native
-path to default/automatic wiring. P0.5 enforces policy and independent
-verification; P0.6 exercises the first mixed-mode mission. Retain the full
-capability vision and claim only observed guarantees.
+reproducible isolation verification script. A Docker dev container
+(`.devcontainer/`) now provides Go, Git and `bubblewrap` with the required
+capability/profile tradeoff; `check.sh`, `verify-isolation.sh` and free
+`--check` preflight passed there without any provider call or credential. On
+this host `bwrap` still fails closed. The next gated step is supplying valid
+Claude/Codex authentication to the dev container without committing secrets,
+obtaining fresh owner authorization for paid calls and running a live smoke
+with resume, then recording environment, cost and observed behavior in a new
+verification record; only evidence from that record could justify upgrading
+native capability claims or promoting the explicit opt-in native path to
+default/automatic wiring. P0.5 enforces policy and independent verification;
+P0.6 exercises the first mixed-mode mission. Retain the full capability vision
+and claim only observed guarantees.

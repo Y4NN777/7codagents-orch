@@ -15,10 +15,15 @@ real credentials or private data.
 - Default workspaces and fake-host runs are disposable Git copies for file
   coordination, not sandboxes. Optional `mission run --host local --isolate`
   and the gated native adapters use a probed bubblewrap-style boundary. Real
-  `bwrap` filesystem-write confinement was validated only in a disposable VM;
-  on this host `bwrap` fails to map uids and paths fail closed. The boundary
-  leaves the host root readable, does not isolate the network and is not a
-  general sandbox or confidentiality boundary.
+  `bwrap` filesystem-write confinement was validated in the Docker dev
+  container (`.devcontainer/`); on this host `bwrap` still fails to map uids
+  and paths fail closed. The dev container grants `CAP_SYS_ADMIN` and
+  disables the default AppArmor/seccomp profiles so nested `bwrap` can create
+  namespaces; treat it as a development environment, not a hardened security
+  boundary, do not run untrusted code in it and do not bake credentials or
+  agent CLIs into its image. The boundary itself leaves the host root
+  readable, does not isolate the network and is not a general sandbox or
+  confidentiality boundary.
 - Claude Code and Codex adapters exist behind the explicit non-default
   `mission run --native-opt-in` gate and local probes only. No successful live
   native call has been verified. Owner-authorized live smoke attempts failed
