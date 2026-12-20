@@ -37,6 +37,33 @@ func TestResolveFailsClosed(t *testing.T) {
 	}
 }
 
+func TestResolveIncludesBoundedProbeStderr(t *testing.T) {
+	dir := t.TempDir()
+	failing := filepath.Join(dir, "failing-boundary")
+	script := "#!/bin/sh\nprintf 'bwrap: setting up uid map: Permission denied\\n' >&2\nexit 1\n"
+	if err := os.WriteFile(failing, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Resolve(failing, []string{"PATH=/usr/bin:/bin"})
+	if !errors.Is(err, host.ErrIsolationUnavailable) ||
+		!strings.Contains(err.Error(), "boundary probe failed: exit status 1: bwrap: setting up uid map: Permission denied") {
+		t.Fatalf("failing boundary error = %v", err)
+	}
+
+	noisy := filepath.Join(dir, "noisy-boundary")
+	script = "#!/bin/sh\ni=0\nwhile [ $i -lt 600 ]; do printf 'q' >&2; i=$((i+1)); done\nprintf 'END' >&2\nexit 1\n"
+	if err := os.WriteFile(noisy, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Resolve(noisy, []string{"PATH=/usr/bin:/bin"})
+	if !errors.Is(err, host.ErrIsolationUnavailable) {
+		t.Fatalf("noisy boundary error = %v", err)
+	}
+	if strings.Contains(err.Error(), "END") || strings.Count(err.Error(), "q") != maxProbeDetail {
+		t.Fatalf("noisy boundary detail not bounded to %d bytes: %v", maxProbeDetail, err)
+	}
+}
+
 func TestArgsWrapWorkspaceAndCommand(t *testing.T) {
 	got := Args("/tmp/ws/../ws/", "/usr/bin/true", "--flag")
 	want := []string{

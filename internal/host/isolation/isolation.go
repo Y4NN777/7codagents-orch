@@ -4,6 +4,7 @@
 package isolation
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -22,7 +23,26 @@ const (
 	DefaultLauncher = "bwrap"
 	probeTimeout    = 2 * time.Second
 	probeWait       = 500 * time.Millisecond
+	// maxProbeDetail bounds launcher error text copied into diagnostics.
+	maxProbeDetail = 512
 )
+
+// limitedBuffer keeps at most limit bytes while accepting all writes so a
+// noisy launcher cannot block or exhaust memory during a probe.
+type limitedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if remaining := b.limit - b.buf.Len(); remaining > 0 {
+		if len(p) < remaining {
+			remaining = len(p)
+		}
+		_, _ = b.buf.Write(p[:remaining])
+	}
+	return len(p), nil
+}
 
 // ValidPath rejects malformed explicitly configured launcher paths. Existence
 // and executability are checked at resolution time.
@@ -62,6 +82,9 @@ func probe(boundary string, probeEnv []string) error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, boundary, Args("", truePath)...)
 	cmd.Env = probeEnv
+	var stderr limitedBuffer
+	stderr.limit = maxProbeDetail
+	cmd.Stderr = &stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = probeWait
 	cmd.Cancel = func() error {
@@ -74,6 +97,10 @@ func probe(boundary string, probeEnv []string) error {
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return fmt.Errorf("boundary probe timed out after %s", probeTimeout)
+		}
+		detail := strings.Join(strings.Fields(stderr.buf.String()), " ")
+		if detail != "" {
+			return fmt.Errorf("boundary probe failed: %v: %s", err, detail)
 		}
 		return fmt.Errorf("boundary probe failed: %v", err)
 	}
