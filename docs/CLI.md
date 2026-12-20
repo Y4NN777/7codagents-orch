@@ -1,9 +1,10 @@
 # Current CLI reference
 
 These commands exercise the available build on Linux, including trusted local
-fixture processes. They do not isolate workers or prove a completed feature
-mission. `host probe --adapter claude` only runs `claude --version`; mission
-execution still does not call a real coding agent.
+fixture processes and deterministic fake-host simulation. They do not isolate
+local workers or prove a completed feature mission. `host probe --adapter
+claude` or `codex` runs the local CLI version check and a harmless isolation
+boundary probe; mission execution still does not call a real coding agent.
 
 ## Build and inspect
 
@@ -15,25 +16,55 @@ Requires Go 1.22+, Bash and Git. Initial builds may download the Go modules.
 ./var/bin/orch doctor
 ./var/bin/orch host list
 ./var/bin/orch host probe --adapter claude
+./var/bin/orch host probe --adapter codex
 ```
 
 Contributors run `./scripts/check.sh` for formatting, vet, race tests, build,
 doctor, shell syntax, provenance index, mission and run smoke tests and fixture
 checks.
 
-`host list` reports the fake adapter and the Claude Code adapter. A missing
-Claude binary or an invalid adapter configuration reports an empty version and
-unsupported controls instead of failing the listing. `host probe` defaults to
-the fake adapter; `--adapter claude` (or `claude-code`) probes the installed
-Claude Code CLI by running only `claude --version` with a minimal probe
-environment that excludes launch credentials. Probe is local and free. For the
-Claude adapter, `launch` and `event_stream` are `advisory` because only the
-version was probed; `stop` is `enforced` for local process-group control;
-`resume` is `unsupported`. Invalid environment entries are configuration
-errors and report unsupported controls. The Claude adapter is a library
-boundary exercised by deterministic stub tests: it is not yet invoked by
-`mission run`, has no resume support, does not redact or persist payloads,
-does not sandbox the CLI, and has no live-call verification in checks.
+`host list` reports the fake adapter, the Claude Code adapter (`claude-code`)
+and the Codex adapter (`codex`). A missing binary or invalid adapter
+configuration reports an empty version and unsupported controls instead of
+failing the listing. `host probe` defaults to the fake adapter; `--adapter
+claude` (or `claude-code`) and `--adapter codex` probe the installed CLI by
+running only `--version` with a minimal probe environment that excludes launch
+credentials, then probe the configured isolation boundary with a harmless
+`true` command. Probe is local and free: it runs no prompt or model call.
+
+The fake adapter reports `launch`, `stop` and `event_stream` as `enforced` and
+`resume` as `unsupported` (simulation only). Claude and Codex report `launch`,
+`resume` and `event_stream` as `advisory` and `stop` as `enforced` (local
+process-group control) only when their isolation boundary probe succeeds. If
+the boundary is missing or fails, for example when `bwrap` cannot create its
+user namespace, the CLI version may still be reported but all four controls
+are `unsupported`; `Start` and `Resume` fail closed with
+`host.ErrIsolationUnavailable`. Invalid environment entries, payload policies
+or delivery policies are configuration errors and report unsupported controls.
+
+Native launches and resumes require a non-zero future deadline and a verified
+bubblewrap-style boundary (bubblewrap from `PATH` by default, or an explicit
+`IsolationPath`). The boundary mounts the root read-only, provides fresh
+`/proc`, `/dev` and `/tmp`, and bind-mounts only the workspace writable; it
+does not unshare the network. The `bwrap` boundary could not be validated in
+this environment (`bwrap: setting up uid map: Permission denied`), so real
+boundary enforcement is unverified even though fail-closed and stub-boundary
+behavior are tested.
+
+The Claude Code and Codex adapters are library boundaries exercised by
+deterministic stub tests against the shared conformance suite. They are not
+invoked by `mission run` (`--host claude`, `--host claude-code` and `--host
+codex` return unsupported), and resume is stub-tested only (`advisory`), with
+no live verification of CLI flags, stream schema, authentication, permission
+mode behavior or cost. Payloads are bounded by the host policy: by default
+native content fields are replaced recursively with `<key>_bytes` and
+`<key>_sha256`, strings longer than 4 KiB are digested, and payloads above 64
+KiB are reduced to a `payload_omitted` summary with safe control fields. Raw
+content requires an explicit library opt-in (`ContentRaw`) and remains capped.
+Event delivery keeps 64 events in memory, spills to an unlinked temporary
+spool up to 8 MiB (64 MiB hard bound) and counts dropped observations as
+`events_dropped`/`spool_failed` in the terminal event. Digesting is not a
+general secret-detection guarantee.
 
 ## Simulate a host
 
@@ -84,17 +115,34 @@ Use trusted sources and commands, and no production credentials.
 ./var/bin/orch mission attempts --id M-LOCAL
 ./var/bin/orch mission attempts --active
 ./var/bin/orch mission reconcile --id M-LOCAL --attempt 1
+
+./var/bin/orch mission run --id M-FAKE --source tests/fixtures/feature-repo \
+  --workspace /tmp/orch-M-FAKE --host fake --scenario success --assignment A-001
 ```
 
-`mission run` accepts a mission in `Ready` or `Verifying` and requires
-`--id`, `--source`, `--workspace` and an argv after `--`. The destination must
-not exist. `--timeout` is optional; zero means no timeout. The copy gets its
-own Git baseline, runs in its own process group and captures stdout/stderr
-under `<workspace>/.orch/`. Clean exit moves the mission to `Verifying` and
-exits 0. Failure, timeout or signal moves it to `Failed` and exits 1; SIGINT
-or SIGTERM cancellation moves it to `Cancelled` and exits 3. A workspace is
-kept after every recorded attempt; a fresh copy is removed only when setup
-fails before an attempt exists.
+`mission run` defaults to `--host local` and accepts a mission in `Ready` or
+`Verifying`; it requires `--id`, `--source`, `--workspace` and, in local mode,
+an argv after `--`. The destination must not exist. `--timeout` is optional;
+zero means no timeout. The copy gets its own Git baseline, runs in its own
+process group and captures stdout/stderr under `<workspace>/.orch/`. Clean
+exit moves the mission to `Verifying` and exits 0. Failure, timeout or signal
+moves it to `Failed` and exits 1; SIGINT or SIGTERM cancellation moves it to
+`Cancelled` and exits 3. A workspace is kept after every recorded attempt; a
+fresh copy is removed only when setup fails before an attempt exists.
+
+`--host fake` runs the deterministic fake host adapter instead of executing a
+process. It accepts `--scenario success|failure|crash|timeout` (default
+`success`), `--assignment ID` (default `default`) and optional simulated argv
+after `--` (default `fake-agent --noop`). `--scenario` and `--assignment` are
+usage errors with `--host local`. The same disposable workspace copy is
+created, the attempt is persisted with its host name, adapter observations are
+appended idempotently with host event identity, and the native session ID is
+cached when observed. The controller writes `run.started` and
+`run.terminated` and validates but does not duplicate the adapter's control
+events. Fake runs update the mission, attempt and journal like local runs, but
+no worker process, model call or output verification occurs. Native host
+values (`claude`, `claude-code`, `codex`) are refused with exit 4 before any
+workspace or state is created.
 
 `mission attempts --id ID` lists one mission's history; `--active` lists open
 attempts across missions. `mission reconcile --id ID --attempt N` checks the
@@ -138,14 +186,27 @@ diagnostic. Unexpected trailing arguments are usage errors, including
 
 `cmd/orch` is the entry point, `internal/cli` handles command input/output and
 human renderers, `internal/mission` defines lifecycle and DAG rules,
-`internal/store/sqlite` persists state (schema v3), `internal/host/fake`
+`internal/store/sqlite` persists state (schema v4), `internal/host/fake`
 provides deterministic host observations, `internal/workspace` validates,
 copies and baselines disposable Git workspaces, `internal/execution`
 supervises local processes and reads Linux `/proc` identity, and
-`internal/host/claude` adapts the Claude Code CLI with the shared conformance
-suite in `internal/host/hosttest`. Other platforms
+`internal/host/claude`/`internal/host/codex` adapt the native CLIs with the
+shared conformance suite in `internal/host/hosttest` and isolation probing in
+`internal/host/isolation`. Other platforms
 retain the state CLI and report local process identity as unknown; non-Linux
 runtime behavior is untested.
+
+Schema v4 adds host and native session identity to attempts and host event
+identity/sequence to events with a unique index for idempotent observations;
+the fake-host mission controller lives in `internal/cli/hostrun.go`.
+
+Opt-in live smoke is available through `scripts/live-smoke.sh` and is never
+run by `scripts/check.sh` or CI. It refuses unless `ORCH_LIVE_SMOKE=1`,
+`ORCH_LIVE_SMOKE_CONFIRM=YES`, an adapter, an authorized budget up to 10 USD
+and a bounded timeout are supplied explicitly. No live call has been
+authorized or executed. See
+[`verification/P0.4-live-smoke-template.md`](verification/P0.4-live-smoke-template.md)
+for the required record.
 
 The trusted Bash fixture is under `tests/fixtures/feature-repo`; its acceptance
 and regression scripts check the fixture feature, not orchestration. See

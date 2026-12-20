@@ -90,7 +90,7 @@ type Store interface {
 }
 ```
 
-This is the current `internal/host` contract; later fields such as policy profile, budget reservation and stream handles are added when their consumer exists. LaunchSpec carries mission/assignment/workspace, a deadline, optional controller-assigned durable `RunID`/`Attempt`, and either an argv vector (never interpolated through a shell) for command hosts or a prompt for native hosts. Start returns a handle and an event stream that yields `run.started`, normalized observations (unknown native records preserved opaquely) and exactly one final `run.terminated` before closing; sequence numbers and delivery order agree, and a consumer that stops draining must not block supervision or Stop. The terminal payload carries a canonical `outcome`; native hosts may also report a semantic `result` state separate from OS exit. Probe returns per-feature support and enforcement level; unsupported controls return typed errors rather than silent fallbacks, and unverified CLI behavior is reported as advisory rather than enforced. Stop validates handle identity, requests termination and returns once the run has ended, never proving absence of external effects. No provider-specific types leak into mission logic.
+This is the current `internal/host` contract; later fields such as policy profile, budget reservation and stream handles are added when their consumer exists. LaunchSpec carries mission/assignment/workspace, a deadline, optional controller-assigned durable `RunID`/`Attempt`, and either an argv vector (never interpolated through a shell) for command hosts or a prompt for native hosts. Native adapters require a non-zero future deadline and a verified isolation boundary, failing closed with `ErrIsolationUnavailable`; ResumeSpec carries controller identity, workspace, prompt, a valid native session ID and deadline, and never turns a malformed or unknown resume request into a fresh launch. Start returns a handle and an event stream that yields `run.started`, normalized observations (unknown native records preserved opaquely) and exactly one final `run.terminated` before closing; sequence numbers and delivery order agree, and a consumer that stops draining must not block supervision or Stop. Payloads pass a digest-by-default size policy before delivery, and delivery bounds memory/spool retention while counting dropped observations. The terminal payload carries a canonical `outcome`; native hosts may also report a semantic `result` state separate from OS exit. Probe returns per-feature support and enforcement level; unsupported controls return typed errors rather than silent fallbacks, and unverified CLI behavior is reported as advisory rather than enforced. Stop validates handle identity, requests termination and returns once the run has ended, never proving absence of external effects. No provider-specific types leak into mission logic.
 
 
 ## External infrastructure integration (A and B)
@@ -202,35 +202,41 @@ For each run: validate dependencies and policy, reserve resources, record launch
 ### Execution sequence
 
 P0.3 implements the trusted local fixture path through `mission run`.
-SQLite schema 3 stores attempt history, including workspace, argv, process
+SQLite schema 3 stored attempt history, including workspace, argv, process
 identity and observed outcome, with integrity constraints and at most one
-active attempt per mission. Beginning and finishing a run commit the attempt,
-journal entry and mission transition together; later observations use
+active attempt per mission; schema v4 adds host/native-session and host-event
+identity for idempotent observations. Beginning and finishing a run commit the
+attempt, journal entry and mission transition together; later observations use
 optimistic revisions. Reconciliation checks a recorded `boot_id:starttime`
 identity and refuses a live process, requires `--force` for unknown liveness,
 and never replays the worker. Workspaces and stream logs are retained for
-inspection. See ADR-023/024 and the P0.3 verification records for the observed
-scope and limits. This process backend is not a native coding-agent adapter or
-an enforced sandbox.
+inspection. See ADR-023/024/028 and the P0.3/P0.4 verification records for the
+observed scope and limits. This process backend is not a native coding-agent
+adapter or an enforced sandbox.
 
-P0.4 adds the first native adapter behind the Host port: `internal/host/claude`
-probes the installed Claude Code CLI with a separate credential-free probe
-environment (`--version` only; launch and event-stream are reported advisory,
-stop is reported enforced for local process-group control), launches a
-non-interactive stream-json turn with the prompt on stdin, normalizes JSONL
-records, drains oversized lines as opaque events, and supervises the process
-group with SIGTERM then SIGKILL. One pump owns the public event channel so
-sequence and delivery order agree and a stalled consumer cannot deadlock Stop.
-The controller may supply RunID/Attempt; completed identities retain bounded
-tombstones, and Stop validates the full handle. `run.terminated` reports a
-canonical outcome plus a Claude result state (`success`, `error`, `missing`,
-`duplicate`) separate from exit status. `internal/host/hosttest` holds the
-shared conformance suite (including a stalled-consumer case), and the Claude
-tests run it and their negative cases against a deterministic stub executable;
-CLI tests inject a deterministic host and never execute a real CLI. The adapter
-is not yet called by `mission run` or persisted as an attempt, Resume is
-unsupported, payloads are not yet redacted, there is no sandbox, and no live
-paid call is part of verification. See ADR-025/026 and the P0.4 verification
+P0.4 adds native adapters behind the Host port: `internal/host/claude` and
+`internal/host/codex` run fixed non-interactive CLI argv with the prompt on
+stdin, normalize JSONL/stream-json records, preserve unknown records opaquely,
+drain oversized lines, and supervise process groups with SIGTERM then SIGKILL.
+They require a non-zero future deadline and a verified bubblewrap-style
+boundary through `internal/host/isolation`; the boundary probe uses a minimal
+credential-free environment and failures are fail-closed. Handles and
+`run.started` carry PID and `/proc` process identity. A default payload policy
+digests free-form content recursively and caps payload size (raw is explicit,
+bounded opt-in); event delivery uses a bounded queue plus an unlinked spool and
+counts drops in the terminal event. Schema v4 stores host/native-session and
+host-event identity and makes observations idempotent; `mission run --host
+fake` exercises the controller-owned lifecycle with deterministic fake
+observations. `ResumeSpec` requires controller identity and native session ID;
+Claude and Codex implement stub-tested resume (reported advisory), while fake
+remains unsupported; malformed specs are refused, never silently launched
+fresh. `internal/host/hosttest` holds the shared conformance suite (including
+stalled-consumer and resume cases); adapter tests use deterministic stubs and
+boundary stubs, and CLI tests inject deterministic hosts. Native adapters are
+still not called by `mission run`, and real boundary enforcement was not
+validated here because local `bwrap` fails (`setting up uid map: Permission
+denied`). No live paid call is part of verification; the gated live harness
+and template remain unexecuted. See ADR-025–030 and the P0.4 verification
 records.
 
 ```mermaid
@@ -280,7 +286,7 @@ These are useful increments, not mandatory phase gates. Start evaluation and sec
 
 ## First implementation slice
 
-Continue from the existing P0.1 CLI/fake host and P0.2 SQLite mission store. P0.3 added workspace preparation, supervision and recovery. P0.4 provides the hardened streamed Host port and the first stub-tested native adapter; before native mission wiring, close the payload redaction/size policy, bounded delivery and durable observation gaps, and require isolation for real native processes. Then connect the fake/stub path to mission attempts, run an explicit opt-in live smoke outside checks, and add the second host through the same boundary. Create a disposable repository with prewritten acceptance tests. Execute a mission, supervise the worker, run independent checks, produce a revision-bound readiness record and stop for approval. Test interruption, stale approvals, process cleanup, prohibited operations, missing evidence and changed artifacts. Only claim the guarantees that pass.
+Continue from the existing P0.1 CLI/fake host and P0.2 SQLite mission store. P0.3 added workspace preparation, supervision and recovery. P0.4 now has the hardened streamed Host port, payload/delivery limits, schema v4 durable host observations, fake-host mission wiring, fail-closed isolation/deadline handling, stub-tested Claude Code and Codex adapters with resume conformance, and a gated live smoke harness/template. The next gate is an owner-authorized live smoke on a host with a working isolation boundary, recorded with environment, cost and observed behavior; no live call has been executed. Only after that evidence should native hosts be considered for automatic `mission run` wiring. Create a disposable repository with prewritten acceptance tests. Execute a mission, supervise the worker, run independent checks, produce a revision-bound readiness record and stop for approval. Test interruption, stale approvals, process cleanup, prohibited operations, missing evidence and changed artifacts. Only claim the guarantees that pass.
 
 Compare with direct agent execution using the same task, starting revision, model, tools and limits. Record all attempts, costs where available, time, human interventions and functional results. Repeat across tasks before generalizing. Skill evaluations should also compare a candidate against no skill and the previous version where relevant.
 

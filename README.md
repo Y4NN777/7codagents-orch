@@ -52,21 +52,26 @@ Both modes are intended to keep the engineer in control of important decisions a
 
 ## Development status
 
-**Early development — P0.3 integrated; P0.4 in progress**
+**Early development — P0.4 integration hardened; live verification pending**
 
 Currently implemented:
 
 - Mission management and task dependency validation.
 - Persistent state and event history using SQLite.
-- Simulated agent execution.
+- Simulated agent execution and fake-host mission runs.
 - Disposable Git workspaces for trusted fixtures.
 - Process supervision, deadlines and cancellation.
-- Persistent execution attempts and crash reconciliation.
-- A Claude Code host adapter behind the Host port, tested only against a deterministic stub so far.
+- Persistent execution attempts, crash reconciliation and durable host observations.
+- Bounded host payload policy with digest-by-default content and spooled event delivery.
+- Claude Code and Codex host adapters behind the Host port, requiring a verified isolation boundary and deadline; tested only against deterministic stubs so far.
 
-The Claude adapter is not yet wired into mission execution or verified against
-a live service. Codex, resume, sandboxing, external capabilities and
-independent verification are not yet implemented.
+Neither native adapter is wired into mission execution or verified against a
+live service. The opt-in live smoke harness exists as a gated script and
+template but has not been authorized or run, and the required bubblewrap
+boundary could not be validated in this environment. Resume is stub-tested
+only; local workspaces remain file coordination rather than a sandbox, and
+network isolation, external capabilities and independent verification are not
+yet implemented.
 
 Follow the [engineering progress](docs/socle.md) and [verification records](docs/verification/) for details.
 
