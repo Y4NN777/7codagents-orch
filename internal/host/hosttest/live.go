@@ -42,32 +42,18 @@ type LiveConfig struct {
 	EnvKeys       []string
 }
 
-// LiveSmokeConfig validates the explicit double opt-in required before any
-// live host call. It refuses unless ORCH_LIVE_SMOKE=1,
-// ORCH_LIVE_SMOKE_CONFIRM=YES, ORCH_LIVE_SMOKE_ADAPTER matches adapter,
-// ORCH_LIVE_SMOKE_BUDGET_USD is within (0,10] and
-// ORCH_LIVE_SMOKE_TIMEOUT_SECONDS is within [10,600].
-func LiveSmokeConfig(t *testing.T, adapter string) LiveConfig {
+// LiveCheckConfig validates the adapter selection and environment allowlist
+// for a free local preflight. It never authorizes or performs a provider call.
+func LiveCheckConfig(t *testing.T, adapter string) LiveConfig {
 	t.Helper()
-	if os.Getenv("ORCH_LIVE_SMOKE") != "1" || os.Getenv("ORCH_LIVE_SMOKE_CONFIRM") != "YES" {
-		t.Fatal("live smoke refused: explicit ORCH_LIVE_SMOKE=1 and ORCH_LIVE_SMOKE_CONFIRM=YES are required")
-	}
 	if got := os.Getenv("ORCH_LIVE_SMOKE_ADAPTER"); got != adapter {
-		t.Fatalf("live smoke refused: ORCH_LIVE_SMOKE_ADAPTER=%q does not match adapter %q", got, adapter)
-	}
-	budgetText := strings.TrimSpace(os.Getenv("ORCH_LIVE_SMOKE_BUDGET_USD"))
-	if budgetText == "" {
-		t.Fatal("live smoke refused: ORCH_LIVE_SMOKE_BUDGET_USD is required")
-	}
-	budget, err := strconv.ParseFloat(budgetText, 64)
-	if err != nil || budget <= 0 || budget > liveMaxBudgetUSD {
-		t.Fatalf("live smoke refused: ORCH_LIVE_SMOKE_BUDGET_USD=%q must be in (0,%.0f]", budgetText, liveMaxBudgetUSD)
+		t.Fatalf("live check refused: ORCH_LIVE_SMOKE_ADAPTER=%q does not match adapter %q", got, adapter)
 	}
 	timeoutSeconds := 120
 	if raw := strings.TrimSpace(os.Getenv("ORCH_LIVE_SMOKE_TIMEOUT_SECONDS")); raw != "" {
 		parsed, err := strconv.Atoi(raw)
 		if err != nil || parsed < 10 || parsed > 600 {
-			t.Fatalf("live smoke refused: ORCH_LIVE_SMOKE_TIMEOUT_SECONDS=%q must be an integer in [10,600]", raw)
+			t.Fatalf("live check refused: ORCH_LIVE_SMOKE_TIMEOUT_SECONDS=%q must be an integer in [10,600]", raw)
 		}
 		timeoutSeconds = parsed
 	}
@@ -79,23 +65,88 @@ func LiveSmokeConfig(t *testing.T, adapter string) LiveConfig {
 			continue
 		}
 		if !liveEnvKeyPattern.MatchString(key) {
-			t.Fatalf("live smoke refused: invalid environment key name %q", key)
+			t.Fatalf("live check refused: invalid environment key name %q", key)
 		}
 		if seen[key] {
-			t.Fatalf("live smoke refused: duplicate environment key %q", key)
+			t.Fatalf("live check refused: duplicate environment key %q", key)
 		}
 		if _, ok := os.LookupEnv(key); !ok {
-			t.Fatalf("live smoke refused: environment variable %s is not set", key)
+			t.Fatalf("live check refused: environment variable %s is not set", key)
 		}
 		seen[key] = true
 		keys = append(keys, key)
 	}
+	checkProxyAllowlist(t, keys)
 	return LiveConfig{
 		Adapter:       adapter,
 		Timeout:       time.Duration(timeoutSeconds) * time.Second,
-		BudgetUSD:     budget,
 		IsolationPath: os.Getenv("ORCH_LIVE_SMOKE_ISOLATION"),
 		EnvKeys:       keys,
+	}
+}
+
+// LiveSmokeConfig validates the explicit double opt-in required before any
+// live host call. It refuses unless ORCH_LIVE_SMOKE=1,
+// ORCH_LIVE_SMOKE_CONFIRM=YES, ORCH_LIVE_SMOKE_ADAPTER matches adapter,
+// ORCH_LIVE_SMOKE_BUDGET_USD is within (0,10] and
+// ORCH_LIVE_SMOKE_TIMEOUT_SECONDS is within [10,600].
+func LiveSmokeConfig(t *testing.T, adapter string) LiveConfig {
+	t.Helper()
+	if os.Getenv("ORCH_LIVE_SMOKE") != "1" || os.Getenv("ORCH_LIVE_SMOKE_CONFIRM") != "YES" {
+		t.Fatal("live smoke refused: explicit ORCH_LIVE_SMOKE=1 and ORCH_LIVE_SMOKE_CONFIRM=YES are required")
+	}
+	budgetText := strings.TrimSpace(os.Getenv("ORCH_LIVE_SMOKE_BUDGET_USD"))
+	if budgetText == "" {
+		t.Fatal("live smoke refused: ORCH_LIVE_SMOKE_BUDGET_USD is required")
+	}
+	budget, err := strconv.ParseFloat(budgetText, 64)
+	if err != nil || budget <= 0 || budget > liveMaxBudgetUSD {
+		t.Fatalf("live smoke refused: ORCH_LIVE_SMOKE_BUDGET_USD=%q must be in (0,%.0f]", budgetText, liveMaxBudgetUSD)
+	}
+	cfg := LiveCheckConfig(t, adapter)
+	cfg.BudgetUSD = budget
+	return cfg
+}
+
+var proxyEnvKeys = []string{
+	"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+	"http_proxy", "https_proxy", "all_proxy", "no_proxy",
+}
+
+var proxyURLKeys = []string{
+	"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
+	"http_proxy", "https_proxy", "all_proxy",
+}
+
+// checkProxyAllowlist refuses early when the environment has proxy variables
+// that the isolated child would not receive. The adapters build a minimal
+// environment, so a provider reachable only through a proxy would otherwise
+// fail inside the boundary without a clear cause. A lone NO_PROXY without any
+// proxy URL is not itself a requirement.
+func checkProxyAllowlist(t *testing.T, keys []string) {
+	t.Helper()
+	hasProxy := false
+	for _, key := range proxyURLKeys {
+		if value, ok := os.LookupEnv(key); ok && strings.TrimSpace(value) != "" {
+			hasProxy = true
+			break
+		}
+	}
+	if !hasProxy {
+		return
+	}
+	allowed := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		allowed[key] = true
+	}
+	var missing []string
+	for _, key := range proxyEnvKeys {
+		if value, ok := os.LookupEnv(key); ok && strings.TrimSpace(value) != "" && !allowed[key] {
+			missing = append(missing, key)
+		}
+	}
+	if len(missing) > 0 {
+		t.Fatalf("live refused: proxy environment variables are set but not forwarded: %s; include them in ORCH_LIVE_SMOKE_ENV_KEYS so the isolated child can reach the provider", strings.Join(missing, ","))
 	}
 }
 
@@ -112,6 +163,52 @@ func (c LiveConfig) LaunchEnv(t *testing.T) []string {
 		env = append(env, key+"="+value)
 	}
 	return env
+}
+
+// checkLiveHost runs only local checks: the adapter probe, the isolation
+// boundary verification and, when the adapter exposes one, a state preflight.
+func checkLiveHost(t *testing.T, cfg LiveConfig, h host.Host) host.Capabilities {
+	t.Helper()
+	isolation := cfg.IsolationPath
+	if isolation == "" {
+		isolation = "(default bubblewrap from PATH)"
+	}
+	t.Logf("live: adapter=%s checked_utc=%s os=%s/%s go=%s isolation=%q env_keys=%v (values not logged)",
+		cfg.Adapter, time.Now().UTC().Format(time.RFC3339), runtime.GOOS, runtime.GOARCH, runtime.Version(),
+		isolation, cfg.EnvKeys)
+	caps := h.Probe()
+	t.Logf("live: probe host=%s version=%q launch=%s resume=%s stop=%s event_stream=%s",
+		caps.Host, caps.Version, caps.Launch, caps.Resume, caps.Stop, caps.EventStream)
+	if caps.Version == "" || (caps.Launch != host.Advisory && caps.Launch != host.Enforced) {
+		detail := caps.Detail
+		if detail == "" {
+			detail = "probe did not report a launchable host"
+		}
+		t.Fatalf("live refused: %s", detail)
+	}
+	if pf, ok := h.(interface{ Preflight() error }); ok {
+		if err := pf.Preflight(); err != nil {
+			t.Fatalf("live refused: adapter preflight failed: %v", err)
+		}
+		t.Logf("live: adapter preflight ok (disposable state root writable, state source readable, boundary verified)")
+	}
+	return caps
+}
+
+// RunLiveCheck performs free local preflight only. It verifies the CLI
+// probe, isolation boundary, environment allowlist and adapter-specific state
+// readiness (including a writable disposable Codex state directory), without
+// launching the adapter or contacting a provider.
+func RunLiveCheck(t *testing.T, cfg LiveConfig, h host.Host) {
+	t.Helper()
+	checkLiveHost(t, cfg, h)
+	if len(cfg.EnvKeys) == 0 {
+		t.Logf("live check: no extra environment keys allowlisted")
+	} else {
+		t.Logf("live check: allowlisted launch environment keys (values not logged): %v", cfg.EnvKeys)
+	}
+	t.Logf("live check: RESULT=PASS adapter=%s finished_utc=%s no_provider_call=true",
+		cfg.Adapter, time.Now().UTC().Format(time.RFC3339))
 }
 
 // RunLiveSmoke probes, launches one bounded live turn and records normalized
@@ -134,12 +231,7 @@ func RunLiveSmoke(t *testing.T, cfg LiveConfig, h host.Host) {
 		cfg.Adapter, time.Now().UTC().Format(time.RFC3339), runtime.GOOS, runtime.GOARCH, runtime.Version(),
 		cfg.BudgetUSD, cfg.Timeout, isolation, cfg.EnvKeys, os.Getenv("ORCH_LIVE_SMOKE_RESUME") == "1")
 
-	caps := h.Probe()
-	t.Logf("live-smoke: probe host=%s version=%q launch=%s resume=%s stop=%s event_stream=%s",
-		caps.Host, caps.Version, caps.Launch, caps.Resume, caps.Stop, caps.EventStream)
-	if caps.Version == "" || (caps.Launch != host.Advisory && caps.Launch != host.Enforced) {
-		t.Fatalf("live smoke refused: probe does not report a launchable host (isolation boundary unavailable?)")
-	}
+	caps := checkLiveHost(t, cfg, h)
 	workspace := t.TempDir()
 	started := time.Now().UTC()
 	runID := fmt.Sprintf("live-smoke-%s-%d", cfg.Adapter, started.UnixNano())
@@ -295,9 +387,7 @@ readLoop:
 				result.costReported = true
 			}
 			if usage, ok := ev.Payload["usage"]; ok {
-				if encoded, err := json.Marshal(usage); err == nil {
-					t.Logf("live-smoke: %s usage=%s", label, encoded)
-				}
+				t.Logf("live-smoke: %s usage=%s", label, liveUsageSummary(usage))
 			}
 		}
 	}
@@ -327,6 +417,36 @@ readLoop:
 		t.Logf("live-smoke: %s reported cost_usd=unavailable", label)
 	}
 	return result
+}
+
+var liveUsageKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+
+// liveUsageSummary keeps only numeric, plainly named usage counters so a
+// provider record cannot inject arbitrary text into live diagnostic logs.
+func liveUsageSummary(raw any) string {
+	values, ok := raw.(map[string]any)
+	if !ok || len(values) == 0 {
+		return "unavailable"
+	}
+	keys := make([]string, 0, len(values))
+	for key, value := range values {
+		if !liveUsageKeyPattern.MatchString(key) {
+			continue
+		}
+		switch value.(type) {
+		case float64, float32, int, int64, json.Number:
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return "unavailable"
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		parts = append(parts, fmt.Sprintf("%s=%v", key, values[key]))
+	}
+	return strings.Join(parts, ",")
 }
 
 func liveNumber(value any) (float64, bool) {
