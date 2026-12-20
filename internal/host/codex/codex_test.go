@@ -1,0 +1,802 @@
+package codex_test
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/Y4NN777/7codagents-orch/internal/host"
+	"github.com/Y4NN777/7codagents-orch/internal/host/codex"
+	"github.com/Y4NN777/7codagents-orch/internal/host/hosttest"
+)
+
+const (
+	stubPrompt = "do the codex thing"
+	initLine   = `{"type":"thread.started","thread_id":"thread-stub-1"}`
+	doneLine   = `{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":2}}`
+)
+
+func TestMain(m *testing.M) {
+	if os.Getenv("ORCH_CODEX_STUB") == "1" {
+		os.Exit(runStub())
+	}
+	os.Exit(m.Run())
+}
+
+func runStub() int {
+	if os.Getenv("ORCH_CODEX_STUB_ROLE") == "child" {
+		signal.Ignore(syscall.SIGTERM)
+		time.Sleep(30 * time.Second)
+		return 0
+	}
+	args := os.Args[1:]
+	if len(args) == 1 && args[0] == "--version" {
+		if leak := os.Getenv("ORCH_CODEX_STUB_PROBE_LEAK"); leak != "" {
+			fmt.Println(leak)
+		} else {
+			fmt.Println("codex-cli 0.176.0-stub")
+		}
+		return 0
+	}
+	launchArgs := []string{"exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check", "-"}
+	resumeArgs := []string{"exec", "resume", "--json", "--skip-git-repo-check", "thread-stub-1", "-"}
+	if !reflect.DeepEqual(args, launchArgs) && !(os.Getenv("ORCH_CODEX_STUB_ALLOW_RESUME") == "1" && reflect.DeepEqual(args, resumeArgs)) {
+		fmt.Fprintf(os.Stderr, "codex stub: unexpected argv %q\n", args)
+		return 2
+	}
+	prompt, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "codex stub: read prompt: %v\n", err)
+		return 2
+	}
+	if expected := os.Getenv("ORCH_CODEX_STUB_EXPECT_PROMPT"); expected != "" && string(prompt) != expected {
+		fmt.Fprintln(os.Stderr, "codex stub: prompt did not match expected stdin")
+		return 2
+	}
+	scenario := os.Getenv("ORCH_CODEX_STUB_SCENARIO")
+	switch scenario {
+	case "success":
+		fmt.Println(initLine)
+		fmt.Println(`{"type":"turn.started"}`)
+		fmt.Println(`{"type":"item.completed","item":{"id":"item-1","type":"agent_message","text":"hello from codex"}}`)
+		fmt.Println(`{"type":"item.completed","item":{"id":"item-2","type":"command_execution","command":"echo hi","status":"completed","exit_code":0}}`)
+		fmt.Println(`{"type":"item.completed","item":{"id":"item-3","type":"reasoning","text":"thinking hard"}}`)
+		fmt.Println(doneLine)
+		return 0
+	case "failure":
+		fmt.Println(initLine)
+		fmt.Println(`{"type":"turn.failed","error":{"message":"boom"}}`)
+		return 1
+	case "mixed":
+		fmt.Println(initLine)
+		fmt.Println("not json")
+		fmt.Println(`{"type":"unknown_record","secret":"raw-secret"}`)
+		fmt.Println(`{"type":"item.completed","item":{"type":"mystery","secret":"item-secret"}}`)
+		fmt.Println(`{"type":"error","message":"error-secret"}`)
+		fmt.Println(`{"type":"item.completed","item":{"id":"item-1","type":"agent_message","text":"hello-secret"}}`)
+		fmt.Println(`{"type":"item.completed","item":{"id":"item-2","type":"command_execution","command":"echo secret","status":"completed"}}`)
+		fmt.Println(`{"type":"item.completed","item":{"id":"item-3","type":"file_change","changes":[{"path":"a.txt","secret":"change-secret"}]}}`)
+		fmt.Println(`{"type":"item.completed","item":{"id":"item-4","type":"mcp_tool_call","server":"srv","tool":"tool","arguments":{"secret":"arg-secret"}}}`)
+		fmt.Println(`{"type":"item.completed","item":{"id":"item-5","type":"web_search","query":"query-secret"}}`)
+		fmt.Fprintln(os.Stderr, "stderr-secret")
+		fmt.Println(doneLine)
+		return 0
+	case "big-message":
+		fmt.Println(initLine)
+		fmt.Println(`{"type":"item.completed","item":{"id":"item-1","type":"agent_message","text":"` + strings.Repeat("s", 6000) + `"}}`)
+		fmt.Println(doneLine)
+		return 0
+	case "oversize":
+		fmt.Println(initLine)
+		fmt.Println(strings.Repeat("x", 1100*1024))
+		fmt.Println(doneLine)
+		return 0
+	case "error-exit0":
+		fmt.Println(initLine)
+		fmt.Println(`{"type":"turn.failed","error":{"message":"bad"}}`)
+		return 0
+	case "missing-result":
+		fmt.Println(initLine)
+		return 0
+	case "duplicate-result":
+		fmt.Println(initLine)
+		fmt.Println(doneLine)
+		fmt.Println(doneLine)
+		return 0
+	case "hang":
+		signal.Ignore(syscall.SIGTERM)
+		fmt.Println(initLine)
+		time.Sleep(30 * time.Second)
+		return 0
+	case "hang-child":
+		child := exec.Command(os.Args[0], "child")
+		child.Env = append(os.Environ(), "ORCH_CODEX_STUB=1", "ORCH_CODEX_STUB_ROLE=child")
+		if err := child.Start(); err != nil {
+			fmt.Fprintf(os.Stderr, "codex stub: start child: %v\n", err)
+			return 2
+		}
+		if pidfile := os.Getenv("ORCH_CODEX_STUB_PIDFILE"); pidfile != "" {
+			if err := os.WriteFile(pidfile, []byte(strconv.Itoa(child.Process.Pid)), 0o600); err != nil {
+				return 2
+			}
+		}
+		signal.Ignore(syscall.SIGTERM)
+		fmt.Println(initLine)
+		time.Sleep(30 * time.Second)
+		return 0
+	case "storm":
+		signal.Ignore(syscall.SIGTERM)
+		for i := 0; i < 500; i++ {
+			fmt.Fprintf(os.Stderr, "storm-%d\n", i)
+		}
+		if ready := os.Getenv("ORCH_CODEX_STUB_READYFILE"); ready != "" {
+			if err := os.WriteFile(ready, []byte("ready\n"), 0o600); err != nil {
+				return 2
+			}
+		}
+		time.Sleep(30 * time.Second)
+		return 0
+	default:
+		fmt.Fprintln(os.Stderr, "codex stub: unknown scenario")
+		return 2
+	}
+}
+
+func stubIsolation(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "stub-boundary")
+	script := `#!/bin/sh
+if [ -n "$ORCH_BOUNDARY_LOG" ]; then
+  : > "$ORCH_BOUNDARY_LOG"
+  for arg in "$@"; do printf '%s\n' "$arg" >> "$ORCH_BOUNDARY_LOG"; done
+fi
+while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done
+shift
+[ "$#" -gt 0 ] || exit 2
+exec "$@"
+`
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func stubHost(t *testing.T, scenario string, extraEnv ...string) *codex.Host {
+	t.Helper()
+	env := []string{
+		"ORCH_CODEX_STUB=1",
+		"ORCH_CODEX_STUB_SCENARIO=" + scenario,
+		"ORCH_CODEX_STUB_EXPECT_PROMPT=" + stubPrompt,
+		"ORCH_CODEX_STUB_ALLOW_RESUME=1",
+	}
+	env = append(env, extraEnv...)
+	fixed := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	return codex.New(codex.Options{
+		Path:          os.Args[0],
+		Env:           env,
+		ProbeEnv:      []string{"ORCH_CODEX_STUB=1"},
+		IsolationPath: stubIsolation(t),
+		Grace:         100 * time.Millisecond,
+		Clock:         func() time.Time { return fixed },
+		Payload:       host.PayloadPolicy{Content: host.ContentRaw},
+	})
+}
+
+func policyHost(t *testing.T, policy host.PayloadPolicy, delivery host.DeliveryPolicy, scenario string, extraEnv ...string) *codex.Host {
+	t.Helper()
+	env := []string{
+		"ORCH_CODEX_STUB=1",
+		"ORCH_CODEX_STUB_SCENARIO=" + scenario,
+		"ORCH_CODEX_STUB_EXPECT_PROMPT=" + stubPrompt,
+	}
+	env = append(env, extraEnv...)
+	return codex.New(codex.Options{
+		Path:          os.Args[0],
+		Env:           env,
+		ProbeEnv:      []string{"ORCH_CODEX_STUB=1"},
+		IsolationPath: stubIsolation(t),
+		Grace:         100 * time.Millisecond,
+		Payload:       policy,
+		Delivery:      delivery,
+	})
+}
+
+func stubSpec(t *testing.T) host.LaunchSpec {
+	t.Helper()
+	return host.LaunchSpec{
+		AssignmentID: "A-001",
+		MissionID:    "M-001",
+		Workspace:    t.TempDir(),
+		Prompt:       stubPrompt,
+		Deadline:     time.Now().Add(time.Minute),
+	}
+}
+
+func stubResumeSpec(t *testing.T) host.ResumeSpec {
+	t.Helper()
+	return host.ResumeSpec{
+		MissionID:       "M-001",
+		AssignmentID:    "A-001",
+		Workspace:       t.TempDir(),
+		Prompt:          stubPrompt,
+		NativeSessionID: "thread-stub-1",
+		Deadline:        time.Now().Add(time.Minute),
+	}
+}
+
+func TestCodexConformance(t *testing.T) {
+	hosttest.Run(t, hosttest.Factory{
+		New: func(t *testing.T) host.Host { return stubHost(t, "success") },
+		ValidSpec: func(t *testing.T) host.LaunchSpec {
+			return stubSpec(t)
+		},
+		InvalidSpec: func(t *testing.T) host.LaunchSpec {
+			spec := stubSpec(t)
+			spec.Prompt = "   "
+			return spec
+		},
+		ValidResume: func(t *testing.T) host.ResumeSpec {
+			spec := stubResumeSpec(t)
+			spec.RunID = "resume-conformance-1"
+			return spec
+		},
+		InvalidResume: func(t *testing.T) host.ResumeSpec {
+			spec := stubResumeSpec(t)
+			spec.NativeSessionID = ""
+			return spec
+		},
+	})
+}
+
+func TestProbeAndCapabilities(t *testing.T) {
+	caps := stubHost(t, "success").Probe()
+	if caps.Host != codex.HostName || caps.Version != "codex-cli 0.176.0-stub" ||
+		caps.Launch != host.Advisory || caps.Resume != host.Advisory ||
+		caps.EventStream != host.Advisory || caps.Stop != host.Enforced {
+		t.Fatalf("probe = %+v", caps)
+	}
+	missing := codex.New(codex.Options{Path: filepath.Join(t.TempDir(), "no-such-codex")}).Probe()
+	if missing.Version != "" || missing.Launch != host.Unsupported || missing.Stop != host.Unsupported {
+		t.Fatalf("missing binary probe = %+v", missing)
+	}
+	unavailable := codex.New(codex.Options{
+		Path:          os.Args[0],
+		Env:           []string{"ORCH_CODEX_STUB=1", "ORCH_CODEX_STUB_SCENARIO=success"},
+		ProbeEnv:      []string{"ORCH_CODEX_STUB=1"},
+		IsolationPath: filepath.Join(t.TempDir(), "missing-boundary"),
+	})
+	caps = unavailable.Probe()
+	if caps.Version != "codex-cli 0.176.0-stub" || caps.Launch != host.Unsupported ||
+		caps.Resume != host.Unsupported || caps.Stop != host.Unsupported || caps.EventStream != host.Unsupported {
+		t.Fatalf("probe without isolation = %+v", caps)
+	}
+	if handle, stream, err := unavailable.Start(stubSpec(t)); !errors.Is(err, host.ErrIsolationUnavailable) || handle != (host.RunHandle{}) || stream != nil {
+		t.Fatalf("Start without isolation = handle %+v stream %v err %v", handle, stream, err)
+	}
+	failing := filepath.Join(t.TempDir(), "failing-boundary")
+	if err := os.WriteFile(failing, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h := codex.New(codex.Options{Path: os.Args[0], Env: []string{"ORCH_CODEX_STUB=1", "ORCH_CODEX_STUB_SCENARIO=success"}, ProbeEnv: []string{"ORCH_CODEX_STUB=1"}, IsolationPath: failing})
+	if handle, stream, err := h.Start(stubSpec(t)); !errors.Is(err, host.ErrIsolationUnavailable) || handle != (host.RunHandle{}) || stream != nil {
+		t.Fatalf("Start with failing boundary = handle %+v stream %v err %v", handle, stream, err)
+	}
+}
+
+func TestStartRejectsInvalidSpecs(t *testing.T) {
+	h := stubHost(t, "success")
+	cases := map[string]func(*host.LaunchSpec){
+		"missing mission":    func(s *host.LaunchSpec) { s.MissionID = "" },
+		"missing assignment": func(s *host.LaunchSpec) { s.AssignmentID = "" },
+		"missing prompt":     func(s *host.LaunchSpec) { s.Prompt = "" },
+		"argv supplied":      func(s *host.LaunchSpec) { s.Argv = []string{"sh", "-c", "true"} },
+		"scenario supplied":  func(s *host.LaunchSpec) { s.Scenario = "success" },
+		"missing workspace":  func(s *host.LaunchSpec) { s.Workspace = "" },
+		"missing deadline":   func(s *host.LaunchSpec) { s.Deadline = time.Time{} },
+		"past deadline":      func(s *host.LaunchSpec) { s.Deadline = time.Now().Add(-time.Second) },
+		"negative attempt":   func(s *host.LaunchSpec) { s.Attempt = -1 },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			spec := stubSpec(t)
+			mutate(&spec)
+			handle, stream, err := h.Start(spec)
+			if !errors.Is(err, host.ErrInvalidSpec) || handle != (host.RunHandle{}) || stream != nil {
+				t.Fatalf("Start = handle %+v stream %v err %v", handle, stream, err)
+			}
+		})
+	}
+	file := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec := stubSpec(t)
+	spec.Workspace = file
+	if _, _, err := h.Start(spec); !errors.Is(err, host.ErrInvalidSpec) {
+		t.Fatalf("file workspace err = %v", err)
+	}
+}
+
+func TestSuccessNormalizationAndBoundary(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "boundary.args")
+	h := stubHost(t, "success", "ORCH_BOUNDARY_LOG="+log)
+	spec := stubSpec(t)
+	handle, stream, err := h.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := hosttest.Collect(t, stream)
+	wantTypes := []string{host.EventRunStarted, "session.started", "turn.started", host.EventRunOutput, "run.tool_use", "run.reasoning", "run.result", host.EventRunTerminated}
+	if len(events) != len(wantTypes) {
+		t.Fatalf("got %d events, want %d: %+v", len(events), len(wantTypes), events)
+	}
+	for i, want := range wantTypes {
+		if events[i].Type != want {
+			t.Fatalf("event %d type = %q, want %q", i, events[i].Type, want)
+		}
+	}
+	if events[1].Payload["session_id"] != "thread-stub-1" {
+		t.Fatalf("session.started = %+v", events[1].Payload)
+	}
+	if events[3].Payload["stream"] != "assistant" || events[3].Payload["text"] != "hello from codex" {
+		t.Fatalf("run.output = %+v", events[3].Payload)
+	}
+	if events[4].Payload["name"] != "command" || events[4].Payload["command"] != "echo hi" || events[4].Payload["exit_code"] != 0 {
+		t.Fatalf("tool use = %+v", events[4].Payload)
+	}
+	if events[5].Payload["text"] != "thinking hard" {
+		t.Fatalf("reasoning = %+v", events[5].Payload)
+	}
+	if events[6].Payload["subtype"] != "turn.completed" {
+		t.Fatalf("result = %+v", events[6].Payload)
+	}
+	last := events[len(events)-1]
+	if last.Payload["outcome"] != host.OutcomeExited || last.Payload["result"] != "success" ||
+		last.Payload["session_id"] != "thread-stub-1" || last.Payload["exit_code"] != 0 {
+		t.Fatalf("terminal = %+v", last)
+	}
+	if handle.RunID == "" || handle.Attempt != 1 || handle.Host != codex.HostName || handle.PID <= 0 || handle.ProcessIdentity == "" {
+		t.Fatalf("handle = %+v", handle)
+	}
+	if events[0].Payload["pid"] != handle.PID || events[0].Payload["process_identity"] != handle.ProcessIdentity {
+		t.Fatalf("started identity = %+v", events[0].Payload)
+	}
+	workspace, err := filepath.Abs(spec.Workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotArgs := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	wantArgs := []string{
+		"--die-with-parent", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--ro-bind", "/", "/",
+		"--bind", workspace, workspace, "--chdir", workspace,
+		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--",
+		os.Args[0], "exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check", "-",
+	}
+	if !reflect.DeepEqual(gotArgs, wantArgs) {
+		t.Fatalf("boundary argv = %q, want %q", gotArgs, wantArgs)
+	}
+	if err := h.Stop(handle); err != nil {
+		t.Fatalf("Stop completed run: %v", err)
+	}
+}
+
+func TestDefaultPayloadPolicyDigestsNativeContent(t *testing.T) {
+	h := policyHost(t, host.PayloadPolicy{}, host.DeliveryPolicy{}, "mixed")
+	_, stream, err := h.Start(stubSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := hosttest.Collect(t, stream)
+	encoded, _ := json.Marshal(events)
+	for _, secret := range []string{"stderr-secret", "hello-secret", "raw-secret", "item-secret", "error-secret", "echo secret", "change-secret", "arg-secret", "query-secret"} {
+		if strings.Contains(string(encoded), secret) {
+			t.Errorf("default digest policy leaked %q", secret)
+		}
+	}
+	var output, result, tool bool
+	for _, ev := range events {
+		switch ev.Type {
+		case host.EventRunOutput:
+			if ev.Payload["stream"] == "assistant" && ev.Payload["text_bytes"] == nil && ev.Payload["text_sha256"] == nil {
+				t.Errorf("assistant text not digested: %+v", ev.Payload)
+			}
+			output = true
+		case "run.result":
+			result = true
+		case "run.tool_use":
+			if ev.Payload["name"] == "command" && ev.Payload["command_sha256"] == nil {
+				t.Errorf("command not digested: %+v", ev.Payload)
+			}
+			tool = true
+		}
+	}
+	if !output || !result || !tool {
+		t.Fatalf("missing normalized events: output=%v result=%v tool=%v", output, result, tool)
+	}
+}
+
+func TestRawPayloadPolicyIsStillBounded(t *testing.T) {
+	small := policyHost(t, host.PayloadPolicy{Content: host.ContentRaw, MaxPayloadBytes: 1024}, host.DeliveryPolicy{}, "success")
+	_, stream, err := small.Start(stubSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := hosttest.Collect(t, stream)
+	found := false
+	for _, ev := range events {
+		if ev.Type == host.EventRunOutput && ev.Payload["text"] == "hello from codex" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("small raw payload did not retain text")
+	}
+	big := policyHost(t, host.PayloadPolicy{Content: host.ContentRaw, MaxPayloadBytes: 1024}, host.DeliveryPolicy{}, "big-message")
+	_, stream, err = big.Start(stubSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	events = hosttest.Collect(t, stream)
+	found = false
+	for _, ev := range events {
+		if ev.Type == host.EventRunOutput {
+			found = true
+			if _, present := ev.Payload["text"]; present {
+				t.Fatalf("oversized raw payload retained text: %v", ev.Payload)
+			}
+			if ev.Payload["text_bytes"] != 6000 || ev.Payload["text_sha256"] == nil {
+				t.Fatalf("oversized raw payload not downgraded to digest: %v", ev.Payload)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing run.output")
+	}
+}
+
+func TestOversizedLineAndFailureScenarios(t *testing.T) {
+	oversize := stubHost(t, "oversize")
+	_, stream, err := oversize.Start(stubSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := hosttest.Collect(t, stream)
+	var tooLong, result bool
+	for _, ev := range events {
+		if ev.Type == host.EventHostOpaque && ev.Payload["native_type"] == "__line_too_long__" {
+			tooLong = true
+		}
+		if ev.Type == "run.result" && ev.Payload["subtype"] == "turn.completed" {
+			result = true
+		}
+	}
+	if !tooLong || !result || events[len(events)-1].Payload["result"] != "success" {
+		t.Fatalf("oversize events = %+v", events)
+	}
+
+	failure := stubHost(t, "failure")
+	_, stream, err = failure.Start(stubSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	events = hosttest.Collect(t, stream)
+	last := events[len(events)-1]
+	if last.Payload["outcome"] != host.OutcomeFailed || last.Payload["exit_code"] != 1 ||
+		last.Payload["result"] != "error" || last.Payload["session_id"] != "thread-stub-1" {
+		t.Fatalf("failure terminal = %+v", last)
+	}
+}
+
+func TestResultStateSeparateFromExit(t *testing.T) {
+	for scenario, want := range map[string]string{
+		"error-exit0":      "error",
+		"missing-result":   "missing",
+		"duplicate-result": "duplicate",
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			h := stubHost(t, scenario)
+			_, stream, err := h.Start(stubSpec(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			events := hosttest.Collect(t, stream)
+			last := events[len(events)-1]
+			if last.Payload["outcome"] != host.OutcomeExited || last.Payload["exit_code"] != 0 || last.Payload["result"] != want {
+				t.Fatalf("terminal = %+v, want result %s", last, want)
+			}
+		})
+	}
+}
+
+func TestStopEscalatesAndKillsProcessGroup(t *testing.T) {
+	h := stubHost(t, "hang")
+	handle, stream, err := h.Start(stubSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first := <-stream; first.Type != host.EventRunStarted {
+		t.Fatalf("first = %q", first.Type)
+	}
+	select {
+	case ev := <-stream:
+		if ev.Type != "session.started" {
+			t.Fatalf("second = %q, want session.started", ev.Type)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("stub did not start")
+	}
+	stopped := make(chan error, 1)
+	start := time.Now()
+	go func() { stopped <- h.Stop(handle) }()
+	events := hosttest.Collect(t, stream)
+	if err := <-stopped; err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("Stop took %v", elapsed)
+	}
+	last := events[len(events)-1]
+	if last.Type != host.EventRunTerminated || last.Payload["outcome"] != host.OutcomeCancelled ||
+		last.Payload["cancelled"] != true || last.Payload["signal"] != 9 {
+		t.Fatalf("terminal = %+v", last)
+	}
+	if err := h.Stop(handle); err != nil {
+		t.Fatalf("idempotent Stop: %v", err)
+	}
+
+	pidfile := filepath.Join(t.TempDir(), "child.pid")
+	hc := stubHost(t, "hang-child", "ORCH_CODEX_STUB_PIDFILE="+pidfile)
+	spec := stubSpec(t)
+	spec.AssignmentID = "A-CHILD"
+	handle, stream, err = hc.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-stream // run.started
+	<-stream // session.started
+	deadline := time.Now().Add(3 * time.Second)
+	var pid int
+	for {
+		data, err := os.ReadFile(pidfile)
+		if err == nil {
+			pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+			if pid > 0 {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("child pidfile not written")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := hc.Stop(handle); err != nil {
+		t.Fatalf("Stop hang-child: %v", err)
+	}
+	hosttest.Collect(t, stream)
+	deadline = time.Now().Add(2 * time.Second)
+	for processAliveOrZombie(pid) {
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Fatalf("child %d survived stop", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestDeadlineTerminatesRun(t *testing.T) {
+	h := stubHost(t, "hang")
+	spec := stubSpec(t)
+	spec.Deadline = time.Now().Add(250 * time.Millisecond)
+	start := time.Now()
+	_, stream, err := h.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := hosttest.Collect(t, stream)
+	if time.Since(start) > 5*time.Second {
+		t.Fatalf("deadline took %v", time.Since(start))
+	}
+	last := events[len(events)-1]
+	if last.Type != host.EventRunTerminated || last.Payload["outcome"] != host.OutcomeTimedOut ||
+		last.Payload["timed_out"] != true || last.Payload["signal"] != 9 {
+		t.Fatalf("terminal = %+v", last)
+	}
+}
+
+func TestStopDoesNotWaitForConsumerDrain(t *testing.T) {
+	ready := filepath.Join(t.TempDir(), "ready")
+	h := stubHost(t, "storm", "ORCH_CODEX_STUB_READYFILE="+ready)
+	handle, stream, err := h.Start(stubSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("storm stub did not finish writing")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	stopped := make(chan error, 1)
+	go func() { stopped <- h.Stop(handle) }()
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatalf("Stop: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop blocked on an undrained stream")
+	}
+	events := hosttest.Collect(t, stream)
+	if len(events) == 0 || events[len(events)-1].Type != host.EventRunTerminated {
+		t.Fatalf("events = %+v", events)
+	}
+}
+
+func TestSpoolOverflowCountsDropsAndKeepsTerminal(t *testing.T) {
+	h := policyHost(t, host.PayloadPolicy{}, host.DeliveryPolicy{MaxQueuedEvents: 4, MaxSpoolBytes: 4096}, "storm")
+	handle, stream, err := h.Start(stubSpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Do not drain yet: let the storm overflow the queue and spool so drops
+	// are counted before Stop seals the stream.
+	time.Sleep(300 * time.Millisecond)
+	start := time.Now()
+	if err := h.Stop(handle); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatalf("Stop took %v", time.Since(start))
+	}
+	events := hosttest.Collect(t, stream)
+	last := events[len(events)-1]
+	if last.Type != host.EventRunTerminated || last.Payload["outcome"] != host.OutcomeCancelled {
+		t.Fatalf("last = %+v", last)
+	}
+	dropped := numeric(last.Payload["events_dropped"])
+	if dropped == 0 {
+		t.Fatalf("terminal missing events_dropped: %+v", last.Payload)
+	}
+	if len(events) >= 500 {
+		t.Fatalf("delivered %d events; drops were not enforced", len(events))
+	}
+}
+
+func numeric(v any) int64 {
+	switch n := v.(type) {
+	case int:
+		return int64(n)
+	case int64:
+		return n
+	case float64:
+		return int64(n)
+	}
+	return 0
+}
+
+func TestResumeStreamsAndValidatesIdentity(t *testing.T) {
+	h := stubHost(t, "success")
+	spec := stubResumeSpec(t)
+	spec.RunID = "M-001-run-2"
+	spec.Attempt = 2
+	handle, stream, err := h.Resume(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handle.RunID != "M-001-run-2" || handle.Attempt != 2 || handle.Host != codex.HostName ||
+		handle.NativeSessionID != "thread-stub-1" || handle.PID <= 0 || handle.ProcessIdentity == "" {
+		t.Fatalf("handle = %+v", handle)
+	}
+	events := hosttest.Collect(t, stream)
+	if events[0].Type != host.EventRunStarted || events[0].Payload["resumed_from_session_id"] != "thread-stub-1" {
+		t.Fatalf("started = %+v", events[0])
+	}
+	last := events[len(events)-1]
+	if last.Type != host.EventRunTerminated || last.Payload["outcome"] != host.OutcomeExited ||
+		last.Payload["result"] != "success" || last.Payload["session_id"] != "thread-stub-1" {
+		t.Fatalf("terminal = %+v", last)
+	}
+	if err := h.Stop(handle); err != nil {
+		t.Fatalf("Stop resumed: %v", err)
+	}
+
+	failing := stubHost(t, "failure")
+	spec.RunID = "resume-fail-1"
+	_, stream, err = failing.Resume(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events = hosttest.Collect(t, stream)
+	last = events[len(events)-1]
+	if last.Payload["outcome"] != host.OutcomeFailed || last.Payload["exit_code"] != 1 || last.Payload["result"] != "error" {
+		t.Fatalf("failed resume terminal = %+v", last)
+	}
+
+	valid := stubHost(t, "success")
+	cases := map[string]func(*host.ResumeSpec){
+		"missing run_id":     func(s *host.ResumeSpec) { s.RunID = "" },
+		"missing mission":    func(s *host.ResumeSpec) { s.MissionID = "" },
+		"missing assignment": func(s *host.ResumeSpec) { s.AssignmentID = "" },
+		"missing workspace":  func(s *host.ResumeSpec) { s.Workspace = "" },
+		"missing prompt":     func(s *host.ResumeSpec) { s.Prompt = "  " },
+		"missing session":    func(s *host.ResumeSpec) { s.NativeSessionID = "" },
+		"session newline":    func(s *host.ResumeSpec) { s.NativeSessionID = "sess\n1" },
+		"missing deadline":   func(s *host.ResumeSpec) { s.Deadline = time.Time{} },
+		"past deadline":      func(s *host.ResumeSpec) { s.Deadline = time.Now().Add(-time.Second) },
+		"negative attempt":   func(s *host.ResumeSpec) { s.Attempt = -1 },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			candidate := stubResumeSpec(t)
+			mutate(&candidate)
+			handle, stream, err := valid.Resume(candidate)
+			if !errors.Is(err, host.ErrInvalidSpec) || handle != (host.RunHandle{}) || stream != nil {
+				t.Fatalf("Resume = handle %+v stream %v err %v", handle, stream, err)
+			}
+		})
+	}
+}
+
+func TestProbeEnvSeparationAndConfigValidation(t *testing.T) {
+	h := codex.New(codex.Options{
+		Path:          os.Args[0],
+		Env:           []string{"ORCH_CODEX_STUB=1", "ORCH_CODEX_STUB_PROBE_LEAK=topsecret"},
+		ProbeEnv:      []string{"ORCH_CODEX_STUB=1"},
+		IsolationPath: stubIsolation(t),
+	})
+	caps := h.Probe()
+	if caps.Version != "codex-cli 0.176.0-stub" || caps.Launch != host.Advisory || caps.EventStream != host.Advisory {
+		t.Fatalf("probe = %+v", caps)
+	}
+	invalid := codex.New(codex.Options{Path: os.Args[0], Env: []string{"NOT_AN_ENTRY"}})
+	if caps := invalid.Probe(); caps.Version != "" || caps.Launch != host.Unsupported {
+		t.Fatalf("invalid config probe = %+v", caps)
+	}
+	if _, _, err := invalid.Start(stubSpec(t)); !errors.Is(err, host.ErrInvalidSpec) {
+		t.Fatalf("invalid config Start err = %v", err)
+	}
+	badPolicy := codex.New(codex.Options{Path: os.Args[0], Payload: host.PayloadPolicy{Content: "raw-everything"}})
+	if caps := badPolicy.Probe(); caps.Version != "" || caps.Launch != host.Unsupported {
+		t.Fatalf("invalid payload policy probe = %+v", caps)
+	}
+	badDelivery := codex.New(codex.Options{Path: os.Args[0], Delivery: host.DeliveryPolicy{MaxSpoolBytes: 1}})
+	if caps := badDelivery.Probe(); caps.Version != "" || caps.Launch != host.Unsupported {
+		t.Fatalf("invalid delivery policy probe = %+v", caps)
+	}
+}
+
+func processAliveOrZombie(pid int) bool {
+	if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+		return false
+	}
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return false
+	}
+	text := string(data)
+	idx := strings.LastIndexByte(text, ')')
+	if idx < 0 || idx+2 >= len(text) {
+		return false
+	}
+	state := text[idx+2]
+	return state != 'Z' && state != 'X'
+}

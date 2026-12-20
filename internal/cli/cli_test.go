@@ -85,19 +85,23 @@ func TestHostListReportsFakeHonestly(t *testing.T) {
 		t.Fatalf("exit = %d", code)
 	}
 	list := env.Result.([]any)
-	if len(list) != 2 {
-		t.Fatalf("got %d hosts, want fake and claude-code", len(list))
+	if len(list) != 3 {
+		t.Fatalf("got %d hosts, want fake, claude-code and codex", len(list))
 	}
 	caps := list[0].(map[string]any)
 	if caps["host"] != "fake" || caps["resume"] != "unsupported" {
 		t.Fatalf("fake capabilities = %+v", caps)
 	}
 	claudeCaps := list[1].(map[string]any)
-	if claudeCaps["host"] != "claude-code" || claudeCaps["resume"] != "unsupported" {
+	if claudeCaps["host"] != "claude-code" || claudeCaps["resume"] != "advisory" {
 		t.Fatalf("claude capabilities = %+v", claudeCaps)
 	}
 	if claudeCaps["version"] != "test-stub" || claudeCaps["launch"] != "advisory" || claudeCaps["stop"] != "enforced" || claudeCaps["event_stream"] != "advisory" {
 		t.Fatalf("claude capabilities = %+v", claudeCaps)
+	}
+	codexCaps := list[2].(map[string]any)
+	if codexCaps["host"] != "codex" || codexCaps["version"] != "codex-stub" || codexCaps["resume"] != "advisory" || codexCaps["launch"] != "advisory" || codexCaps["stop"] != "enforced" || codexCaps["event_stream"] != "advisory" {
+		t.Fatalf("codex capabilities = %+v", codexCaps)
 	}
 }
 
@@ -107,8 +111,16 @@ func TestHostProbeAdapterSelection(t *testing.T) {
 		t.Fatalf("exit = %d", code)
 	}
 	caps := env.Result.(map[string]any)
-	if caps["host"] != "claude-code" || caps["resume"] != "unsupported" {
+	if caps["host"] != "claude-code" || caps["resume"] != "advisory" {
 		t.Fatalf("capabilities = %+v", caps)
+	}
+	code, env, _ = run(t, "--json", "host", "probe", "--adapter", "codex")
+	if code != ExitOK {
+		t.Fatalf("codex probe exit = %d", code)
+	}
+	caps = env.Result.(map[string]any)
+	if caps["host"] != "codex" || caps["resume"] != "advisory" {
+		t.Fatalf("codex capabilities = %+v", caps)
 	}
 	code, _, _ = run(t, "--json", "host", "probe", "--adapter", "unknown")
 	if code != ExitUsage {
@@ -123,6 +135,13 @@ func TestHostProbeClaudeRequiresConfiguredAdapter(t *testing.T) {
 	code := app.Run([]string{"--json", "host", "probe", "--adapter", "claude"})
 	if code != ExitUnsupported {
 		t.Fatalf("exit = %d, want %d; stdout=%s", code, ExitUnsupported, stdout.String())
+	}
+	stdout.Reset()
+	app = New(&stdout, &stderr)
+	app.Codex = nil
+	code = app.Run([]string{"--json", "host", "probe", "--adapter", "codex"})
+	if code != ExitUnsupported {
+		t.Fatalf("codex exit = %d, want %d; stdout=%s", code, ExitUnsupported, stdout.String())
 	}
 }
 

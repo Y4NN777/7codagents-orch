@@ -15,6 +15,7 @@ import (
 
 	"github.com/Y4NN777/7codagents-orch/internal/host"
 	"github.com/Y4NN777/7codagents-orch/internal/host/claude"
+	"github.com/Y4NN777/7codagents-orch/internal/host/codex"
 	"github.com/Y4NN777/7codagents-orch/internal/host/fake"
 )
 
@@ -69,6 +70,7 @@ type App struct {
 	Stderr io.Writer
 	Fake   host.Host
 	Claude host.Host
+	Codex  host.Host
 	// Root is the repository root used by doctor; empty means discover.
 	Root string
 	// DBPath overrides the state database; empty uses ORCH_DB or
@@ -78,7 +80,13 @@ type App struct {
 
 // New returns an App wired with the fake host.
 func New(stdout, stderr io.Writer) *App {
-	return &App{Stdout: stdout, Stderr: stderr, Fake: fake.New(nil), Claude: claude.New(claude.Options{})}
+	return &App{
+		Stdout: stdout,
+		Stderr: stderr,
+		Fake:   fake.New(nil),
+		Claude: claude.New(claude.Options{}),
+		Codex:  codex.New(codex.Options{}),
+	}
 }
 
 // Run parses args (without the program name) and returns a process exit code.
@@ -239,6 +247,9 @@ func (a *App) host(args []string) (any, error) {
 		if a.Claude != nil {
 			caps = append(caps, a.Claude.Probe())
 		}
+		if a.Codex != nil {
+			caps = append(caps, a.Codex.Probe())
+		}
 		return caps, nil
 	case "probe":
 		return a.probeHost(args[1:])
@@ -276,8 +287,13 @@ func (a *App) probeHost(args []string) (any, error) {
 			return nil, &codedError{code: ExitUnsupported, kind: "unsupported", err: errors.New("claude adapter is not configured")}
 		}
 		return a.Claude.Probe(), nil
+	case "codex":
+		if a.Codex == nil {
+			return nil, &codedError{code: ExitUnsupported, kind: "unsupported", err: errors.New("codex adapter is not configured")}
+		}
+		return a.Codex.Probe(), nil
 	default:
-		return nil, usagef("host probe: unknown adapter %q (want fake or claude-code)", adapter)
+		return nil, usagef("host probe: unknown adapter %q (want fake, claude-code or codex)", adapter)
 	}
 }
 
