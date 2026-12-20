@@ -12,10 +12,13 @@ import (
 	"time"
 
 	"github.com/Y4NN777/7codagents-orch/internal/execution"
+	"github.com/Y4NN777/7codagents-orch/internal/host"
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 	"github.com/Y4NN777/7codagents-orch/internal/workspace"
 )
+
+const maxNativePromptBytes = 64 << 10
 
 // missionRun materialises a disposable workspace, moves the mission to
 // Running, supervises the worker and records its observed outcome. The
@@ -26,9 +29,12 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 	source := fs.String("source", "", "source directory to copy into the workspace")
 	dest := fs.String("workspace", "", "destination workspace path; must not exist")
 	timeout := fs.Duration("timeout", 0, "worker timeout (0 means no timeout)")
-	hostName := fs.String("host", "local", "execution mode: local or fake")
+	hostName := fs.String("host", "local", "execution mode: local, fake or a native adapter")
 	scenario := fs.String("scenario", "", "fake host scenario (success, failure, crash, timeout)")
 	assignment := fs.String("assignment", "", "assignment identifier for host runs")
+	prompt := fs.String("prompt", "", "prompt text for native hosts (visible in process list; prefer --prompt-file)")
+	promptFile := fs.String("prompt-file", "", "file containing the prompt for native hosts")
+	nativeOptIn := fs.Bool("native-opt-in", false, "explicitly authorize a real native host launch that may contact a provider and incur cost")
 	if err := fs.Parse(args); err != nil {
 		return nil, usagef("mission run: %v", err)
 	}
@@ -39,17 +45,23 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 	if *timeout < 0 {
 		return nil, usagef("mission run: --timeout must not be negative")
 	}
+	var (
+		adapter    host.Host
+		canonical  = *hostName
+		native     bool
+		nativeText string
+	)
 	switch *hostName {
 	case "local":
-		if *scenario != "" || *assignment != "" {
-			return nil, usagef("mission run: --scenario and --assignment require --host fake")
+		if *scenario != "" || *assignment != "" || *prompt != "" || *promptFile != "" || *nativeOptIn {
+			return nil, usagef("mission run: --scenario, --assignment, --prompt, --prompt-file and --native-opt-in require a host adapter")
 		}
 		if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
 			return nil, usagef("mission run requires a worker command after --")
 		}
 	case "fake":
-		if a.Fake == nil {
-			return nil, &codedError{code: ExitUnsupported, kind: "unsupported", err: errors.New("fake host adapter is not configured")}
+		if *prompt != "" || *promptFile != "" || *nativeOptIn {
+			return nil, usagef("mission run: --prompt, --prompt-file and --native-opt-in require a native host")
 		}
 		if *scenario == "" {
 			*scenario = "success"
@@ -67,14 +79,60 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 		} else if strings.TrimSpace(argv[0]) == "" {
 			return nil, usagef("mission run requires a non-empty simulated argv")
 		}
+		canonical = "fake"
+		adapter = a.Fake
+		if adapter == nil {
+			return nil, &codedError{code: ExitUnsupported, kind: "unsupported", err: errors.New("fake host adapter is not configured")}
+		}
 	case "claude", "claude-code", "codex":
-		return nil, &codedError{code: ExitUnsupported, kind: "unsupported",
-			err: errors.New("mission run: native hosts require an isolation boundary and explicit opt-in; only --host fake is wired for mission execution")}
+		native = true
+		if *hostName == "claude" {
+			canonical = "claude-code"
+		}
+		if *scenario != "" {
+			return nil, usagef("mission run: --scenario requires --host fake")
+		}
+		if *nativeOptIn != true {
+			return nil, usagef("mission run: native hosts require explicit --native-opt-in (may contact a provider and incur cost)")
+		}
+		if len(argv) > 0 {
+			return nil, usagef("mission run: native hosts accept no argv after --; use --prompt or --prompt-file")
+		}
+		if *timeout <= 0 {
+			return nil, usagef("mission run: native hosts require a positive --timeout deadline")
+		}
+		text, err := readNativePrompt(*prompt, *promptFile)
+		if err != nil {
+			return nil, err
+		}
+		nativeText = text
+		if *assignment == "" {
+			*assignment = "default"
+		}
+		if canonical == "claude-code" {
+			adapter = a.Claude
+		} else {
+			adapter = a.Codex
+		}
+		if adapter == nil {
+			return nil, &codedError{code: ExitUnsupported, kind: "unsupported", err: fmt.Errorf("native host %s adapter is not configured", canonical)}
+		}
+		// Probe is local-only (version + isolation boundary probe). Refuse
+		// before creating a workspace or state when launch is unsupported.
+		caps := adapter.Probe()
+		if caps.Launch == host.Unsupported {
+			detail := caps.Detail
+			if detail == "" {
+				detail = "adapter or isolation boundary is unavailable"
+			}
+			return nil, &codedError{code: ExitUnsupported, kind: "unsupported",
+				err: fmt.Errorf("mission run: native host %s cannot launch: %s", canonical, detail)}
+		}
 	default:
-		return nil, usagef("mission run: unknown host %q (want local or fake)", *hostName)
+		return nil, usagef("mission run: unknown host %q (want local, fake, claude-code or codex)", *hostName)
 	}
-	if *hostName == "fake" {
-		return a.missionRunHost(open, *id, *source, *dest, *hostName, *scenario, *assignment, argv, *timeout)
+	if *hostName == "fake" || native {
+		return a.missionRunHost(open, adapter, canonical, *id, *source, *dest, *scenario, *assignment, nativeText, argv, *timeout)
 	}
 	return withStore(open, func(st store.Store) (any, error) {
 		ctx := context.Background()
@@ -184,6 +242,35 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 		}
 		return result, runExitError(finished)
 	})
+}
+
+// readNativePrompt resolves the explicit prompt for a native host launch. It
+// is kept out of argv and errors so it is not recorded in the attempt journal.
+func readNativePrompt(prompt, promptFile string) (string, error) {
+	if prompt != "" && promptFile != "" {
+		return "", usagef("mission run: --prompt and --prompt-file are mutually exclusive")
+	}
+	if prompt == "" && promptFile == "" {
+		return "", usagef("mission run: native hosts require --prompt or --prompt-file")
+	}
+	text := prompt
+	if promptFile != "" {
+		data, err := os.ReadFile(promptFile)
+		if err != nil {
+			return "", usagef("mission run: --prompt-file: %v", err)
+		}
+		if len(data) > maxNativePromptBytes {
+			return "", usagef("mission run: prompt exceeds %d bytes", maxNativePromptBytes)
+		}
+		text = string(data)
+	}
+	if len(text) > maxNativePromptBytes {
+		return "", usagef("mission run: prompt exceeds %d bytes", maxNativePromptBytes)
+	}
+	if strings.TrimSpace(text) == "" {
+		return "", usagef("mission run: prompt must not be empty")
+	}
+	return text, nil
 }
 
 // prepareRunDir creates the per-run metadata directory and verifies that both

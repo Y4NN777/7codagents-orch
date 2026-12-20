@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -188,8 +189,8 @@ func TestMissionRunHostRefusalsLeaveNoState(t *testing.T) {
 		{"unknown scenario", []string{"--host", "fake", "--scenario", "party"}, ExitUsage},
 		{"scenario on local", []string{"--scenario", "success", "--", "true"}, ExitUsage},
 		{"assignment on local", []string{"--assignment", "A-1", "--", "true"}, ExitUsage},
-		{"native host claude", []string{"--host", "claude-code"}, ExitUnsupported},
-		{"native host codex", []string{"--host", "codex"}, ExitUnsupported},
+		{"native host claude without opt-in", []string{"--host", "claude-code"}, ExitUsage},
+		{"native host codex without opt-in", []string{"--host", "codex"}, ExitUsage},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -228,21 +229,263 @@ func TestMissionRunHostRefusalsLeaveNoState(t *testing.T) {
 	}
 }
 
-type scriptedHost struct {
-	events   func(spec host.LaunchSpec) []host.Event
-	stopErr  error
-	startErr error
+func TestMissionRunNativeFlagRefusalsLeaveNoState(t *testing.T) {
+	oversize := filepath.Join(t.TempDir(), "oversize-prompt")
+	if err := os.WriteFile(oversize, bytes.Repeat([]byte("x"), maxNativePromptBytes+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missingFile := filepath.Join(t.TempDir(), "missing-prompt")
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"claude without opt-in", []string{"--host", "claude", "--prompt", "do work", "--timeout", "30s"}},
+		{"codex without opt-in", []string{"--host", "codex", "--prompt", "do work", "--timeout", "30s"}},
+		{"native without prompt", []string{"--host", "claude", "--native-opt-in", "--timeout", "30s"}},
+		{"native with both prompts", []string{"--host", "claude", "--native-opt-in", "--prompt", "do work", "--prompt-file", oversize, "--timeout", "30s"}},
+		{"native without timeout", []string{"--host", "claude", "--native-opt-in", "--prompt", "do work"}},
+		{"native with argv", []string{"--host", "claude", "--native-opt-in", "--prompt", "do work", "--timeout", "30s", "--", "tool"}},
+		{"native with scenario", []string{"--host", "claude", "--native-opt-in", "--prompt", "do work", "--timeout", "30s", "--scenario", "success"}},
+		{"fake with prompt", []string{"--host", "fake", "--prompt", "do work"}},
+		{"fake with prompt-file", []string{"--host", "fake", "--prompt-file", oversize}},
+		{"fake with native opt-in", []string{"--host", "fake", "--native-opt-in"}},
+		{"local with native opt-in", []string{"--native-opt-in", "--", "true"}},
+		{"local with prompt", []string{"--prompt", "do work", "--", "true"}},
+		{"local with assignment", []string{"--assignment", "A-1", "--", "true"}},
+		{"unreadable prompt file", []string{"--host", "codex", "--native-opt-in", "--prompt-file", missingFile, "--timeout", "30s"}},
+		{"empty prompt", []string{"--host", "codex", "--native-opt-in", "--prompt", "   ", "--timeout", "30s"}},
+		{"oversize prompt file", []string{"--host", "codex", "--native-opt-in", "--prompt-file", oversize, "--timeout", "30s"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := filepath.Join(t.TempDir(), ".orch", "state.db")
+			readyCLI(t, db, "M-HOST")
+			src := newSource(t)
+			ws := filepath.Join(t.TempDir(), "workspace")
+			args := []string{"mission", "run", "--id", "M-HOST", "--source", src, "--workspace", ws}
+			args = append(args, tc.args...)
+			code, env := runDB(t, db, args...)
+			if code != ExitUsage || env.OK || env.Error == nil || env.Error.Kind != "usage" {
+				t.Fatalf("run: exit = %d env = %+v", code, env)
+			}
+			if _, err := os.Stat(ws); !os.IsNotExist(err) {
+				t.Fatalf("refused run created workspace: %v", err)
+			}
+			code, env = runDB(t, db, "mission", "show", "--id", "M-HOST")
+			if code != ExitOK || resultMap(t, env)["state"] != "Ready" || resultMap(t, env)["revision"] != float64(2) {
+				t.Fatalf("mission changed: %+v", env)
+			}
+		})
+	}
 }
 
-func (scriptedHost) Probe() host.Capabilities {
-	return host.Capabilities{Host: "fake", Version: "scripted", Launch: host.Enforced, Resume: host.Unsupported, Stop: host.Enforced, EventStream: host.Enforced}
+func TestMissionRunNativeHostLaunchesThroughAdapter(t *testing.T) {
+	cases := []struct {
+		name     string
+		hostArg  string
+		hostName string
+		direct   bool
+	}{
+		{"claude prompt file", "claude", "claude-code", false},
+		{"codex prompt text", "codex", "codex", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db := dbPath(t)
+			readyCLI(t, db, "M-NATIVE")
+			src := newSource(t)
+			ws := filepath.Join(t.TempDir(), "workspace")
+			const secretPrompt = "top-secret-native-prompt-123"
+			var captured []host.LaunchSpec
+			adapter := scriptedHost{
+				name: tc.hostName,
+				events: func(spec host.LaunchSpec) []host.Event {
+					captured = append(captured, spec)
+					return []host.Event{
+						scriptEvent(spec, 1, "ev-1", "run.started", map[string]any{"session_id": "sess-native-1"}),
+						scriptEvent(spec, 2, "ev-2", "run.output", map[string]any{"stream": "stdout", "text_sha256": "digest"}),
+						scriptEvent(spec, 3, "ev-3", "run.terminated", map[string]any{"outcome": "exited", "exit_code": 0, "session_id": "sess-native-1"}),
+					}
+				},
+			}
+			app := newTestApp(&bytes.Buffer{}, &bytes.Buffer{})
+			app.DBPath = db
+			if tc.hostName == "claude-code" {
+				app.Claude = adapter
+			} else {
+				app.Codex = adapter
+			}
+			args := []string{"mission", "run", "--id", "M-NATIVE", "--source", src, "--workspace", ws,
+				"--host", tc.hostArg, "--native-opt-in", "--assignment", "A-9", "--timeout", "30s"}
+			if tc.direct {
+				args = append(args, "--prompt", secretPrompt)
+			} else {
+				promptPath := filepath.Join(t.TempDir(), "prompt.txt")
+				if err := os.WriteFile(promptPath, []byte(secretPrompt), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, "--prompt-file", promptPath)
+			}
+			before := time.Now()
+			code, env := runApp(t, app, args...)
+			if code != ExitOK || !env.OK {
+				t.Fatalf("run: exit = %d env = %+v", code, env)
+			}
+			res := resultMap(t, env)
+			if res["outcome"] != "exited" || res["host"] != tc.hostName || res["assignment"] != "A-9" ||
+				res["scenario"] != "" || res["observations"] != float64(1) {
+				t.Fatalf("result = %+v", res)
+			}
+			att := res["attempt"].(map[string]any)
+			if att["host"] != tc.hostName || att["native_session_id"] != "sess-native-1" || att["outcome"] != "exited" {
+				t.Fatalf("attempt = %+v", att)
+			}
+			if len(att["argv"].([]any)) != 0 {
+				t.Fatalf("native attempt argv = %+v, want empty", att["argv"])
+			}
+			if len(captured) != 1 {
+				t.Fatalf("captured launches = %d, want 1", len(captured))
+			}
+			spec := captured[0]
+			if spec.MissionID != "M-NATIVE" || spec.AssignmentID != "A-9" || spec.Workspace != ws ||
+				spec.Prompt != secretPrompt || len(spec.Argv) != 0 || spec.Scenario != "" ||
+				spec.RunID != "M-NATIVE-run-1" || spec.Attempt != 1 {
+				t.Fatalf("launch spec = %+v", spec)
+			}
+			if spec.Deadline.Before(before.Add(25*time.Second)) || spec.Deadline.After(time.Now().Add(35*time.Second)) {
+				t.Fatalf("deadline = %s, want about 30s from now", spec.Deadline)
+			}
+			code, env = runDB(t, db, "mission", "events", "--id", "M-NATIVE")
+			if code != ExitOK {
+				t.Fatal("events failed")
+			}
+			encoded, err := json.Marshal(env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(encoded, []byte(secretPrompt)) {
+				t.Fatalf("prompt leaked into mission events: %s", encoded)
+			}
+			events := resultMap(t, env)["events"].([]any)
+			started, terminated := 0, 0
+			for _, raw := range events {
+				switch raw.(map[string]any)["type"] {
+				case "run.started":
+					started++
+				case "run.terminated":
+					terminated++
+				}
+			}
+			if started != 1 || terminated != 1 {
+				t.Fatalf("run.started=%d run.terminated=%d", started, terminated)
+			}
+			if !strings.Contains(string(encoded), tc.hostName) {
+				t.Fatalf("host name %q not recorded in events", tc.hostName)
+			}
+		})
+	}
+}
+
+func TestMissionRunNativeHostRefusesBeforeStateWhenUnavailable(t *testing.T) {
+	t.Run("probe unsupported", func(t *testing.T) {
+		db := filepath.Join(t.TempDir(), ".orch", "state.db")
+		readyCLI(t, db, "M-NATIVE")
+		src := newSource(t)
+		ws := filepath.Join(t.TempDir(), "workspace")
+		app := newTestApp(&bytes.Buffer{}, &bytes.Buffer{})
+		app.DBPath = db
+		app.Codex = scriptedHost{name: "codex", probeUnsupported: true, probeDetail: "isolation boundary unavailable: missing boundary"}
+		code, env := runApp(t, app, "mission", "run", "--id", "M-NATIVE", "--source", src, "--workspace", ws,
+			"--host", "codex", "--native-opt-in", "--prompt", "do work", "--timeout", "30s")
+		if code != ExitUnsupported || env.OK || env.Error == nil || env.Error.Kind != "unsupported" ||
+			!strings.Contains(env.Error.Message, "isolation boundary unavailable: missing boundary") {
+			t.Fatalf("run: exit = %d env = %+v", code, env)
+		}
+		if _, err := os.Stat(ws); !os.IsNotExist(err) {
+			t.Fatalf("unavailable native host created workspace: %v", err)
+		}
+		code, env = runDB(t, db, "mission", "show", "--id", "M-NATIVE")
+		if code != ExitOK || resultMap(t, env)["state"] != "Ready" || resultMap(t, env)["revision"] != float64(2) {
+			t.Fatalf("mission changed: %+v", env)
+		}
+	})
+
+	t.Run("missing adapter", func(t *testing.T) {
+		db := filepath.Join(t.TempDir(), ".orch", "state.db")
+		readyCLI(t, db, "M-NATIVE")
+		src := newSource(t)
+		ws := filepath.Join(t.TempDir(), "workspace")
+		app := newTestApp(&bytes.Buffer{}, &bytes.Buffer{})
+		app.DBPath = db
+		app.Claude = nil
+		code, env := runApp(t, app, "mission", "run", "--id", "M-NATIVE", "--source", src, "--workspace", ws,
+			"--host", "claude-code", "--native-opt-in", "--prompt", "do work", "--timeout", "30s")
+		if code != ExitUnsupported || env.OK || env.Error == nil || env.Error.Kind != "unsupported" {
+			t.Fatalf("run: exit = %d env = %+v", code, env)
+		}
+		if _, err := os.Stat(ws); !os.IsNotExist(err) {
+			t.Fatalf("missing native adapter created workspace: %v", err)
+		}
+	})
+}
+
+func TestMissionRunNativeHostStartFailureRecordsAttempt(t *testing.T) {
+	db := dbPath(t)
+	readyCLI(t, db, "M-NATIVE")
+	src := newSource(t)
+	ws := filepath.Join(t.TempDir(), "workspace")
+	app := newTestApp(&bytes.Buffer{}, &bytes.Buffer{})
+	app.DBPath = db
+	app.Claude = scriptedHost{name: "claude-code", startErr: fmt.Errorf("%w: boundary disappeared", host.ErrIsolationUnavailable)}
+	code, env := runApp(t, app, "mission", "run", "--id", "M-NATIVE", "--source", src, "--workspace", ws,
+		"--host", "claude", "--native-opt-in", "--prompt", "do work", "--timeout", "30s")
+	if code != ExitFailed || env.OK || env.Error == nil || env.Error.Kind != "host_failed" ||
+		!strings.Contains(env.Error.Message, "boundary disappeared") {
+		t.Fatalf("run: exit = %d env = %+v", code, env)
+	}
+	res := resultMap(t, env)
+	if res["outcome"] != "failed" || res["host"] != "claude-code" {
+		t.Fatalf("result = %+v", res)
+	}
+	att := res["attempt"].(map[string]any)
+	if att["host"] != "claude-code" || att["outcome"] != "failed" || att["ended_at"] == nil ||
+		!strings.Contains(att["reason"].(string), "host could not start") {
+		t.Fatalf("attempt = %+v", att)
+	}
+	if _, err := os.Stat(ws); err != nil {
+		t.Fatalf("recorded attempt workspace missing: %v", err)
+	}
+}
+
+type scriptedHost struct {
+	name             string
+	probeUnsupported bool
+	probeDetail      string
+	events           func(spec host.LaunchSpec) []host.Event
+	stopErr          error
+	startErr         error
+}
+
+func (h scriptedHost) hostName() string {
+	if h.name == "" {
+		return "fake"
+	}
+	return h.name
+}
+
+func (h scriptedHost) Probe() host.Capabilities {
+	launch := host.Enforced
+	if h.probeUnsupported {
+		launch = host.Unsupported
+	}
+	return host.Capabilities{Host: h.hostName(), Version: "scripted", Launch: launch, Resume: host.Unsupported, Stop: host.Enforced, EventStream: host.Enforced, Detail: h.probeDetail}
 }
 
 func (h scriptedHost) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, error) {
 	if h.startErr != nil {
 		return host.RunHandle{}, nil, h.startErr
 	}
-	handle := host.RunHandle{RunID: spec.RunID, Attempt: spec.Attempt, Host: "fake"}
+	handle := host.RunHandle{RunID: spec.RunID, Attempt: spec.Attempt, Host: h.hostName()}
 	events := h.events(spec)
 	if events == nil {
 		return handle, nil, nil

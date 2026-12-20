@@ -21,10 +21,9 @@ import (
 // writes run.started, appends non-control observations idempotently and writes
 // run.terminated; adapter copies of run.started/run.terminated are validated
 // but never appended as observations.
-func (a *App) missionRunHost(open storeOpener, id, source, dest, hostName, scenario, assignment string, argv []string, timeout time.Duration) (any, error) {
-	adapter := a.Fake
+func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, source, dest, scenario, assignment, prompt string, argv []string, timeout time.Duration) (any, error) {
 	if adapter == nil {
-		return nil, &codedError{code: ExitUnsupported, kind: "unsupported", err: errors.New("fake host adapter is not configured")}
+		return nil, &codedError{code: ExitUnsupported, kind: "unsupported", err: errors.New("host adapter is not configured")}
 	}
 	return withStore(open, func(st store.Store) (any, error) {
 		ctx := context.Background()
@@ -68,6 +67,7 @@ func (a *App) missionRunHost(open storeOpener, id, source, dest, hostName, scena
 			AssignmentID: assignment,
 			MissionID:    id,
 			Workspace:    ws.Root,
+			Prompt:       prompt,
 			Argv:         argv,
 			Scenario:     scenario,
 			RunID:        attempt.RunID,
