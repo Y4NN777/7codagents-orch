@@ -91,7 +91,24 @@ if sender cancel --remote sender.json --session daily.1 >/dev/null; then exit 1;
 set_mode receiver supervise
 sender cancel --remote sender.json --session daily.1 | jq -e '.result.state=="cancelled"' >/dev/null
 sender status --session daily.1 | jq -e '.result.state=="verified"' >/dev/null
-set_mode sender deliver
+# A worker receives only the reviewed contract and never a remote command.
+worker_args=(--session remote --profile policy --spec spec)
+owner() { "$bin" --json --db receiver.db workflow "$@"; }
+owner schedule "${worker_args[@]}" --worker --at 2025-01-01T00:00:00Z --budget-nusd 20 --reserve-nusd 10 >/dev/null
+for role in receiver sender; do
+  jq '.mode="worker" | .sessions=["remote"]' "$role.json" >"$role.tmp"
+  mv "$role.tmp" "$role.json"
+done
+sender work "${worker_args[@]}" --channel sender.json >first
+attempt=$(jq -er 'select(.result.state=="reported" and .result.passed) | .result.attempt' first)
+owner result --session remote | jq -e --slurpfile proof first '.result.state=="reported" and .result.report_digest==$proof[0].result.report_digest' >/dev/null
+owner status --session remote | jq -e '.result.budget.held_nusd==10' >/dev/null
+if sender work "${worker_args[@]}" --channel sender.json >/dev/null; then exit 1; fi
+stop_receiver
+start_receiver
+sender work "${worker_args[@]}" --channel sender.json --resend "$attempt" >second
+cmp first second
+grant sender receiver
 rm receiver.json
 if sender deliver --channel sender.json >/dev/null; then exit 1; fi
 echo "delivery smoke: PASSED"

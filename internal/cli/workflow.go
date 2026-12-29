@@ -101,20 +101,25 @@ func (a *App) workflowCommand(args []string) (any, error) {
 					return nil, storeError(e)
 				}
 				var report workflow.Report
-				if json.Unmarshal(data, &report) != nil || report.Passed != (d.State == "verified") {
+				if json.Unmarshal(data, &report) != nil || d.State != "reported" && report.Passed != (d.State == "verified") {
 					return nil, storeError(store.ErrStaleRevision)
 				}
-				return map[string]any{"session": d.Session, "state": d.State, "contract_digest": d.Contract, "report": report}, nil
+				return map[string]any{"session": d.Session, "state": d.State, "contract_digest": d.Contract, "report_digest": delivery.Digest(data), "report": report}, nil
 			}
 			return d, nil
 		})
 	}
-	if len(args) == 0 || (args[0] != "run" && args[0] != "schedule" && args[0] != "wait" && args[0] != "tick" && args[0] != "capabilities") {
-		return nil, usagef("workflow requires capabilities, run, schedule, wait, tick, cancel, history or status")
+	if len(args) == 0 || (args[0] != "work" && args[0] != "run" && args[0] != "schedule" && args[0] != "wait" && args[0] != "tick" && args[0] != "capabilities") {
+		return nil, usagef("workflow requires capabilities, run, work, schedule, wait, tick, cancel, history or status")
 	}
 	op := args[0]
 	fs := newFlagSet("workflow " + op)
-	var at string
+	var at, channel, resend string
+	var remoteOnly bool
+	if op == "work" {
+		fs.StringVar(&channel, "channel", "", "trusted worker grant")
+		fs.StringVar(&resend, "resend", "", "retransmit a recorded attempt without running tools")
+	}
 	var every time.Duration
 	var budget, reserve int64
 	budgeted := false
@@ -123,6 +128,7 @@ func (a *App) workflowCommand(args []string) (any, error) {
 		fs.IntVar(&count, "count", 1, "number of scheduled occurrences")
 	}
 	if op == "schedule" {
+		fs.BoolVar(&remoteOnly, "worker", false, "reserve exclusively for a remote worker")
 		fs.Int64Var(&budget, "budget-nusd", 0, "total schedule allowance in billionths of a dollar")
 		fs.Int64Var(&reserve, "reserve-nusd", 0, "per-occurrence reservation in billionths of a dollar")
 		fs.DurationVar(&every, "every", 0, "interval between scheduled runs")
@@ -141,6 +147,12 @@ func (a *App) workflowCommand(args []string) (any, error) {
 			budgeted = true
 		}
 	})
+	if op == "work" && channel == "" {
+		return nil, usagef("work requires --channel")
+	}
+	if remoteOnly && !budgeted {
+		return nil, usagef("worker schedules require both budget flags")
+	}
 	if budgeted && (reserve <= 0 || reserve > budget) {
 		return nil, usagef("schedule requires a positive --reserve-nusd within --budget-nusd")
 	}
@@ -196,6 +208,8 @@ func (a *App) workflowCommand(args []string) (any, error) {
 			}
 			contract := fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
 			switch op {
+			case "work":
+				return workRemote(ctx, st, *session, contract, channel, resend, p, w, adapter, authorized)
 			case "schedule":
 				due, err := time.Parse(time.RFC3339, at)
 				if err != nil || due.Nanosecond() != 0 || due.Unix() < 1 {
@@ -212,7 +226,11 @@ func (a *App) workflowCommand(args []string) (any, error) {
 					}
 				}
 				if budgeted {
-					occurrences, e := st.ScheduleBudget(ctx, *session, contract, due.Unix(), int64(every/time.Second), count, budget, reserve)
+					schedule := st.ScheduleBudget
+					if remoteOnly {
+						schedule = st.ScheduleRemote
+					}
+					occurrences, e := schedule(ctx, *session, contract, due.Unix(), int64(every/time.Second), count, budget, reserve)
 					if e != nil {
 						return nil, storeError(e)
 					}

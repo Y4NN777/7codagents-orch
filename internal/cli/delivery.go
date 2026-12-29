@@ -107,7 +107,7 @@ func deliverSessions(ctx context.Context, st store.Store, path string, c deliver
 			case "cancelled":
 				receipts[id] = "cancelled"
 				continue
-			case "scheduled", "reserved":
+			case "scheduled", "reserved", "leased", "reported":
 				pending = append(pending, id)
 				continue
 			case "verified", "unverified":

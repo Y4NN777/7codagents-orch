@@ -190,3 +190,27 @@ func TestTimerTick(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestRemoteSchedule(t *testing.T) {
+	root, db := t.TempDir(), dbPath(t)
+	profile, spec := filepath.Join(root, "policy"), filepath.Join(root, "spec")
+	if e := os.WriteFile(profile, []byte(fmt.Sprintf(`{"version":1,"workspace_root":%q,"timeout_seconds":5,"max_attempts":1,"rules":[{"actor":"controller","action":"invoke","resource":"contains","effect":"allow"}]}`, root)), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(spec, []byte(`{"version":1,"id":"W","input":"ok","steps":[{"tool":"contains","match":"ok"}]}`), 0600); e != nil {
+		t.Fatal(e)
+	}
+	run := func(want int, op string, extra ...string) {
+		t.Helper()
+		args := []string{"workflow", op, "--session", "external", "--profile", profile, "--spec", spec}
+		code, r := runDB(t, db, append(args, extra...)...)
+		if code != want {
+			t.Fatal(op, code, r.Error)
+		}
+	}
+	run(ExitUsage, "schedule", "--worker", "--at", "2025-01-01T00:00:00Z")
+	run(0, "schedule", "--worker", "--at", "2025-01-01T00:00:00Z", "--budget-nusd", "10", "--reserve-nusd", "5")
+	run(ExitInconsistent, "run")
+	run(ExitInconsistent, "tick")
+	run(ExitUsage, "work")
+}
