@@ -79,6 +79,13 @@ func (f release) compile(i int, model string, cp *contextpack.Checkpoint, sessio
 		return blank, "", "", e
 	}
 	o := contextpack.Options{Scope: "project", Format: "auto", Budget: 65536, Tokens: contextpack.TokenBudget{Model: model, Window: 128000, Used: used, Reserve: 8192}, Inputs: append(append(inputs, skills...), graph)}
+	// The worker must read exact field values each turn. Pin the active set
+	// while relying on session memory for the other regions.
+	if cp != nil {
+		for _, id := range active {
+			o.Require = append(o.Require, region(id))
+		}
+	}
 	if cp == nil {
 		session = ""
 	}

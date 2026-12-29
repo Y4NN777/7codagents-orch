@@ -72,7 +72,7 @@ func (s *sessionRecord) dispatch(h host.Host, dir, text string) error {
 	return nil
 }
 func runSession(provider, arm string, out io.Writer) error {
-	if os.Getenv("ORCH_EVAL_CONFIRM") != "YES" || (arm != "full" && arm != "delta") || (provider != "codex" && provider != "claude-code") {
+	if os.Getenv("ORCH_EVAL_CONFIRM") != "YES" || (arm != "full" && arm != "focused") || (provider != "codex" && provider != "claude-code") {
 		return errors.New("confirmation, provider and session mode required")
 	}
 	root, e := trialRoot()
@@ -123,7 +123,7 @@ func runSession(provider, arm string, out io.Writer) error {
 		}
 		if e == nil {
 			session = s.id
-			if arm == "delta" {
+			if arm == "focused" {
 				cp, e = t.Confirm(session)
 			}
 		}

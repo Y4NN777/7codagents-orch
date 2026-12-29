@@ -8,7 +8,7 @@ import (
 )
 
 func TestSessionFixture(t *testing.T) {
-	for _, arm := range []string{"full", "delta"} {
+	for _, arm := range []string{"full", "focused"} {
 		f, e := newRelease(t.TempDir())
 		if e != nil {
 			t.Fatal(e)
@@ -19,7 +19,7 @@ func TestSessionFixture(t *testing.T) {
 			if e != nil || len(turn.Sources)+turn.Reused != 80 || len(turn.Inputs) < 4 || turn.Tokens <= 0 {
 				t.Fatal(i, e, turn.Tokens)
 			}
-			if i > 0 && arm == "delta" && turn.Reused < 79 {
+			if i > 0 && arm == "focused" && turn.Reused != records-len(active) {
 				t.Fatal(turn.Reused)
 			}
 			if f.verify(name, want) == nil {
@@ -31,7 +31,7 @@ func TestSessionFixture(t *testing.T) {
 			if e = f.verify(name, want); e != nil {
 				t.Fatal(e)
 			}
-			if arm == "delta" {
+			if arm == "focused" {
 				cp, e = turn.Confirm("sample")
 				if e != nil {
 					t.Fatal(e)
