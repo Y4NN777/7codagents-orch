@@ -33,7 +33,7 @@ func withStore(open storeOpener, fn func(store.Store) (any, error)) (any, error)
 // flags and arguments before opening the state database.
 func (a *App) missionCmd(args []string) (any, error) {
 	if len(args) == 0 {
-		return nil, usagef("mission requires a subcommand: create | show | transition | events | task | dag | run | attempts | reconcile")
+		return nil, usagef("mission requires a subcommand: create | show | transition | events | task | dag | run | attempts | reconcile | verify | approve")
 	}
 	open := storeOpener(a.openStore)
 	switch args[0] {
@@ -53,6 +53,8 @@ func (a *App) missionCmd(args []string) (any, error) {
 		return a.missionRun(open, args[1:])
 	case "attempts":
 		return missionAttempts(open, args[1:])
+	case "verify", "approve":
+		return missionReview(open, args[0], args[1:])
 	case "reconcile":
 		return missionReconcile(open, args[1:])
 	default:
@@ -316,6 +318,8 @@ func missionAttempts(open storeOpener, args []string) (any, error) {
 // storeError maps port errors to stable exit codes and machine kinds.
 func storeError(err error) error {
 	switch {
+	case errors.Is(err, store.ErrVerification):
+		return &codedError{code: ExitBlocked, kind: "verification_required", err: err}
 	case errors.Is(err, store.ErrStaleRevision):
 		return &codedError{code: ExitInconsistent, kind: "stale_revision", err: err}
 	case errors.Is(err, store.ErrReasonRequired):
@@ -357,4 +361,42 @@ func storeError(err error) error {
 	default:
 		return failf("store", err)
 	}
+}
+
+func missionReview(open storeOpener, action string, args []string) (any, error) {
+	fs := newFlagSet("mission " + action)
+	id := fs.String("id", "", "mission identifier")
+	rev := fs.Int64("expect", 0, "required mission revision")
+	var receipt string
+	if action == "approve" {
+		fs.StringVar(&receipt, "receipt", "", "verification receipt identifier")
+	}
+	if err := parseFlags(fs, args); err != nil {
+		return nil, err
+	}
+	if *id == "" || *rev < 1 {
+		return nil, usagef("mission %s requires --id and --expect", action)
+	}
+	if action == "approve" && receipt == "" {
+		return nil, usagef("mission approve requires --receipt")
+	}
+	return withStore(open, func(st store.Store) (any, error) {
+		ctx := context.Background()
+		if action == "approve" {
+			m, ev, err := st.Approve(ctx, *id, *rev, receipt)
+			if err != nil {
+				return nil, storeError(err)
+			}
+			return map[string]any{"mission": m, "event": ev}, nil
+		}
+		ev, err := st.Verify(ctx, *id, *rev)
+		if err != nil {
+			return nil, storeError(err)
+		}
+		result := ev.Payload["receipt"].(map[string]any)
+		if result["decision"] != "READY" {
+			return result, storeError(store.ErrVerification)
+		}
+		return result, nil
+	})
 }

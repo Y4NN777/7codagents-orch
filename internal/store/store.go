@@ -13,6 +13,8 @@ import (
 // Store is the controller's durable state port. A transition and its event
 // are committed atomically, with an optimistic revision check.
 type Store interface {
+	Verify(context.Context, string, int64) (mission.Event, error)
+	Approve(context.Context, string, int64, string) (mission.Mission, mission.Event, error)
 	CreateMission(ctx context.Context, m mission.Mission) (mission.Event, error)
 	LoadMission(ctx context.Context, id string) (mission.Mission, error)
 	Transition(ctx context.Context, id string, expectRevision int64, to mission.State, reason string, now time.Time) (mission.Mission, mission.Event, error)
@@ -34,6 +36,7 @@ type Store interface {
 
 // Store errors. Callers match them with errors.Is.
 var (
+	ErrVerification        = errors.New("current independent verification and explicit receipt approval required")
 	ErrNotFound            = errors.New("mission not found")
 	ErrMissionExists       = errors.New("mission already exists")
 	ErrStaleRevision       = errors.New("stale revision")

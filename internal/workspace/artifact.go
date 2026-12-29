@@ -16,6 +16,7 @@ import (
 type Artifact struct {
 	Revision string
 	Digest   string
+	Dirty    bool
 }
 
 var commitID = regexp.MustCompile("^[a-f0-9]{40}([a-f0-9]{24})?$")
@@ -33,8 +34,12 @@ func Fingerprint(root string) (Artifact, error) {
 	if !commitID.MatchString(rev) {
 		return Artifact{}, ErrNotWorkspace
 	}
+	status, err := gitOutput(root, "-c", "core.fsmonitor=false", "status", "--porcelain", "--ignored", "--untracked-files=all", "--", ".", ":(exclude).orch", ":(exclude).orch-workspace")
+	if err != nil {
+		return Artifact{}, err
+	}
 	digest, err := ArtifactDigest(root)
-	return Artifact{Revision: rev, Digest: digest}, err
+	return Artifact{Revision: rev, Digest: digest, Dirty: status != ""}, err
 }
 
 func artifactMetadata(rel string) bool { return rel == ".git" || rel == ".orch" || rel == MarkerName }
