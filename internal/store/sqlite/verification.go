@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
+	"github.com/Y4NN777/7codagents-orch/internal/policy"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 	"github.com/Y4NN777/7codagents-orch/internal/verification"
 	"github.com/Y4NN777/7codagents-orch/internal/workspace"
@@ -16,7 +17,7 @@ import (
 // Only a completed worker attempt and its immediately following checks
 // can authorize this revision. Generic state transitions cannot stand in
 // for the worker, and any later journal change invalidates an approval.
-func verificationState(ctx context.Context, tx *sql.Tx, id string, revision int64) (mission.Mission, store.Attempt, mission.Event, error) {
+func verificationState(ctx context.Context, tx *sql.Tx, id string, revision int64, action string) (mission.Mission, store.Attempt, mission.Event, error) {
 	var a store.Attempt
 	var last mission.Event
 	m, err := scanMission(id, tx.QueryRowContext(ctx, `SELECT revision,state,reason,goal_json,created_at,updated_at FROM missions WHERE mission_id=?`, id))
@@ -36,6 +37,20 @@ func verificationState(ctx context.Context, tx *sql.Tx, id string, revision int6
 	if err != nil {
 		return m, a, last, err
 	}
+	p, err := policy.Load(m.Goal.Constraints)
+	if err != nil {
+		return m, a, last, err
+	}
+	if p != nil {
+		resource := a.Host
+		if resource == "" {
+			resource = "local"
+		}
+		d := p.Decide(policy.Request{Actor: policy.Operator, Action: action, Resource: resource, Mission: id, Revision: revision, Workspace: a.Workspace, Attempt: a.Attempt})
+		if d.Effect != policy.Allow {
+			return m, a, last, policy.ErrDenied
+		}
+	}
 	var source, hostID string
 	err = tx.QueryRowContext(ctx, `SELECT event_id,sequence,type,run_id,attempt,source,host_event_id FROM events WHERE mission_id=? ORDER BY sequence DESC LIMIT 1`, id).Scan(&last.EventID, &last.Sequence, &last.Type, &last.RunID, &last.Attempt, &source, &hostID)
 	if err != nil {
@@ -49,10 +64,17 @@ func verificationState(ctx context.Context, tx *sql.Tx, id string, revision int6
 
 // Select policy from the controller's durable attempt and run.started event.
 // Provider observations and workspace files cannot select the trusted profile.
-func verificationProfile(ctx context.Context, tx *sql.Tx, a store.Attempt) (verification.Profile, error) {
+func verificationProfile(ctx context.Context, tx *sql.Tx, a store.Attempt, m mission.Mission) (verification.Profile, error) {
 	switch a.Host {
-	case "", "fake":
-		return verification.Profile{}, nil
+	case "", "fake", "mixed":
+		p, err := policy.Load(m.Goal.Constraints)
+		if err != nil {
+			return verification.Profile{}, err
+		}
+		if p == nil || (!p.RequireIsolation && !p.NoNetwork) {
+			return verification.Profile{}, nil
+		}
+		fallthrough
 	case "codex", "claude-code":
 		var base workspace.Artifact
 		err := tx.QueryRowContext(ctx, `SELECT coalesce(json_extract(payload_json,'$.base_revision'),''),coalesce(json_extract(payload_json,'$.base_digest'),'')
@@ -76,9 +98,9 @@ func (s *DB) Verify(ctx context.Context, id string, revision int64) (mission.Eve
 	var profile verification.Profile
 	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
 		var err error
-		m, a, last, err = verificationState(ctx, tx, id, revision)
+		m, a, last, err = verificationState(ctx, tx, id, revision, policy.Verify)
 		if err == nil {
-			profile, err = verificationProfile(ctx, tx, a)
+			profile, err = verificationProfile(ctx, tx, a, m)
 		}
 		return err
 	})
@@ -90,7 +112,7 @@ func (s *DB) Verify(ctx context.Context, id string, revision int64) (mission.Eve
 		return event, fmt.Errorf("%w: %v", store.ErrVerification, err)
 	}
 	err = inTx(ctx, s.db, func(tx *sql.Tx) error {
-		_, _, current, err := verificationState(ctx, tx, id, revision)
+		_, _, current, err := verificationState(ctx, tx, id, revision, policy.Verify)
 		if err != nil {
 			return err
 		}
@@ -116,7 +138,7 @@ func (s *DB) Approve(ctx context.Context, id string, revision int64, receiptID s
 	var approved mission.Mission
 	var event mission.Event
 	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
-		m, a, last, err := verificationState(ctx, tx, id, revision)
+		m, a, last, err := verificationState(ctx, tx, id, revision, policy.Review)
 		if err != nil {
 			return err
 		}
@@ -157,7 +179,7 @@ func (s *DB) Approve(ctx context.Context, id string, revision int64, receiptID s
 				return store.ErrVerification
 			}
 		}
-		profile, err := verificationProfile(ctx, tx, a)
+		profile, err := verificationProfile(ctx, tx, a, m)
 		if err != nil {
 			return err
 		}
