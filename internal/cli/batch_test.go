@@ -11,12 +11,20 @@ import (
 	"testing"
 )
 
-func TestBatchMission(t *testing.T) {
+func TestBatchMission(t *testing.T)       { checkBatchMission(t, false) }
+func TestBatchMissionBundle(t *testing.T) { checkBatchMission(t, true) }
+func checkBatchMission(t *testing.T, bundle bool) {
 	if os.Getenv("ORCH_VERIFY_ISOLATION") != "1" {
 		t.Skip("requires bubblewrap")
 	}
 	db, root, src := dbPath(t), t.TempDir(), newSource(t)
 	check := "test \"$(cat results/both)\" = AB\n"
+	consumer, output := "cat one two", "AB"
+	if bundle {
+		output = `{"version":1,"files":[{"path":"c","data":"QUI="},{"path":"lib/extra","data":"QkE="}]}`
+		consumer = "test \"$(cat one two)\" = AB && printf '%s' '" + output + "'"
+		check = "test \"$(cat results/both)\" = '" + output + "'\n"
+	}
 	if err := os.WriteFile(filepath.Join(src, "check.sh"), []byte(check), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +50,7 @@ func TestBatchMission(t *testing.T) {
 	}
 	add("A", "one", "printf A", "A")
 	add("B", "two", "printf B", "B")
-	add("C", "both", "cat one two", "AB", "--needs", "A=one", "--needs", "B=two")
+	add("C", "both", consumer, output, "--needs", "A=one", "--needs", "B=two")
 	call("run", "--host", "batch", "--id", "M-001", "--source", src, "--workspace", filepath.Join(root, "ws"), "--parallel", "2", "--timeout", "10s")
 	events := call("events", "--id", "M-001")["events"].([]any)
 	verified := map[string]bool{}
@@ -80,7 +88,7 @@ func TestBatchMission(t *testing.T) {
 	}
 	trace("matching")
 	evidence := call("trace", "--id", "M-001")["receipts"].([]any)[0].(map[string]any)
-	afterEdit := batchIntegration(t, db, r["receipt_id"].(string), evidence["artifact"].(map[string]any)["digest"].(string))
+	afterEdit := batchIntegration(t, db, r["receipt_id"].(string), evidence["artifact"].(map[string]any)["digest"].(string), bundle)
 	if err := os.WriteFile(filepath.Join(root, "ws", "results", "both"), []byte("changed"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +96,7 @@ func TestBatchMission(t *testing.T) {
 	afterEdit()
 }
 
-func batchIntegration(t *testing.T, db, receipt, digest string) func() {
+func batchIntegration(t *testing.T, db, receipt, digest string, bundle bool) func() {
 	t.Helper()
 	repo := t.TempDir()
 	git := func(args ...string) string {
@@ -111,13 +119,20 @@ func batchIntegration(t *testing.T, db, receipt, digest string) func() {
 	git("init", "-q", "-b", "main")
 	git("config", "user.name", "Test")
 	git("config", "user.email", "test@example.org")
-	write("test.sh", "test \"$(cat a b)\" = \"$(cat c)\"\n")
+	test := "test \"$(cat a b)\" = \"$(cat c)\""
+	if bundle {
+		test += " && test \"$(cat b a)\" = \"$(cat lib/extra)\""
+	}
+	write("test.sh", test+"\n")
 	git("add", "test.sh")
 	git("commit", "-qm", "base")
 	base := git("rev-parse", "HEAD")
 	changes := []map[string]any{}
 	for _, path := range []string{"a", "b", "c"} {
 		changes = append(changes, map[string]any{"task": strings.ToUpper(path), "paths": []string{path}})
+	}
+	if bundle {
+		changes[2]["paths"] = []string{"c", "lib/extra"}
 	}
 	batch := map[string]string{"mission": "M-001", "receipt": receipt, "artifact": digest}
 	plan := map[string]any{"version": 2, "repo": repo, "id": "batch", "base": base, "check": "test.sh", "changes": changes, "batch": batch}
@@ -153,10 +168,16 @@ func batchIntegration(t *testing.T, db, receipt, digest string) func() {
 	left["Task"], right["Task"] = "A", "B"
 	merged := run(0, "apply", "--approve", token)["Commit"].(string)
 	run(0, "verify", "--expect", merged)
+	if bundle && git("show", merged+":lib/extra") != "BA" {
+		t.Fatal("missing second output")
+	}
 	return func() {
 		run(ExitBlocked, "verify", "--expect", merged)
 		run(ExitBlocked, "preview")
 		run(0, "rollback", "--expect", merged)
+		if git("rev-parse", "refs/orch/integrations/batch^{tree}") != git("rev-parse", base+"^{tree}") {
+			t.Fatal("rollback tree")
+		}
 		if run(0, "status")["state"] != "rolled_back" {
 			t.Fatal("lost rollback")
 		}

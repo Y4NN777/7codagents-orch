@@ -1624,7 +1624,7 @@ Version 1 accepts reviewed Git commits without a mission binding.
 For [batch assignments](#coordinated-local-assignments), use version 2
 with the same ORCH_DB as the approved mission. Read the approved receipt
 ID and artifact digest from `orch --json mission trace --id M`. Supply
-every task once, including consumers. Each task owns one file. The
+every task once, including consumers. Each task owns 1 to 64 disjoint paths. The
 controller takes the output name from the verified assignment event.
 Use a trusted controller repository with a configured Git identity.
 Replace the placeholders in this draft.
@@ -1643,7 +1643,25 @@ orch --json integration prepare --plan draft.json | jq -e '.result.plan' > prepa
 orch --json integration preview --plan prepared.json
 ```
 
-Prepare reads regular files up to 1 MiB from the approved workspace,
+With one path, the task output is the exact file content. With multiple
+paths, the task emits a single versioned JSON bundle in the same order
+as the reviewed paths. For example, a task owning `["c","lib/extra"]`
+can emit the following bytes using `printf %s` without a trailing newline.
+
+```json
+{"version":1,"files":[{"path":"c","data":"QUI="},{"path":"lib/extra","data":"QkE="}]}
+```
+
+The resulting files contain `AB` and `BA`. Use the compact Go
+`encoding/json.Marshal` representation with exactly the displayed field
+order and standard padded Base64. The task contract pins the digest of
+the entire encoded bundle, including path names. During review the
+controller rebuilds that bundle from Git blobs and checks the digest.
+Duplicate fields, changes of path order, null data and extra whitespace
+are rejected. All files in the bundle share one sibling commit. This
+format supports additions and replacements of regular files only.
+
+Prepare reads regular files up to 1 MiB per task including bundle encoding from the approved workspace,
 checks all output digests, then creates one sibling commit per task with
 a private index. The commits are initially unreachable. Keep the returned
 plan and avoid pruning Git objects until apply. Preparing again can

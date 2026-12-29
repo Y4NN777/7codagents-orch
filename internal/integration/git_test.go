@@ -89,6 +89,37 @@ func TestIntegrate(t *testing.T) {
 	if git("status", "--porcelain") != "?? scratch" || git("for-each-ref", "refs/orch") != "" {
 		t.Fatal("published during preparation")
 	}
+	t.Run("bundle", func(t *testing.T) {
+		p := draft
+		p.Changes = []Change{{"left", "", []string{"a", "pkg/z"}}, {"right", "", []string{"b"}}}
+		wire := `{"version":1,"files":[{"path":"a","data":"QQ=="},{"path":"pkg/z","data":"AP8="}]}`
+		data := map[string][]byte{"left": []byte(wire), "right": []byte("B")}
+		ready, err := Prepare(ctx, p, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if git("show", ready.Changes[0].Commit+":pkg/z") != "\x00\xff" || git("show", ready.Changes[0].Commit+":a") != "A" {
+			t.Fatal("wrong bundle")
+		}
+		hashes := map[string]string{"left": fmt.Sprintf("%x", sha256.Sum256(data["left"])), "right": outputs["right"]}
+		if err := MatchOutputs(ctx, ready, hashes); err != nil {
+			t.Fatal(err)
+		}
+		ready.Changes[0].Paths = []string{"pkg/z", "a"}
+		if err := MatchOutputs(ctx, ready, hashes); err == nil {
+			t.Fatal("reordered bundle")
+		}
+		for _, bad := range []string{
+			wire + "\n", strings.Replace(wire, "pkg/z", "b", 1), strings.Replace(wire, "pkg/z", "a", 1),
+			strings.Replace(wire, "AP8=", "???", 1), strings.Replace(wire, `"AP8="`, "null", 1),
+			strings.Replace(wire, `"version":1`, `"version":0,"version":1`, 1),
+		} {
+			data["left"] = []byte(bad)
+			if _, err := Prepare(ctx, p, data); err == nil {
+				t.Fatal("accepted invalid bundle", bad)
+			}
+		}
+	})
 	draft.Changes[1].Paths = []string{"a"}
 	if _, err := Prepare(ctx, draft, map[string][]byte{"left": []byte("A"), "right": []byte("B")}); err == nil {
 		t.Fatal("prepared conflicting outputs")

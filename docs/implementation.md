@@ -17,7 +17,8 @@ verification are separate. SQLite now derives format costs from charged
 attempts and controller receipts. [Git integration](CLI.md#concurrent-git-integration)
 publishes checked disjoint contributions on an isolated reference and
 supports a history-preserving rollback. Version 2 connects verified
-task outputs to Git blobs. The [batch test](../internal/cli/batch_test.go)
+task outputs to Git blobs. Each task can supply a single file or
+a bundle of up to 64 regular files in one sibling commit. The [batch test](../internal/cli/batch_test.go)
 covers concurrent producers, a dependent consumer, SQLite approval,
 preparation, acceptance, stale workspace refusal and rollback. The
 [recovery test](../internal/cli/integration_test.go) kills the CLI process

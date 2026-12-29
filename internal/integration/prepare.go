@@ -24,16 +24,25 @@ func Prepare(ctx context.Context, p Plan, outputs map[string][]byte) (Plan, erro
 		return Plan{}, ErrConflict
 	}
 	tasks, paths := map[string]bool{}, map[string]bool{}
+	bundles := map[string][]batchFile{}
 	for _, c := range p.Changes {
 		data, ok := outputs[c.Task]
-		if !ok || !mission.ValidID(c.Task) || tasks[c.Task] || len(data) > 1<<20 || len(c.Paths) != 1 || c.Commit != "" {
+		if !ok || !mission.ValidID(c.Task) || tasks[c.Task] || c.Commit != "" {
 			return Plan{}, ErrConflict
 		}
-		path := c.Paths[0]
-		if !validPath(path) || path == p.Check || paths[path] || strings.HasPrefix(base[path], "100755 ") {
-			return Plan{}, ErrConflict
+		files, err := decodeOutput(c.Paths, data)
+		if err != nil {
+			return Plan{}, err
 		}
-		tasks[c.Task], paths[path] = true, true
+		for _, file := range files {
+			path := file.Path
+			if !validPath(path) || path == p.Check || paths[path] || strings.HasPrefix(base[path], "100755 ") {
+				return Plan{}, ErrConflict
+			}
+			paths[path] = true
+		}
+		tasks[c.Task] = true
+		bundles[c.Task] = files
 	}
 	for path := range paths {
 		for dir := filepath.Dir(path); dir != "."; dir = filepath.Dir(dir) {
@@ -59,7 +68,7 @@ func Prepare(ctx context.Context, p Plan, outputs map[string][]byte) (Plan, erro
 			defer func() { <-slots }()
 			c := &p.Changes[i]
 			index := filepath.Join(tmp, fmt.Sprint(i))
-			c.Commit, errs[i] = r.prepareOne(index, p.Base, c.Task, c.Paths[0], outputs[c.Task])
+			c.Commit, errs[i] = r.prepareOne(index, p.Base, c.Task, bundles[c.Task])
 		}(i)
 	}
 	wg.Wait()
@@ -74,19 +83,23 @@ func Prepare(ctx context.Context, p Plan, outputs map[string][]byte) (Plan, erro
 	return p, nil
 }
 
-func (r repo) prepareOne(index, base, task, path string, data []byte) (string, error) {
-	raw, err := r.git(string(data), "hash-object", "-w", "--stdin")
-	blob := strings.TrimSpace(raw)
-	if err != nil || !oid.MatchString(blob) {
-		return "", ErrConflict
+func (r repo) prepareOne(index, base, task string, files []batchFile) (string, error) {
+	var edits strings.Builder
+	for _, file := range files {
+		raw, err := r.git(string(file.Data), "hash-object", "-w", "--stdin")
+		blob := strings.TrimSpace(raw)
+		if err != nil || !oid.MatchString(blob) {
+			return "", ErrConflict
+		}
+		fmt.Fprintf(&edits, "100644 %s\t%s\x00", blob, file.Path)
 	}
-	if _, err = r.index(index, "", "read-tree", base); err != nil {
+	if _, err := r.index(index, "", "read-tree", base); err != nil {
 		return "", err
 	}
-	if _, err = r.index(index, "100644 "+blob+"\t"+path+"\x00", "update-index", "-z", "--index-info"); err != nil {
+	if _, err := r.index(index, edits.String(), "update-index", "-z", "--index-info"); err != nil {
 		return "", err
 	}
-	raw, err = r.index(index, "", "write-tree")
+	raw, err := r.index(index, "", "write-tree")
 	tree := strings.TrimSpace(raw)
 	if err != nil || !oid.MatchString(tree) {
 		return "", ErrConflict
