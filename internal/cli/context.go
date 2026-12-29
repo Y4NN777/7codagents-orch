@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/Y4NN777/7codagents-orch/internal/contextpack"
+	"flag"
 	"reflect"
 	"sort"
 	"strings"
 
+	"github.com/Y4NN777/7codagents-orch/internal/contextpack"
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
@@ -116,4 +117,38 @@ func compileCurrent(st store.Store, id, query string, o contextpack.Options) (co
 		return empty, storeError(store.ErrStaleRevision)
 	}
 	return result, nil
+}
+
+type contextRequest struct {
+	digest, query string
+	options       contextpack.Options
+	require       stringList
+}
+
+func contextFlags(fs *flag.FlagSet) *contextRequest {
+	r := &contextRequest{}
+	fs.StringVar(&r.digest, "context-digest", "", "reviewed prompt digest")
+	fs.StringVar(&r.query, "context-query", "", "required search terms")
+	fs.StringVar(&r.options.Scope, "context-scope", "", "authorized scope")
+	fs.StringVar(&r.options.Format, "context-format", "auto", "rendering mode")
+	fs.StringVar(&r.options.Prefer, "context-prefer", "", "preferred auto rendering")
+	fs.IntVar(&r.options.Budget, "context-max-bytes", 16384, "prompt byte budget")
+	fs.Var(&r.require, "context-require-note", "required note identifier")
+	return r
+}
+func (r *contextRequest) validate(fs *flag.FlagSet, host, prompt, file string) error {
+	used := false
+	fs.Visit(func(f *flag.Flag) {
+		if strings.HasPrefix(f.Name, "context-") {
+			used = true
+		}
+	})
+	if !used {
+		return nil
+	}
+	r.options.Require = r.require
+	if (host != "codex" && host != "claude" && host != "claude-code") || r.digest == "" || strings.TrimSpace(r.query) == "" || r.options.Scope == "" || r.options.Budget < 1 || r.options.Budget > maxNativePromptBytes || prompt != "" || file != "" {
+		return usagef("compiled native launch requires scope, query, reviewed digest and a valid budget without a separate prompt")
+	}
+	return nil
 }

@@ -69,6 +69,7 @@ var (
 // HostWorkspace identifies the controller-created input before an adapter
 // starts. A missing baseline cannot authorize verification of native output.
 type HostWorkspace struct {
+	Context  *ContextManifest
 	Request  *policy.Request
 	Root     string
 	Revision string
@@ -95,4 +96,24 @@ type Dispatch struct {
 	Contract string `json:"contract_digest"`
 	State    string `json:"state"`
 	Updated  string `json:"updated"`
+}
+
+type ContextSource struct {
+	Scope          string `json:"scope"`
+	ID             string `json:"id"`
+	Revision       int64  `json:"revision"`
+	Mission        string `json:"mission_id"`
+	SourceRevision int64  `json:"source_revision"`
+	Digest         string `json:"digest"`
+}
+
+// ContextManifest records provenance only, excluding prompts and note bodies.
+type ContextManifest struct {
+	Version   string          `json:"renderer_version"`
+	Scope     string          `json:"scope"`
+	Revision  int64           `json:"revision"`
+	Format    string          `json:"format"`
+	Digest    string          `json:"digest"`
+	Canonical string          `json:"canonical_digest"`
+	Sources   []ContextSource `json:"sources"`
 }

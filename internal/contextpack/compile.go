@@ -23,14 +23,7 @@ type Options struct {
 	Budget                int
 	Require               []string
 }
-type Source struct {
-	Scope          string `json:"scope"`
-	ID             string `json:"id"`
-	Revision       int64  `json:"revision"`
-	Mission        string `json:"mission_id"`
-	SourceRevision int64  `json:"source_revision"`
-	Digest         string `json:"digest"`
-}
+type Source = store.ContextSource
 type Result struct {
 	Version   string   `json:"renderer_version"`
 	Mission   string   `json:"mission_id"`
