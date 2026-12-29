@@ -51,8 +51,9 @@ attempt to a certificate and contract. [Billing reconciliation](CLI.md#workflow-
 accepts a final amount from a trusted local operator. Automated invoice
 ingestion and qualification across physical hosts remain open.
 [Remote supervision](CLI.md#remote-supervision) adds scoped status and
-cancellation to the TLS listener. The two-process test uses loopback,
-with distinct SQLite files and the same session name on both sides.
+cancellation to the TLS listener. The [two-container test](../tests/distributed-smoke.sh) uses
+separate network namespaces, distinct SQLite files and the same session
+name on both sides.
 
 The [MCP service](CLI.md#scoped-mcp-tools) binds discovery and calls to
 the mission policy and a finite grant. The SDK client exercises an isolated
@@ -280,6 +281,14 @@ negative report delivery, a charge below the hold, lease renewal and
 an operator stop during an isolated provider call. The interrupted
 occurrence retained its hold. The test did not contact a billing API,
 use a model or establish behavior across a real network partition.
+
+The Docker test re-created both peers and recovered the stored worker
+report before owner review. A client with supervision permission could
+observe but could not cancel until the controller also granted supervision.
+During a receiver outage a second timer tick completed and delivery was
+unconfirmed. Both summaries arrived on retry. The inbox retained them
+across restart with identical acknowledgements. A cancellation in the
+controller database remained independent of the worker's local schedule.
 
 For migration, a binary built from `3c581eb` scheduled two occurrences
 and completed the first on a disposable schema v11 database. The CLI

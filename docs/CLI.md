@@ -1413,8 +1413,17 @@ and grant available for replay.
 
 Run `ORCH_VERIFY_DELIVERY=1 scripts/check.sh` with Bash, OpenSSL and jq
 to exercise two local processes with temporary certificates. This checks
-loopback transport and receiver restart. Multi-host deployment and
-worker supervision require separate qualification.
+loopback transport and receiver restart.
+
+For separate Docker network and filesystem namespaces run
+`ORCH_VERIFY_DISTRIBUTED=1 scripts/check.sh` on Linux with Bash, jq, Docker Compose,
+OpenSSL and a local Docker Engine containing `debian:bookworm-slim`.
+The [test](../tests/distributed-smoke.sh) uses the existing image ID,
+an internal bridge, disposable certificates and a static local build.
+It publishes no ports. Each peer sees its own writable state directory
+and the read-only binary. The test recreates both peers, stops the
+receiver during a timer tick and repeats delivery after another restart.
+It does not qualify operation across separate physical hosts.
 
 ## Remote supervision
 

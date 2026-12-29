@@ -65,6 +65,15 @@ else
   note "delivery smoke skipped (set ORCH_VERIFY_DELIVERY=1)"
 fi
 
+if [[ ${ORCH_VERIFY_DISTRIBUTED:-0} == 1 ]]; then
+  if CGO_ENABLED=0 go build -o var/bin/orch-distributed ./cmd/orch &&
+      ORCH_DISTRIBUTED_BINARY="$root/var/bin/orch-distributed" go test -count=1 -run "^TestDistributedPeers$" ./internal/delivery; then
+    note "distributed smoke ok"
+  else
+    bad "distributed smoke"
+  fi
+fi
+
 if tests/run-smoke.sh; then
   note "run smoke ok"
 else
