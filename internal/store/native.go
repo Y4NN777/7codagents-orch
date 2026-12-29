@@ -48,6 +48,9 @@ const SessionSummaryInput = "session-summary"
 
 func (c EconomicContext) Mode() string {
 	mode := "full"
+	if c.Resume {
+		mode = "resend"
+	}
 	if c.Summary {
 		mode = "summary"
 	}

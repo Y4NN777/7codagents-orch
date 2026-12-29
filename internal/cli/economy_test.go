@@ -33,3 +33,38 @@ func TestEconomyCLI(t *testing.T) {
 		t.Fatal(c)
 	}
 }
+
+func TestEconomyFileResume(t *testing.T) {
+	db := dbPath(t)
+	readyCLI(t, db, "M")
+	path := filepath.Join(t.TempDir(), "observations")
+	var data string
+	for i, mode := range []string{"full", "full", "resend", "resend"} {
+		format := "markdown"
+		if mode == "resend" {
+			format = "json"
+		}
+		data += fmt.Sprintf(`{"id":"r%d","model":"gpt-5.6-luna","workload":"routing","basis":"estimated","format":"%s","mode":"%s","usd":0.01,"verified":true}`+"\n", i, format, mode)
+	}
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"mission", "context", "--id", "M", "--scope", "project", "--query", "routing", "--format", "auto", "--model", "gpt-5.6-luna", "--window", "4096", "--workload", "routing", "--cost-basis", "estimated", "--history", path}
+	for mode, want := range map[string]string{"full": "markdown", "resend": "json"} {
+		flags := args
+		if mode == "resend" {
+			flags = append(flags, "--history-resume")
+		}
+		code, env := runDB(t, db, flags...)
+		if code != 0 {
+			t.Fatal(mode, env.Error)
+		}
+		result := resultMap(t, env)
+		if result["format"] != want || result["economy"].(map[string]any)["mode"] != mode {
+			t.Fatal(mode, result["economy"])
+		}
+	}
+	if code, _ := runDB(t, db, append(args[:len(args)-1], "sqlite:start", "--history-resume")...); code != ExitUsage {
+		t.Fatal("ambiguous history", code)
+	}
+}

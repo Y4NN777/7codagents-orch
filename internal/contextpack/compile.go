@@ -19,6 +19,8 @@ var (
 )
 
 type Options struct {
+	// Resumed distinguishes a full prompt on a native continuation from a launch.
+	Resumed               bool
 	History               *History
 	mode                  string
 	Inputs                []Input
@@ -78,7 +80,7 @@ func Compile(m mission.Mission, notes []store.Note, o Options) (Result, error) {
 		return Result{}, ErrHistory
 	}
 	if o.mode == "" {
-		o.mode = "full"
+		o.mode = (store.EconomicContext{Resume: o.Resumed}).Mode()
 		for _, input := range o.Inputs {
 			if input.ID == store.SessionSummaryInput {
 				o.mode = "summary"

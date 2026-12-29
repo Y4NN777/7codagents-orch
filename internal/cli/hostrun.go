@@ -50,7 +50,9 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 			}
 		}
 		if compiled.digest != "" {
-			result, err := a.compileCurrent(st, id, compiled.query, compiled.options, compiled.extra)
+			options := compiled.options
+			options.Resumed = durable.from != ""
+			result, err := a.compileCurrent(st, id, compiled.query, options, compiled.extra)
 			if err != nil {
 				return nil, err
 			}

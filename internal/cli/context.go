@@ -19,6 +19,7 @@ func (a *App) missionContext(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission context")
 	var x enrichment
 	x.flags(fs, "")
+	resume := fs.Bool("history-resume", false, "preview a resumed prompt with JSONL history")
 	id := fs.String("id", "", "mission")
 	scope := fs.String("scope", "", "private, project or shared")
 	query := fs.String("query", "", "required search terms")
@@ -33,8 +34,11 @@ func (a *App) missionContext(open storeOpener, args []string) (any, error) {
 	if !mission.ValidID(*id) || (*scope != "project" && *scope != "private" && *scope != "shared") || strings.TrimSpace(*query) == "" || *limit < 1 || *limit > 1<<20 {
 		return nil, usagef("context requires --id --scope --query and a budget of 1 to 1048576 bytes")
 	}
+	if *resume && (*format == "" || x.history == "" || x.history == "sqlite:start" || x.history == "sqlite:resume") {
+		return nil, usagef("--history-resume needs a rendering and a JSONL history")
+	}
 	if *format != "" {
-		o := contextpack.Options{Scope: *scope, Format: *format, Prefer: *prefer, Budget: *limit, Require: require}
+		o := contextpack.Options{Resumed: *resume, Scope: *scope, Format: *format, Prefer: *prefer, Budget: *limit, Require: require}
 		return withStore(open, func(st store.Store) (any, error) { return a.compileCurrent(st, *id, *query, o, x) })
 	}
 	if x != (enrichment{}) || len(require) > 0 || *prefer != "" {
@@ -99,6 +103,7 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 	}
 	task := m.Goal.Statement + " " + query
 	o.Tokens = x.tokens
+	o.Resumed = o.Resumed || x.history == "sqlite:resume"
 	// Summary text derives only from already disclosed managed turns.
 	// The admission transaction rechecks their entire source lineage.
 	var summary store.SessionSummary
