@@ -55,17 +55,10 @@ func reserveNative(ctx context.Context, tx *sql.Tx, id string, attempt int, host
 		var revoked bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM native_turns t JOIN events e USING(mission_id,attempt)
- JOIN json_each(e.payload_json,'$.context.sources') src
+ JOIN json_each(e.payload_json,'$.context.sources') src ON json_type(e.payload_json,'$.context.sources')='array'
  WHERE t.mission_id=? AND e.type='run.started' AND e.source='controller' AND e.host_event_id=''
  AND NOT EXISTS(
- SELECT 1 FROM notes n JOIN missions m ON n.mission_id=m.mission_id
- WHERE n.body IS NOT NULL AND n.scope=json_extract(src.value,'$.scope')
- AND n.id=json_extract(src.value,'$.id') AND n.revision=json_extract(src.value,'$.revision')
- AND n.digest=json_extract(src.value,'$.digest') AND n.mission_id=json_extract(src.value,'$.mission_id')
- AND n.source_revision=json_extract(src.value,'$.source_revision')
- AND (n.mission_id=t.mission_id OR m.revision=n.source_revision)
- AND ((json_extract(e.payload_json,'$.context.scope')='shared' AND n.shared=1)
- OR (json_extract(e.payload_json,'$.context.scope')=n.scope AND n.owner=CASE WHEN n.scope='private' THEN ? ELSE -1 END))
+`+visibleNote+`
  ))`, id, owner("private")).Scan(&revoked); err != nil {
 			return err
 		}
@@ -120,6 +113,27 @@ func settleNative(ctx context.Context, tx *sql.Tx, a store.Attempt, result store
 	return e
 }
 
+// visibleNote checks one source in controller event e against the current
+// note and the visibility used when the context was assembled.
+const visibleNote = ` SELECT 1 FROM notes n JOIN missions m ON n.mission_id=m.mission_id
+ WHERE n.body IS NOT NULL AND n.scope=json_extract(src.value,'$.scope')
+ AND n.id=json_extract(src.value,'$.id') AND n.revision=json_extract(src.value,'$.revision')
+ AND n.digest=json_extract(src.value,'$.digest') AND n.mission_id=json_extract(src.value,'$.mission_id')
+ AND n.source_revision=json_extract(src.value,'$.source_revision')
+ AND (n.mission_id=e.mission_id OR m.revision=n.source_revision)
+ AND ((json_extract(e.payload_json,'$.context.scope')='shared' AND n.shared=1)
+ OR (json_extract(e.payload_json,'$.context.scope')=n.scope AND n.owner=CASE WHEN n.scope='private' THEN ? ELSE -1 END))`
+
+// A managed attempt inherits all earlier turns, including notes that
+// aren't repeated in its own manifest. Independent attempts stand alone.
+const currentMemory = `NOT EXISTS(
+ SELECT 1 FROM events e
+ LEFT JOIN native_turns prior ON prior.mission_id=e.mission_id AND prior.attempt=e.attempt
+ JOIN json_each(e.payload_json,'$.context.sources') src ON json_type(e.payload_json,'$.context.sources')='array'
+ WHERE e.mission_id=a.mission_id AND (e.attempt=a.attempt OR prior.generation<n.generation)
+ AND e.type='run.started' AND e.source='controller' AND e.host_event_id=''
+ AND NOT EXISTS(` + visibleNote + `))`
+
 // EconomicEvidence reads a consistent projection. A later failed check
 // supersedes an earlier pass. Charged attempts without proof count as costs
 // only. The provider cannot create controller verification receipts.
@@ -139,7 +153,8 @@ func (s *DB) EconomicEvidence(ctx context.Context, assignment, model, basis stri
  AND ((?='reported' AND a.host='claude-code') OR (?='estimated' AND a.host='codex'))
  AND json_extract(start.payload_json,'$.context.model')=n.model
  AND json_extract(start.payload_json,'$.context.format') IN ('markdown','json','toon')
- ORDER BY a.ended_at DESC,a.run_id LIMIT 10000`, assignment, model, resume, basis, basis)
+ AND `+currentMemory+`
+ ORDER BY a.ended_at DESC,a.run_id LIMIT 10000`, assignment, model, resume, basis, basis, owner("private"))
 	if e != nil {
 		return nil, e
 	}

@@ -134,14 +134,25 @@ func TestResumeRejectsRevokedMemory(t *testing.T) {
 		t.Fatal(e)
 	}
 	spec := store.NativeReservation{Assignment: "edit", Model: "model", Limit: 100, Reserve: 10}
-	w := store.HostWorkspace{Root: "/work", Digest: "before", Native: &spec, Context: &store.ContextManifest{Revision: 2, Scope: "project", Sources: []store.ContextSource{{Scope: n.Scope, ID: n.ID, Mission: n.Mission, Digest: n.Digest, Revision: n.Revision, SourceRevision: n.SourceRevision}}}}
+	w := store.HostWorkspace{Root: "/work", Digest: "before", Native: &spec, Context: &store.ContextManifest{Revision: 2, Model: "model", Format: "json", Scope: "project", Sources: []store.ContextSource{{Scope: n.Scope, ID: n.ID, Mission: n.Mission, Digest: n.Digest, Revision: n.Revision, SourceRevision: n.SourceRevision}}}}
 	for i, op := range []string{"first", "second", "third"} {
 		spec.Generation = i
 		spec.Operation = op
+		checkSamples := func(want int) {
+			for _, resume := range []bool{false, true} {
+				rows, err := db.EconomicEvidence(ctx, "edit", "model", "reported", resume)
+				if err != nil || len(rows) != want {
+					t.Fatalf("resume=%v want %d, got %+v %v", resume, want, rows, err)
+				}
+			}
+		}
 		if i == 2 {
+			checkSamples(1)
 			if e = db.ChangeNote(ctx, "project", "config", 1, "delete", ""); e != nil {
 				t.Fatal(e)
 			}
+			checkSamples(0)
+			w.Context = nil
 		}
 		_, a, _, e := db.BeginHostRun(ctx, "M", int64(2+2*i), w, nil, "claude-code", at)
 		if i == 2 {
@@ -159,10 +170,11 @@ func TestResumeRejectsRevokedMemory(t *testing.T) {
 		if e = db.RecordNativeSession(ctx, "M", a.RunID, "session"); e != nil {
 			t.Fatal(e)
 		}
-		if _, _, _, e = db.FinishRun(ctx, "M", a.RunID, store.RunResult{Outcome: store.RunExited, Native: &store.NativeResult{Artifact: "after"}}, at); e != nil {
+		cost := int64(5)
+		if _, _, _, e = db.FinishRun(ctx, "M", a.RunID, store.RunResult{Outcome: store.RunExited, Native: &store.NativeResult{Cost: &cost, Artifact: "after"}}, at); e != nil {
 			t.Fatal(e)
 		}
-		w.Context = nil
+		w.Context = &store.ContextManifest{Revision: 4, Model: "model", Format: "json"}
 		w.Digest = "after"
 		spec.Session = "session"
 	}
