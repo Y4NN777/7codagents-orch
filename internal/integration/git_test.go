@@ -116,6 +116,7 @@ func TestIntegrate(t *testing.T) {
 	if _, err = ApplyBatch(ctx, bound, batchReview.Token, func() error { rechecked = true; return ErrConflict }); err == nil || !rechecked {
 		t.Fatal("stale batch published")
 	}
+	checkContendedPublication(t, ctx, bound)
 	result, e := Apply(ctx, p, review.Token)
 	if e != nil {
 		t.Fatal(e)
@@ -158,5 +159,58 @@ func TestIntegrate(t *testing.T) {
 	}
 	if _, e = Rollback(ctx, p, result.Commit); e == nil {
 		t.Fatal("stale rollback")
+	}
+}
+
+// Hold both commands immediately before update-ref. Neither command may
+// rely on its earlier observation that the integration ref was absent.
+func checkContendedPublication(t *testing.T, ctx context.Context, p Plan) {
+	t.Helper()
+	p.ID = "contended"
+	v, err := Preview(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan struct{}, 2)
+	release := make(chan struct{})
+	type response struct {
+		result Result
+		err    error
+	}
+	finished := make(chan response, 2)
+	check := func() error {
+		ready <- struct{}{}
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	for i := 0; i < 2; i++ {
+		go func() { r, err := ApplyBatch(ctx, p, v.Token, check); finished <- response{r, err} }()
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case <-ready:
+		case early := <-finished:
+			close(release)
+			t.Fatal("publication exited before barrier", early.err)
+		case <-ctx.Done():
+			close(release)
+			t.Fatal(ctx.Err())
+		}
+	}
+	close(release)
+	a, b := <-finished, <-finished
+	if a.err != nil {
+		a, b = b, a
+	}
+	if a.err != nil || b.err != ErrConflict {
+		t.Fatal("expected a single winner", a.err, b.err)
+	}
+	observed, err := Status(ctx, p)
+	if err != nil || observed.State != "applied" || observed.Tip != a.result.Commit {
+		t.Fatal(observed, err)
 	}
 }

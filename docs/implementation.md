@@ -20,9 +20,12 @@ supports a history-preserving rollback. Version 2 connects verified
 task outputs to Git blobs. The [batch test](../internal/cli/batch_test.go)
 covers concurrent producers, a dependent consumer, SQLite approval,
 preparation, acceptance, stale workspace refusal and rollback. The
-[recovery test](../internal/cli/integration_test.go) reads committed refs
-from fresh commands after discarding responses. It does not simulate a
-machine crash or filesystem loss. Native CLI coverage here is
+[recovery test](../internal/cli/integration_test.go) kills the CLI process
+at response write after both apply and rollback. A fresh command recovers
+the observed tip each time. A [publication race](../internal/integration/git_test.go)
+holds two commands at the final evidence check and verifies exactly
+one reference update succeeds. Machine crashes and filesystem loss
+remain untested. Native CLI coverage here is
 injected-host coverage. Recheck live provider behavior independently.
 
 [Result delivery](CLI.md#result-delivery) now transfers terminal workflow

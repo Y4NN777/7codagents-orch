@@ -1,12 +1,16 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestIntegrationPlanCLI(t *testing.T) {
@@ -25,6 +29,27 @@ func TestIntegrationPlanCLI(t *testing.T) {
 	if code != ExitUsage {
 		t.Fatal(code)
 	}
+}
+
+// Only installed in the child process. Interrupt the command after its
+// Git update, at the first attempted write of the JSON response.
+type interruptedResponse struct{}
+
+func (interruptedResponse) Write(data []byte) (int, error) {
+	return 0, syscall.Kill(os.Getpid(), syscall.SIGKILL)
+}
+
+func TestIntegrationInterruptedChild(t *testing.T) {
+	if os.Getenv("ORCH_TEST_INTERRUPTED_RESPONSE") != "1" {
+		t.Skip("subprocess only")
+	}
+	split := slices.Index(os.Args, "--")
+	if split < 0 {
+		t.Fatal("missing child args")
+	}
+	app := newTestApp(interruptedResponse{}, os.Stderr)
+	app.Run(os.Args[split+1:])
+	t.Fatal("child unexpectedly returned")
 }
 
 func TestIntegrationRecoveryCLI(t *testing.T) {
@@ -76,6 +101,17 @@ func TestIntegrationRecoveryCLI(t *testing.T) {
 		}
 		return resultMap(t, env)
 	}
+	interrupt := func(action, flag, value string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestIntegrationInterruptedChild$", "--", "--json", "integration", action, "--plan", filepath.Join(repo, "plan"), flag, value)
+		child.Env = append(os.Environ(), "ORCH_TEST_INTERRUPTED_RESPONSE=1")
+		out, err := child.CombinedOutput()
+		if ctx.Err() != nil || err == nil || child.ProcessState == nil || child.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL || len(out) != 0 {
+			t.Fatalf("unexpected exit %s %v %s", action, err, out)
+		}
+	}
 	token := run(0, "preview")["Token"].(string)
 	status := func(state, tip, merged string) {
 		t.Helper()
@@ -93,7 +129,7 @@ func TestIntegrationRecoveryCLI(t *testing.T) {
 	run(ExitBlocked, "status")
 	run(ExitBlocked, "apply", "--approve", token)
 	git("symbolic-ref", "--delete", ref)
-	run(0, "apply", "--approve", token)
+	interrupt("apply", "--approve", token)
 	merged := git("rev-parse", ref)
 	status("applied", merged, merged)
 	git("update-ref", "refs/orch/alias", merged)
@@ -102,7 +138,7 @@ func TestIntegrationRecoveryCLI(t *testing.T) {
 	run(ExitBlocked, "verify", "--expect", merged)
 	run(ExitBlocked, "rollback", "--expect", merged)
 	git("update-ref", "--no-deref", ref, merged)
-	run(0, "rollback", "--expect", merged)
+	interrupt("rollback", "--expect", merged)
 	restored := git("rev-parse", ref)
 	status("rolled_back", restored, merged)
 	write("plan", strings.Replace(plan, `"task":"a"`, `"task":"changed"`, 1))
