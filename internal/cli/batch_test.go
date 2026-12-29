@@ -54,4 +54,21 @@ func TestBatchMission(t *testing.T) {
 	}
 	r := call("verify", "--id", "M-001", "--expect", "4")
 	call("approve", "--id", "M-001", "--expect", "4", "--receipt", r["receipt_id"].(string))
+
+	trace := func(want string) {
+		t.Helper()
+		got := call("trace", "--id", "M-001")
+		if len(got["assignments"].([]any)) != 3 || len(got["dependencies"].([]any)) != 2 {
+			t.Fatal(got)
+		}
+		record := got["receipts"].([]any)[0].(map[string]any)
+		if record["receipt_id"] != r["receipt_id"] || record["content"] != want {
+			t.Fatal(record)
+		}
+	}
+	trace("matching")
+	if err := os.WriteFile(filepath.Join(root, "ws", "results", "both"), []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	trace("stale")
 }
