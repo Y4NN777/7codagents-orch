@@ -48,6 +48,9 @@ func bindPolicy(path string, constraints []string) ([]string, error) {
 // Evaluate before copying anything. SQLite rechecks the actual input,
 // revision and attempt number before opening the attempt.
 func prepareWorkspace(st store.Store, m mission.Mission, src, dest, resource, authorization string, timeout time.Duration, isolated bool, batch *batchScope, details ...string) (workspace.Workspace, store.HostWorkspace, error) {
+	return prepareTurn(st, m, src, dest, resource, authorization, timeout, isolated, batch, false, details...)
+}
+func prepareTurn(st store.Store, m mission.Mission, src, dest, resource, authorization string, timeout time.Duration, isolated bool, batch *batchScope, resume bool, details ...string) (workspace.Workspace, store.HostWorkspace, error) {
 	var ws workspace.Workspace
 	var input store.HostWorkspace
 	p, err := policy.Load(m.Goal.Constraints)
@@ -57,8 +60,13 @@ func prepareWorkspace(st store.Store, m mission.Mission, src, dest, resource, au
 	if p == nil && (authorization != "" || resource == "mixed" || batch != nil) {
 		return ws, input, storeError(policy.ErrDenied)
 	}
+	if resume {
+		src = dest
+	}
 	if p != nil {
-		src, dest, err = workspace.ValidatePaths(src, dest)
+		if !resume {
+			src, dest, err = workspace.ValidatePaths(src, dest)
+		}
 		if err != nil {
 			return ws, input, workspaceError(err)
 		}
@@ -91,6 +99,15 @@ func prepareWorkspace(st store.Store, m mission.Mission, src, dest, resource, au
 		default:
 			return ws, input, storeError(policy.ErrDenied)
 		}
+	}
+	if resume {
+		ws.Root = dest
+		input.Root = dest
+		input.Digest, err = workspace.ArtifactDigest(dest)
+		if err != nil {
+			return ws, input, workspaceError(err)
+		}
+		return ws, input, nil
 	}
 	ws, err = workspace.Materialize(src, dest)
 	if err != nil {

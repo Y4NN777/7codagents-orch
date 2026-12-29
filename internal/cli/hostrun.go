@@ -21,7 +21,7 @@ import (
 // writes run.started, appends non-control observations idempotently and writes
 // run.terminated; adapter copies of run.started/run.terminated are validated
 // but never appended as observations.
-func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, source, dest, scenario, assignment, prompt string, argv []string, timeout time.Duration, authorization, digestFile string, compiled *contextRequest) (any, error) {
+func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, source, dest, scenario, assignment, prompt string, argv []string, timeout time.Duration, authorization, digestFile string, compiled *contextRequest, durable *durableRun) (any, error) {
 	if adapter == nil && hostName != "mixed" {
 		return nil, &codedError{code: ExitUnsupported, kind: "unsupported", err: errors.New("host adapter is not configured")}
 	}
@@ -50,12 +50,32 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 			prompt = result.Text
 			manifest = &store.ContextManifest{Inputs: result.Inputs, Model: result.Model, Tokenizer: result.Encoding, Tokens: result.Tokens, TokenLimit: result.TokenLimit, Version: result.Version, Scope: result.Scope, Revision: result.Revision, Format: result.Format, Digest: result.Digest, Canonical: result.Canonical, Sources: result.Sources}
 		}
-		ws, input, err := prepareWorkspace(st, current, source, dest, hostName, authorization, timeout, hostName == "codex" || hostName == "claude-code", nil, append([]string{assignment, scenario, prompt, digestFile}, argv...)...)
+		details := append([]string{assignment, scenario, prompt, digestFile}, argv...)
+		if durable.dir != "" {
+			details = append(details, durable.dir, durable.from, durable.model, fmt.Sprint(durable.limit), fmt.Sprint(durable.reserve))
+		}
+		ws, input, err := prepareTurn(st, current, source, dest, hostName, authorization, timeout, hostName == "codex" || hostName == "claude-code", nil, durable.from != "", details...)
 		if err != nil {
 			return nil, err
 		}
 		input.Context = manifest
-		discardWorkspace := func() { _ = ws.Remove() }
+		discardWorkspace := func() {
+			if durable.from == "" {
+				_ = ws.Remove()
+			}
+		}
+		if durable.dir != "" {
+			defer func() {
+				if durable.lease != nil {
+					durable.lease.Close()
+				}
+			}()
+			if err := durable.prepare(st, id, hostName, assignment, &input, adapter); err != nil {
+				discardWorkspace()
+				return nil, err
+			}
+			ws.Revision = input.Revision
+		}
 
 		plan := nativePlan{file: digestFile, assignment: assignment, provider: hostName}
 		if digestFile != "" {
@@ -106,7 +126,7 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 			startErr = plan.record(runCtx, st, attempt, 0, "prepared", "")
 		}
 		if startErr == nil {
-			handle, stream, startErr = adapter.Start(spec)
+			handle, stream, startErr = durable.launch(adapter, spec)
 		}
 		if startErr != nil {
 			runResult := store.RunResult{
@@ -151,11 +171,21 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 			}
 			observations += int(plan.sequence)
 		}
+		if durable.lease != nil {
+			if e := durable.stage(st, adapter, spec, terminal, &runResult); e != nil && runResult.Outcome == store.RunExited {
+				runResult.Outcome, runResult.ExitCode, runResult.Reason = store.RunFailed, 1, "native checkpoint unavailable"
+			}
+		}
 		m, finished, event, err := st.FinishRun(ctx, id, attempt.RunID, runResult, time.Now())
 		if err != nil {
 			return nil, storeError(err)
 		}
 		result := hostRunResult(m, finished, event, ws, hostName, assignment, scenario, observations)
+		if durable.lease != nil && finished.Outcome == store.RunExited {
+			if e := durable.lease.Finish(); e != nil {
+				return result, blockedTurn()
+			}
+		}
 		if protocolErr != nil {
 			return result, &codedError{code: ExitFailed, kind: "host_failed", err: protocolErr}
 		}

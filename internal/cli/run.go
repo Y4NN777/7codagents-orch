@@ -14,6 +14,7 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/coordination"
 	"github.com/Y4NN777/7codagents-orch/internal/execution"
 	"github.com/Y4NN777/7codagents-orch/internal/host"
+	"github.com/Y4NN777/7codagents-orch/internal/host/codex"
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 	"github.com/Y4NN777/7codagents-orch/internal/workspace"
@@ -27,6 +28,7 @@ const maxNativePromptBytes = 64 << 10
 func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission run")
 	compiled := contextFlags(fs)
+	durable := durableFlags(fs)
 	id := fs.String("id", "", "mission identifier")
 	source := fs.String("source", "", "source directory to copy into the workspace")
 	dest := fs.String("workspace", "", "destination workspace path; must not exist")
@@ -47,8 +49,11 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 	if err := compiled.validate(fs, *hostName, *prompt, *promptFile); err != nil {
 		return nil, err
 	}
+	if err := durable.validate(*hostName, *source, *digestFile); err != nil {
+		return nil, err
+	}
 	argv := fs.Args()
-	if *id == "" || *source == "" || *dest == "" {
+	if *id == "" || (*source == "" && durable.from == "") || *dest == "" {
 		return nil, usagef("mission run requires --id, --source and --workspace")
 	}
 	if *timeout < 0 {
@@ -152,6 +157,12 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 			adapter = a.Claude
 		} else {
 			adapter = a.Codex
+			if durable.dir != "" {
+				if _, ok := adapter.(*codex.Host); ok {
+					adapter = rollingAdapter()
+					defer adapter.(*codex.Host).ForgetRollout()
+				}
+			}
 		}
 		if adapter == nil {
 			return nil, &codedError{code: ExitUnsupported, kind: "unsupported", err: fmt.Errorf("native host %s adapter is not configured", canonical)}
@@ -159,7 +170,7 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 		// Probe is local-only (version + isolation boundary probe). Refuse
 		// before creating a workspace or state when launch is unsupported.
 		caps := adapter.Probe()
-		if caps.Launch == host.Unsupported {
+		if caps.Launch == host.Unsupported || durable.from != "" && caps.Resume == host.Unsupported {
 			detail := caps.Detail
 			if detail == "" {
 				detail = "adapter or isolation boundary is unavailable"
@@ -174,7 +185,7 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 		return nil, usagef("--digest-file requires a native host and a visible workspace leaf")
 	}
 	if *hostName == "mixed" || *hostName == "fake" || native {
-		return a.missionRunHost(open, adapter, canonical, *id, *source, *dest, *scenario, *assignment, nativeText, argv, *timeout, *authorization, *digestFile, compiled)
+		return a.missionRunHost(open, adapter, canonical, *id, *source, *dest, *scenario, *assignment, nativeText, argv, *timeout, *authorization, *digestFile, compiled, durable)
 	}
 	return withStore(open, func(st store.Store) (any, error) {
 		ctx := context.Background()

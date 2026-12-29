@@ -337,6 +337,8 @@ func missionAttempts(open storeOpener, args []string) (any, error) {
 // storeError maps port errors to stable exit codes and machine kinds.
 func storeError(err error) error {
 	switch {
+	case errors.Is(err, store.ErrBudget):
+		return &codedError{code: ExitBlocked, kind: "budget", err: err}
 	case errors.Is(err, policy.ErrDenied):
 		return &codedError{code: ExitBlocked, kind: "policy_denied", err: err}
 	case errors.Is(err, store.ErrVerification):
