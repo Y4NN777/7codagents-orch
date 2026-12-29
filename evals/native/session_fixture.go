@@ -94,8 +94,28 @@ func (f release) compile(i int, model string, cp *contextpack.Checkpoint, sessio
 }
 func (f release) verify(name, want string) error {
 	data, e := os.ReadFile(filepath.Join(f.work, name))
-	if e != nil || string(data) != want {
-		return errors.New("incorrect file")
+	if e != nil {
+		return errors.New("missing target")
+	}
+	if string(data) != want {
+		got := string(data)
+		if got == "PENDING\n" {
+			return errors.New("unchanged target")
+		}
+		if !strings.HasSuffix(got, "\n") {
+			return errors.New("missing final newline")
+		}
+		rows, expectedRows := strings.Split(got, "\n"), strings.Split(want, "\n")
+		if len(rows) != len(expectedRows) {
+			return errors.New("wrong line count")
+		}
+		var failures []string
+		for i, row := range rows {
+			if row != expectedRows[i] {
+				failures = append(failures, fmt.Sprintf("row %d", i+1))
+			}
+		}
+		return fmt.Errorf("mismatch at %s", strings.Join(failures, ", "))
 	}
 	if e = os.WriteFile(filepath.Join(f.reference, name), data, 0644); e != nil {
 		return e
