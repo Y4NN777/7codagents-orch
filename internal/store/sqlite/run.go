@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Y4NN777/7codagents-orch/internal/coordination"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -148,6 +150,26 @@ func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int6
 			}
 			if held {
 				return fmt.Errorf("%w: mixed session already leased", policy.ErrDenied)
+			}
+		}
+		if hostName == "batch" {
+			if p == nil || input.Request == nil || !input.Request.Isolated || len(argvCopy) != 2 {
+				return policy.ErrDenied
+			}
+			tasks, deps, err := loadTasks(ctx, tx, missionID)
+			if err != nil {
+				return err
+			}
+			if len(tasks) == 0 || argvCopy[0] != mission.GraphDigest(tasks, deps) {
+				return store.ErrStaleRevision
+			}
+			q := *input.Request
+			if q.Graph != argvCopy[0] || q.Parallel < 1 || q.Parallel > coordination.MaxParallel || strconv.Itoa(q.Parallel) != argvCopy[1] {
+				return policy.ErrDenied
+			}
+			q.Actor, q.Action, q.Resource, q.Authorization = policy.Controller, policy.Delegate, "isolated-bash", ""
+			if p.Decide(q).Effect != policy.Allow {
+				return policy.ErrDenied
 			}
 		}
 		var decision policy.Decision
