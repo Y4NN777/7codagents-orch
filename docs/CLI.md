@@ -1090,7 +1090,7 @@ the same ID is refused. History lists the last state per session, up to
 100 entries. Schema v9 stores the bounded step report with the terminal
 state in the same transaction. Use `workflow result --session qa-1` after
 restarting. A cancelled claim or an older session without a report cannot
-supply a result. External delivery is a separate integration.
+supply a result. See [result delivery](#result-delivery) for remote summaries.
 
 Issue cancel from another terminal. Pending sessions become cancelled.
 For active work, stop_requested interrupts the local execution context
@@ -1123,8 +1123,71 @@ and cancelled occurrences. It stops on unresolved or failed work. A late
 waiter can execute several overdue occurrences in order. A running waiter
 can stop when another process cancels the occurrence it is waiting for.
 The schedule runs only while a foreground waiter is present. SQLite here
-coordinates local processes on trusted storage. Cross-host leases and
-remote result delivery require additional infrastructure.
+coordinates local processes on trusted storage. Cross-host worker leases remain open.
+
+## Result delivery
+
+Use a dedicated controller on each side. The receiving controller stores
+a summary in its own SQLite inbox (schema v10). The sender reads completed
+reports from its own local database. Keep both databases and all TLS
+material outside worker access. The network listener exposes only
+`PUT /v1/results`. It offers no remote command execution.
+
+After scheduling, copy the exact session IDs and contract digest from
+the schedule response. Prepare one private grant file per side using
+the following shape. Replace the example values, set a short future
+expiry and use the other side's SHA-256 fingerprint of its DER leaf
+certificate. Use separate client and server certificates with the
+appropriate extended key usages, a trusted CA bundle and a server
+certificate valid for the endpoint host. Use absolute paths and an
+owner-only regular file for each private key.
+
+```json
+{
+  "version": 1,
+  "channel": "team",
+  "sessions": ["daily.1", "daily.2"],
+  "contract_digest": "sha256:REPLACE_WITH_SCHEDULE_DIGEST",
+  "ca": "/private/channel/ca.pem",
+  "certificate": "/private/channel/local.crt",
+  "private_key": "/private/channel/local.key",
+  "peer_digest": "sha256:REPLACE_WITH_PEER_FINGERPRINT",
+  "endpoint": "https://receiver.example.org:9443",
+  "expires": "2027-01-01T00:00:00Z"
+}
+```
+
+```bash
+# Receiver. Bind the intended interface.
+orch --json --db receiver.db workflow receive --listen 127.0.0.1:9443 --channel receiver.json
+
+# Sender. Use the same database as the scheduler and run the waiter separately.
+orch --json --db sender.db workflow deliver --channel sender.json --follow
+
+# Receiver. Local operator reads one summary.
+orch --json --db receiver.db workflow inbox --channel team --session daily.1
+```
+
+The endpoint must reach the listener. For loopback tests use
+`https://127.0.0.1:9443` and an IP subject alternative name.
+The sender checks the complete grant again before every send. The
+receiver reloads access rules for each request. Remove the grant
+to revoke access and restart the receiver when rotating TLS material.
+Both peers require TLS 1.3. Avoid reusing a channel for unrelated senders.
+
+The summary contains version, channel, session, terminal state and digests
+of the contract, workflow and report. Raw reports stay local. Cancelled
+occurrences are skipped. A pending occurrence requires `--follow` to wait.
+On interruption or uncertain delivery, rerun the same delivery command.
+The inbox accepts identical retries and rejects changed data under the
+same channel and session. Acknowledgement confirms storage only. A sender
+can transmit some entries before another fails. Keep the sender database
+and grant available for replay.
+
+Run `ORCH_VERIFY_DELIVERY=1 scripts/check.sh` with Bash, OpenSSL and jq
+to exercise two local processes with temporary certificates. This checks
+loopback transport and receiver restart. Multi-host deployment and
+worker supervision require separate qualification.
 
 ## Concurrent Git integration
 

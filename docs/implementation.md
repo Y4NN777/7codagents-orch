@@ -19,6 +19,12 @@ publishes checked disjoint contributions on an isolated reference and
 supports a history-preserving rollback. Native CLI coverage here is
 injected-host coverage. Recheck live provider behavior independently.
 
+[Result delivery](CLI.md#result-delivery) now transfers terminal workflow
+summaries over mutual TLS to a SQLite inbox. The [loopback check](../tests/delivery-smoke.sh)
+covers a recurring schedule, cancellation, receiver restart, duplicate
+delivery and grant withdrawal. Scheduling still needs a foreground waiter.
+Distributed worker leases and recurring budget enforcement remain open.
+
 ## Where the design holds
 
 - The [entry point](../cmd/orch/main.go) constructs the [CLI](../internal/cli/cli.go).
