@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Y4NN777/7codagents-orch/internal/coordination"
 	"github.com/Y4NN777/7codagents-orch/internal/execution"
 	"github.com/Y4NN777/7codagents-orch/internal/host"
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
@@ -29,12 +30,13 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 	source := fs.String("source", "", "source directory to copy into the workspace")
 	dest := fs.String("workspace", "", "destination workspace path; must not exist")
 	timeout := fs.Duration("timeout", 0, "worker timeout (0 means no timeout)")
-	hostName := fs.String("host", "local", "execution mode: local, fake, mixed or a native adapter")
+	hostName := fs.String("host", "local", "execution mode: local, fake, mixed, batch or a native adapter")
 	scenario := fs.String("scenario", "", "fake host scenario (success, failure, crash, timeout)")
 	assignment := fs.String("assignment", "", "assignment identifier for host runs")
 	prompt := fs.String("prompt", "", "prompt text for native hosts (visible in process list; prefer --prompt-file)")
 	promptFile := fs.String("prompt-file", "", "file containing the prompt for native hosts")
 	nativeOptIn := fs.Bool("native-opt-in", false, "explicitly authorize a real native host launch that may contact a provider and incur cost")
+	parallel := fs.Int("parallel", 0, "maximum simultaneous batch workers")
 	digestFile := fs.String("digest-file", "", "directly fingerprint a native output file")
 	authorization := fs.String("authorize", "", "approval digest for this launch")
 	isolate := fs.Bool("isolate", false, "run a local worker inside a verified isolation boundary (ORCH_ISOLATION or bwrap)")
@@ -55,6 +57,15 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 		nativeText    string
 		localBoundary string
 	)
+	if *hostName == "batch" {
+		if *parallel < 1 || *parallel > coordination.MaxParallel || *timeout <= 0 || *scenario != "" || *assignment != "" || *prompt != "" || *promptFile != "" || *isolate || *nativeOptIn || *digestFile != "" || len(argv) != 0 {
+			return nil, usagef("batch requires --parallel 1..8 and positive --timeout without host options or argv")
+		}
+		return missionBatch(open, *id, *source, *dest, *authorization, *timeout, *parallel)
+	}
+	if *parallel != 0 {
+		return nil, usagef("--parallel requires --host batch")
+	}
 	switch *hostName {
 	case "local":
 		if *scenario != "" || *assignment != "" || *prompt != "" || *promptFile != "" || *nativeOptIn {
@@ -151,7 +162,7 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 				err: fmt.Errorf("mission run: native host %s cannot launch: %s", canonical, detail)}
 		}
 	default:
-		return nil, usagef("mission run: unknown host %q (want local, fake, mixed, claude-code or codex)", *hostName)
+		return nil, usagef("mission run: unknown host %q (want local, fake, mixed, batch, claude-code or codex)", *hostName)
 	}
 	if *digestFile != "" && (!native || !filepath.IsLocal(*digestFile) || filepath.Base(*digestFile) != *digestFile || strings.HasPrefix(*digestFile, ".")) {
 		return nil, usagef("--digest-file requires a native host and a visible workspace leaf")
@@ -174,7 +185,7 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 			}
 		}
 
-		ws, input, err := prepareWorkspace(st, current, *source, *dest, "local", *authorization, *timeout, localBoundary == "/usr/bin/bwrap", append([]string{localBoundary}, argv...)...)
+		ws, input, err := prepareWorkspace(st, current, *source, *dest, "local", *authorization, *timeout, localBoundary == "/usr/bin/bwrap", nil, append([]string{localBoundary}, argv...)...)
 		if err != nil {
 			return nil, err
 		}

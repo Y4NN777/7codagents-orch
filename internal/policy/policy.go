@@ -48,6 +48,8 @@ type Rule struct {
 	Effect   string `json:"effect"`
 }
 type Request struct {
+	Graph                            string `json:"graph,omitempty"`
+	Parallel                         int    `json:"parallel,omitempty"`
 	Actor, Action, Resource, Mission string
 	Revision                         int64
 	Workspace, Input, Subject        string
@@ -169,7 +171,7 @@ func (p Profile) Decide(r Request) Decision {
 			return denied
 		}
 		if r.Action == Launch {
-			if p.NoNetwork && r.Resource != "fake" && r.Resource != "mixed" {
+			if p.NoNetwork && r.Resource != "fake" && r.Resource != "mixed" && r.Resource != "batch" {
 				return denied
 			}
 			if (r.Resource == "codex" || r.Resource == "claude-code") && !p.AllowUnknownCost {

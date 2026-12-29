@@ -1,6 +1,8 @@
 package mission
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -104,4 +106,11 @@ func ValidateDAG(tasks []Task, deps []Dependency) ([]string, error) {
 		return nil, fmt.Errorf("%w involving: %s", ErrCycle, strings.Join(blocked, ", "))
 	}
 	return order, nil
+}
+
+// GraphDigest binds an ordered store snapshot, including contract digests
+// and requested outputs. Task edits can occur without a mission revision bump.
+func GraphDigest(tasks []Task, deps []Dependency) string {
+	data, _ := json.Marshal([]any{tasks, deps})
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(data))
 }

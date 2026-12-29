@@ -38,7 +38,7 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 				err:  fmt.Errorf("%w: %s → Running", store.ErrInvalidTransition, current.State),
 			}
 		}
-		ws, input, err := prepareWorkspace(st, current, source, dest, hostName, authorization, timeout, hostName == "codex" || hostName == "claude-code", append([]string{assignment, scenario, prompt, digestFile}, argv...)...)
+		ws, input, err := prepareWorkspace(st, current, source, dest, hostName, authorization, timeout, hostName == "codex" || hostName == "claude-code", nil, append([]string{assignment, scenario, prompt, digestFile}, argv...)...)
 		if err != nil {
 			return nil, err
 		}
@@ -71,7 +71,7 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 		}
 
 		if hostName == "mixed" {
-			return finishMixed(runCtx, st, m, attempt, ws, assignment, input)
+			return finishControlled(runCtx, st, m, attempt, ws, assignment, input, nil)
 		}
 		spec := host.LaunchSpec{
 			AssignmentID: assignment,
