@@ -244,6 +244,7 @@ func stubHost(t *testing.T, scenario string, extraEnv ...string) *codex.Host {
 	return codex.New(codex.Options{
 		Path:          os.Args[0],
 		SingleResume:  scenario == "local-resume",
+		RollingResume: len(extraEnv) == 1 && extraEnv[0] == "TEST_ROLLING=1",
 		Env:           env,
 		ProbeEnv:      []string{"ORCH_CODEX_STUB=1"},
 		IsolationPath: stubIsolation(t),
@@ -1243,5 +1244,34 @@ func TestLocalSessionResume(t *testing.T) {
 	resume.RunID = "third"
 	if _, _, err := h.Resume(resume); err == nil {
 		t.Fatal("replayed consumed rollout")
+	}
+}
+
+func TestRollingResume(t *testing.T) {
+	h := stubHost(t, "local-resume", "TEST_ROLLING=1")
+	launch := stubSpec(t)
+	launch.RunID = "first"
+	_, stream, e := h.Start(launch)
+	if e != nil {
+		t.Fatal(e)
+	}
+	hosttest.Collect(t, stream)
+	resume := stubResumeSpec(t)
+	resume.Workspace = launch.Workspace
+	for _, id := range []string{"second", "third"} {
+		resume.RunID = id
+		_, stream, e = h.Resume(resume)
+		if e != nil {
+			t.Fatal(id, e)
+		}
+		events := hosttest.Collect(t, stream)
+		if events[len(events)-1].Payload["result"] != "success" {
+			t.Fatal(id)
+		}
+	}
+	h.ForgetRollout()
+	resume.RunID = "fourth"
+	if _, _, err := h.Resume(resume); err == nil {
+		t.Fatal("forgotten session")
 	}
 }
