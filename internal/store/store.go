@@ -28,6 +28,7 @@ type Store interface {
 	PublishDispatch(context.Context, string, string, bool, []byte) error
 	DispatchReport(context.Context, string) ([]byte, error)
 	EconomicEvidence(context.Context, string, string, string, bool) ([]EconomicSample, error)
+	CurrentRunMemory(context.Context, string) (map[string]bool, error)
 	NativeTurns(context.Context, string) ([]NativeTurn, error)
 	DispatchHistory(context.Context, int) ([]Dispatch, error)
 	Schedule(context.Context, string, string, int64) error

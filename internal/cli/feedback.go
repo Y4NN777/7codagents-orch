@@ -61,6 +61,10 @@ func missionFeedback(open storeOpener, args []string) (any, error) {
 		if err != nil {
 			return nil, storeError(err)
 		}
+		current, err := st.CurrentRunMemory(context.Background(), *id)
+		if err != nil {
+			return nil, storeError(err)
+		}
 		findings := []skillFinding{}
 		for _, ev := range events {
 			if ev.Sequence > trace["sequence"].(int64) {
@@ -94,6 +98,8 @@ func missionFeedback(open storeOpener, args []string) (any, error) {
 				f := skillFinding{Run: ev.RunID, Skill: name, Instructions: manifest.Inputs[name], Criterion: contracts[name], Status: "loaded"}
 				if f.Instructions == "" {
 					f.Status = "not_selected"
+				} else if !current[f.Run] {
+					f.Status = "source_revoked"
 				} else if r := latest[f.Run]; r != nil && f.Criterion != "" {
 					if err := f.assess(r); err != nil {
 						return nil, storeError(err)

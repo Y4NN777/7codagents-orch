@@ -10,7 +10,10 @@ import (
 	"testing"
 )
 
-func TestSkillFeedback(t *testing.T) {
+func TestSkillFeedback(t *testing.T)       { checkSkillFeedback(t, false) }
+func TestRevokeSkillFeedback(t *testing.T) { checkSkillFeedback(t, true) }
+
+func checkSkillFeedback(t *testing.T, revoke bool) {
 	db := dbPath(t)
 	src, ws := newSource(t), filepath.Join(t.TempDir(), "work")
 	script := "test -f done\n"
@@ -30,6 +33,16 @@ func TestSkillFeedback(t *testing.T) {
 	}
 	call(0, "create", "--id", "M", "--goal", "greet", "--criterion", "C:write marker", "--constraint", fmt.Sprintf("check:C:%x:test.sh", sha256.Sum256([]byte(script))), "--constraint", "skill:skill-greet:C")
 	call(0, "transition", "--id", "M", "--to", "Ready")
+	if revoke {
+		readyCLI(t, db, "Origin")
+		path := filepath.Join(t.TempDir(), "note")
+		if err := os.WriteFile(path, []byte("greet users"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if code, e := runDB(t, db, "knowledge", "put", "--scope", "project", "--id", "greet", "--mission", "Origin", "--expect", "0", "--file", path); code != 0 {
+			t.Fatal(e.Error)
+		}
+	}
 	root := skillFixture(t)
 	m := call(0, "context", "--id", "M", "--scope", "project", "--query", "greet", "--format", "auto", "--skills", root)
 	digest := m["inputs"].(map[string]any)["skill-greet"]
@@ -86,6 +99,17 @@ func TestSkillFeedback(t *testing.T) {
 		t.Fatal(proposal)
 	}
 	apply := append(improve, "--approve", proposal["approval"].(string))
+	if revoke {
+		if code, e := runDB(t, db, "knowledge", "delete", "--scope", "project", "--id", "greet", "--expect", "1"); code != 0 {
+			t.Fatal(e.Error)
+		}
+		call(ExitBlocked, apply...)
+		entry := report("source_revoked")
+		if entry["proposal"] != nil || entry["receipt_id"] != nil {
+			t.Fatal(entry)
+		}
+		return
+	}
 	if applied := call(0, apply...); applied["applied"] != true {
 		t.Fatal(applied)
 	}

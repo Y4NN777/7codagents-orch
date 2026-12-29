@@ -169,3 +169,26 @@ func (s *DB) EconomicEvidence(ctx context.Context, assignment, model, basis stri
 	}
 	return out, rows.Err()
 }
+
+// CurrentRunMemory reports which launches can still inform skill feedback.
+// Missing controller records are absent from the map and therefore denied.
+func (s *DB) CurrentRunMemory(ctx context.Context, mission string) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT a.run_id,`+currentMemory+`
+ FROM attempts a LEFT JOIN native_turns n USING(mission_id,attempt)
+ JOIN events launch ON launch.mission_id=a.mission_id AND launch.attempt=a.attempt AND launch.run_id=a.run_id
+ WHERE a.mission_id=? AND launch.type='run.started' AND launch.source='controller' AND launch.host_event_id=''`, owner("private"), mission)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var run string
+		var valid bool
+		if err := rows.Scan(&run, &valid); err != nil {
+			return nil, err
+		}
+		out[run] = valid
+	}
+	return out, rows.Err()
+}
