@@ -6,11 +6,16 @@ import (
 )
 
 type enrichment struct {
-	profiles, skills, root, pkg string
-	tokens                      contextpack.TokenBudget
+	history, workload, basis             string
+	profiles, skills, root, pkg, project string
+	tokens                               contextpack.TokenBudget
 }
 
 func (x *enrichment) flags(fs *flag.FlagSet, p string) {
+	fs.StringVar(&x.history, p+"history", "", "audited observations JSONL")
+	fs.StringVar(&x.workload, p+"workload", "", "comparable workload name")
+	fs.StringVar(&x.basis, p+"cost-basis", "", "reported or estimated")
+	fs.StringVar(&x.project, p+"knowledge-project", "", "project identifier for mission graph")
 	fs.StringVar(&x.profiles, p+"profiles", "", "directory with engineer.md and project.md")
 	fs.StringVar(&x.skills, p+"skills", "", "active skills directory")
 	fs.StringVar(&x.root, p+"graph-root", "", "Go module root")

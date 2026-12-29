@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -58,6 +59,15 @@ func TestBatchMission(t *testing.T) {
 	trace := func(want string) {
 		t.Helper()
 		got := call("trace", "--id", "M-001")
+		graph := call("graph", "--id", "M-001", "--project", "dispatch", "--format", "turtle")["turtle"].(string)
+		for _, term := range []string{"orch:Verification", "orch:Evidence", "mishkan:Task", "mishkan:Decision", "orch:dependsOn", want} {
+			if !strings.Contains(graph, term) {
+				t.Fatal(term)
+			}
+		}
+		if strings.Contains(graph, root) {
+			t.Fatal("path exposed")
+		}
 		if len(got["assignments"].([]any)) != 3 || len(got["dependencies"].([]any)) != 2 {
 			t.Fatal(got)
 		}
