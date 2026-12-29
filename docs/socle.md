@@ -170,3 +170,8 @@ with a foreground waiter, cancellation, bounded session history and local
 capability reporting. Local timeouts and single-use claims apply. Recurrence,
 financial budgets, automatic delivery, interactive redirection, remote
 backends and confirmed process-tree recovery are still open.
+
+The [native P1–P7 experiment](verification/P1-P7-native.md) connected
+these local increments across four Claude Code to Codex handoffs. The
+restricted TOON renderer remains experimental. A smaller table did not
+produce a consistent cost advantage across providers.
