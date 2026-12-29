@@ -110,9 +110,19 @@ func (c Config) transport(server bool) (*tls.Config, error) {
 
 const route = "/v1/results"
 
-func Send(ctx context.Context, path string, m Message) (string, error) {
-	c, e := Load(path)
-	if e != nil || !c.permits(m) {
+// Current compares the complete grant with the one reviewed at startup.
+func (c Config) Current(path string) bool {
+	next, e := Load(path)
+	if e != nil {
+		return false
+	}
+	a, _ := json.Marshal(c)
+	b, _ := json.Marshal(next)
+	return bytes.Equal(a, b)
+}
+
+func (c Config) Send(ctx context.Context, path string, m Message) (string, error) {
+	if !c.Current(path) || !c.permits(m) {
 		return "", ErrDenied
 	}
 	cfg, e := c.transport(false)

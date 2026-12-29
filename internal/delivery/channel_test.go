@@ -81,7 +81,12 @@ func TestChannel(t *testing.T) {
 		}
 	}()
 	m := Message{Version: 1, Session: "S", Channel: "team", Contract: client.Contract, Workflow: Digest([]byte("workflow")), Report: Digest([]byte("report")), State: "verified"}
-	send := func(c Config, m Message) error { _, e := Send(ctx, config("client", c), m); return e }
+	send := func(c Config, m Message) error { _, e := c.Send(ctx, config("client", c), m); return e }
+	changed := client
+	changed.Endpoint = "https://localhost:443"
+	if _, err := client.Send(ctx, config("client", changed), m); err != ErrDenied {
+		t.Fatal("changed grant", err)
+	}
 	bad := client
 	bad.Peer = clientID
 	if send(bad, m) == nil {

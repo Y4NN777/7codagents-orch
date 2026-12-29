@@ -33,6 +33,9 @@ func contractFile(path string, max int64) ([]byte, error) {
 	return data, nil
 }
 func (a *App) workflowCommand(args []string) (any, error) {
+	if len(args) > 0 && (args[0] == "inbox" || args[0] == "deliver" || args[0] == "receive") {
+		return a.channelCommand(args)
+	}
 	if len(args) > 0 && args[0] == "history" {
 		fs := newFlagSet("workflow history")
 		limit := fs.Int("limit", 20, "maximum sessions")
