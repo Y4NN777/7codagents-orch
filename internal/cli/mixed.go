@@ -4,28 +4,30 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"time"
+
+	"github.com/Y4NN777/7codagents-orch/internal/coordination"
 	"github.com/Y4NN777/7codagents-orch/internal/execution"
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
 	"github.com/Y4NN777/7codagents-orch/internal/mixed"
 	"github.com/Y4NN777/7codagents-orch/internal/policy"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 	"github.com/Y4NN777/7codagents-orch/internal/workspace"
-	"os"
-	"time"
 )
 
-func finishMixed(parent context.Context, st store.Store, m mission.Mission, attempt store.Attempt, ws workspace.Workspace, session string, input store.HostWorkspace) (any, error) {
+func finishControlled(parent context.Context, st store.Store, m mission.Mission, attempt store.Attempt, ws workspace.Workspace, session string, input store.HostWorkspace, plan *coordination.Plan) (any, error) {
 	ctx, cancel := context.WithTimeout(parent, input.Request.Timeout)
 	defer cancel()
 	seq := 0
 	emit := func(kind string, payload map[string]any) error {
 		seq++
 		_, added, err := st.AppendObservation(ctx, m.ID, store.Observation{
-			HostEventID: fmt.Sprintf("mixed-%d", seq), HostSequence: int64(seq), RunID: attempt.RunID, Attempt: attempt.Attempt,
-			Timestamp: time.Now(), Source: "host.mixed", Type: kind, Payload: payload,
+			HostEventID: fmt.Sprintf("%s-%d", attempt.Host, seq), HostSequence: int64(seq), RunID: attempt.RunID, Attempt: attempt.Attempt,
+			Timestamp: time.Now(), Source: "host." + attempt.Host, Type: kind, Payload: payload,
 		})
 		if err == nil && !added {
-			return errors.New("duplicate mixed operation")
+			return errors.New("duplicate controller operation")
 		}
 		return err
 	}
@@ -41,6 +43,15 @@ func finishMixed(parent context.Context, st store.Store, m mission.Mission, atte
 		}
 		if err := st.RecordProcess(ctx, m.ID, attempt.RunID, pid, identity); err != nil {
 			return err
+		}
+		if plan != nil {
+			return plan.Execute(ctx, ws.Root, func(e coordination.Event) error {
+				payload := map[string]any{"task": e.Task, "assignment_id": attempt.RunID + "-" + e.Task, "output": e.Output, "graph": input.Request.Graph}
+				if e.Digest != "" {
+					payload["digest"] = "sha256:" + e.Digest
+				}
+				return emit("assignment."+e.Phase, payload)
+			})
 		}
 		return mixed.Execute(ctx, *p, *input.Request, session, emit)
 	}
@@ -59,7 +70,7 @@ func finishMixed(parent context.Context, st store.Store, m mission.Mission, atte
 	if err != nil {
 		return nil, storeError(err)
 	}
-	result := hostRunResult(m, finished, event, ws, "mixed", session, "", seq)
+	result := hostRunResult(m, finished, event, ws, attempt.Host, session, "", seq)
 	if errors.Is(cause, policy.ErrDenied) {
 		return result, storeError(cause)
 	}
