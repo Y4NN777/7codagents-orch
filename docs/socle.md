@@ -180,5 +180,12 @@ produce a consistent cost advantage across providers.
 goal and scoped knowledge notes. The compiler keeps canonical JSON and
 can send reviewed Markdown, JSON or fixed-schema TOON to native hosts.
 [Long trials](verification/adaptive-context.md) measure fidelity, context
-size and full-turn usage. Automatic code graph, profile and skill retrieval
-and model-specific token budgets remain outside this implementation.
+size and full-turn usage.
+
+[Session context](CLI.md#token-budgets-and-local-context) adds local
+tokenizer estimates, profile documents, skill selection and a static Go
+import graph to preview and launch. An embedded controller can carry
+fingerprints across verified native resumes. The [five-turn comparison](verification/session-context.md)
+covers edited artifacts and stopped attempts. Native history is scoped
+to the live host. Durable resume across process restarts and exact
+provider-specific token accounting remain open.
