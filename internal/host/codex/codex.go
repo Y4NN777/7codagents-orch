@@ -631,6 +631,9 @@ func (h *Host) Resume(spec host.ResumeSpec) (host.RunHandle, <-chan host.Event, 
 		return host.RunHandle{}, nil, err
 	}
 	argv := []string{"exec", "resume", "--json", "--skip-git-repo-check", spec.NativeSessionID, "-"}
+	if h.rollingResume {
+		argv = append([]string{"exec", "--sandbox", "workspace-write"}, argv[1:]...)
+	}
 	return h.startRun(runRequest{
 		missionID:        spec.MissionID,
 		assignmentID:     spec.AssignmentID,

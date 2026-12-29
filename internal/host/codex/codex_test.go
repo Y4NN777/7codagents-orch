@@ -51,6 +51,9 @@ func runStub() int {
 	}
 	launchArgs := []string{"exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check", "-"}
 	resumeArgs := []string{"exec", "resume", "--json", "--skip-git-repo-check", "thread-stub-1", "-"}
+	if os.Getenv("TEST_ROLLING") == "1" {
+		resumeArgs = append([]string{"exec", "--sandbox", "workspace-write"}, resumeArgs[1:]...)
+	}
 	if !reflect.DeepEqual(args, launchArgs) && !(os.Getenv("ORCH_CODEX_STUB_ALLOW_RESUME") == "1" && reflect.DeepEqual(args, resumeArgs)) {
 		fmt.Fprintf(os.Stderr, "codex stub: unexpected argv %q\n", args)
 		return 2
@@ -67,7 +70,7 @@ func runStub() int {
 	scenario := os.Getenv("ORCH_CODEX_STUB_SCENARIO")
 	if scenario == "local-resume" {
 		path := filepath.Join(os.Getenv("CODEX_HOME"), "sessions", "2026", "12", "29", "rollout-stub-thread-stub-1.jsonl")
-		if args[1] == "resume" {
+		if reflect.DeepEqual(args, resumeArgs) {
 			if data, err := os.ReadFile(path); err != nil || string(data) != "session" {
 				return 1
 			}
