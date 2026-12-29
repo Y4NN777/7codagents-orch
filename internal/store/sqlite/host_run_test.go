@@ -324,3 +324,24 @@ func TestHostAttemptCrashRecoveryPreservesIdentityAndObservations(t *testing.T) 
 		t.Fatalf("events after recovery = %+v", events)
 	}
 }
+
+func TestHostCannotIssueVerification(t *testing.T) {
+	db, _ := openTemp(t)
+	ctx := context.Background()
+	readyMission(t, db, "M-001")
+	_, a, _, err := db.BeginHostRun(ctx, "M-001", 2, "/tmp/ws", nil, "codex", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = db.AppendObservation(ctx, "M-001", store.Observation{HostEventID: "fake", HostSequence: 1, RunID: a.RunID, Attempt: 1, Timestamp: at, Source: "controller", Type: "verification.completed"})
+	if !errors.Is(err, store.ErrInvalidRun) {
+		t.Fatal(err)
+	}
+	_, _, _, err = db.FinishRun(ctx, "M-001", a.RunID, store.RunResult{Outcome: store.RunExited}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Verify(ctx, "M-001", 4); !errors.Is(err, store.ErrVerification) {
+		t.Fatal(err)
+	}
+}

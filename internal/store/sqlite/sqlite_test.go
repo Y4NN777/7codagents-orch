@@ -97,7 +97,7 @@ func TestTransitionAndJournal(t *testing.T) {
 		{mission.Ready, "reconciled"},
 		{mission.Running, ""},
 		{mission.Verifying, ""},
-		{mission.Succeeded, ""},
+		{mission.Failed, "check failed"},
 	}
 	for i, step := range steps {
 		wantRevision := int64(i + 2)
@@ -126,7 +126,7 @@ func TestTransitionAndJournal(t *testing.T) {
 		}
 	}
 	last := events[len(events)-1]
-	if last.Payload["to"] != string(mission.Succeeded) || last.Payload["from"] != string(mission.Verifying) {
+	if last.Payload["to"] != string(mission.Failed) || last.Payload["from"] != string(mission.Verifying) {
 		t.Fatalf("last payload = %+v", last.Payload)
 	}
 }
