@@ -22,7 +22,7 @@ import (
 // run.terminated; adapter copies of run.started/run.terminated are validated
 // but never appended as observations.
 func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, source, dest, scenario, assignment, prompt string, argv []string, timeout time.Duration, authorization string) (any, error) {
-	if adapter == nil {
+	if adapter == nil && hostName != "mixed" {
 		return nil, &codedError{code: ExitUnsupported, kind: "unsupported", err: errors.New("host adapter is not configured")}
 	}
 	return withStore(open, func(st store.Store) (any, error) {
@@ -63,6 +63,9 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 			return nil, storeError(err)
 		}
 
+		if hostName == "mixed" {
+			return finishMixed(runCtx, st, m, attempt, ws, assignment, input)
+		}
 		spec := host.LaunchSpec{
 			AssignmentID: assignment,
 			MissionID:    id,
