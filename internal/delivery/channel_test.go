@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Y4NN777/7codagents-orch/internal/store"
 	"github.com/Y4NN777/7codagents-orch/internal/store/sqlite"
 )
 
@@ -137,8 +138,15 @@ func TestChannel(t *testing.T) {
 	if _, e = control("cancel"); e == nil {
 		t.Fatal("delivery grant allowed cancellation")
 	}
+	eventQuery, _ := json.Marshal(request{1, client.Channel, client.Contract, "S", "events"})
+	if _, e := client.exchange(ctx, "POST", "/v1/control", eventQuery); e != ErrDenied {
+		t.Fatal("delivery-only read", e)
+	}
 	server.Mode = "observe"
 	config("server", server)
+	if _, e := client.exchange(ctx, "POST", "/v1/control", eventQuery); e != nil {
+		t.Fatal("observer events", e)
+	}
 	if state, e := control("status"); e != nil || state != "scheduled" {
 		t.Fatal(state, e)
 	}
@@ -163,6 +171,16 @@ func TestChannel(t *testing.T) {
 	}
 	if _, e = control("launch"); e == nil {
 		t.Fatal("unexpected operation")
+	}
+	tr, e := supervisor.Events(ctx, config("supervisor", supervisor), "S")
+	if e != nil || tr.State != "cancelled" || len(tr.Events) != 2 || tr.Events[0].State != "scheduled" {
+		t.Fatal(tr, e)
+	}
+	if _, e = supervisor.Events(ctx, config("supervisor", client), "S"); e != ErrDenied {
+		t.Fatal("revoked", e)
+	}
+	if _, e = supervisor.Events(ctx, config("supervisor", supervisor), "other"); e != ErrDenied {
+		t.Fatal("other session", e)
 	}
 	worker := client
 	worker.Mode = "worker"
@@ -210,5 +228,29 @@ func TestChannel(t *testing.T) {
 	client.Expires = now
 	if send(client, m) == nil {
 		t.Fatal("expired grant")
+	}
+}
+
+func TestTraceValidation(t *testing.T) {
+	at := time.Now().UTC().Format(time.RFC3339Nano)
+	trace := store.DispatchTrace{State: "unknown", Events: []store.DispatchEvent{{Sequence: 1, State: "leased", Updated: at, Baseline: true}}}
+	if !validTrace(trace) {
+		t.Fatal(trace)
+	}
+	trace.State = "verified"
+	if validTrace(trace) {
+		t.Fatal("inconsistent snapshot")
+	}
+	for _, ev := range []store.DispatchEvent{
+		{Sequence: 2, State: "verified", Updated: at},
+		{Sequence: 2, State: "verified", Updated: at, Baseline: true},
+		{Sequence: 3, State: "reported", Updated: at},
+		{Sequence: 2, State: "reported", Updated: "bad"},
+	} {
+		trace.State = ev.State
+		trace.Events = append(trace.Events[:1], ev)
+		if validTrace(trace) {
+			t.Fatal(ev)
+		}
 	}
 }

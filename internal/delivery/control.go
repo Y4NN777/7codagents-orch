@@ -23,13 +23,13 @@ func (c Config) allows(q request) bool {
 	if q.Version != 1 || q.Channel != c.Channel || q.Contract != c.Contract || !slices.Contains(c.Sessions, q.Session) || !time.Now().Before(c.Expires) {
 		return false
 	}
-	return q.Action == "status" && (c.Mode == "observe" || c.Mode == "supervise") || q.Action == "cancel" && c.Mode == "supervise"
+	return (q.Action == "status" || q.Action == "events") && (c.Mode == "observe" || c.Mode == "supervise") || q.Action == "cancel" && c.Mode == "supervise"
 }
 
 // Control never transmits an executable, profile or worker payload.
 func (c Config) Control(ctx context.Context, path, action, id string) (store.Dispatch, error) {
 	q := request{1, c.Channel, c.Contract, id, action}
-	if !c.Current(path) || !c.allows(q) {
+	if action == "events" || !c.Current(path) || !c.allows(q) {
 		return store.Dispatch{}, ErrDenied
 	}
 	b, _ := json.Marshal(q)
@@ -49,6 +49,16 @@ func (c Config) handleControl(w http.ResponseWriter, r *http.Request, db store.S
 	var q request
 	if policy.DecodeContract(b, &q) != nil || !c.allows(q) {
 		w.WriteHeader(403)
+		return
+	}
+	if q.Action == "events" {
+		trace, err := db.DispatchTrace(r.Context(), q.Session)
+		if err != nil || trace.Contract != q.Contract {
+			w.WriteHeader(403)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(trace)
 		return
 	}
 	// Dispatch IDs are single-use and their contracts immutable. CancelDispatch
@@ -72,4 +82,63 @@ func (c Config) handleControl(w http.ResponseWriter, r *http.Request, db store.S
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(d)
+}
+
+// Events returns the bounded lifecycle of one authorized dispatch. Check
+// the grant again after I/O so a revoked observer cannot resume a stream.
+func (c Config) Events(ctx context.Context, path, id string) (store.DispatchTrace, error) {
+	q := request{1, c.Channel, c.Contract, id, "events"}
+	if !c.Current(path) || !c.allows(q) {
+		return store.DispatchTrace{}, ErrDenied
+	}
+	b, _ := json.Marshal(q)
+	raw, err := c.exchange(ctx, http.MethodPost, "/v1/control", b)
+	if err != nil {
+		return store.DispatchTrace{}, err
+	}
+	if !c.Current(path) {
+		return store.DispatchTrace{}, ErrDenied
+	}
+	var t store.DispatchTrace
+	if policy.DecodeContract([]byte(raw), &t) != nil || t.Session != id || t.Contract != c.Contract || !validTrace(t) {
+		return store.DispatchTrace{}, ErrUnknown
+	}
+	return t, nil
+}
+
+func validTrace(t store.DispatchTrace) bool {
+	if len(t.Events) == 0 || len(t.Events) > 4 {
+		return false
+	}
+	previous := ""
+	for i, e := range t.Events {
+		if e.Sequence != i+1 || (i > 0 && e.Baseline) {
+			return false
+		}
+		if _, err := time.Parse(time.RFC3339Nano, e.Updated); err != nil {
+			return false
+		}
+		valid := false
+		switch e.State {
+		case "scheduled":
+			valid = i == 0
+		case "reserved":
+			valid = i == 0 || previous == "scheduled"
+		case "leased", "cancelled":
+			valid = previous == "scheduled"
+		case "reported":
+			valid = previous == "leased"
+		case "stop_requested":
+			valid = previous == "leased" || previous == "reserved"
+		case "verified", "unverified":
+			valid = previous == "reported" || previous == "reserved"
+		default:
+			return false
+		}
+		if !valid && !e.Baseline {
+			return false
+		}
+		previous = e.State
+	}
+	return previous == t.State || previous == "leased" && t.State == "unknown"
 }
