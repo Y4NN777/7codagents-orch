@@ -35,6 +35,8 @@ func TestEnduranceEvidence(t *testing.T) {
 			order[0], order[2] = order[2], order[0]
 		}
 		history := contextpack.History{Workload: "release", Basis: basis}
+		var training contextpack.History
+		var held []restartRecord
 		var last time.Time
 		var spent float64
 		for _, format := range order {
@@ -109,10 +111,17 @@ func TestEnduranceEvidence(t *testing.T) {
 					t.Fatal("cost")
 				}
 				spent += *cost
+				if format == "auto" {
+					held = append(held, r)
+				}
 				if r.Sent == records {
 					kind = "full"
 				}
 				history.Rows = append(history.Rows, contextpack.Observation{ID: session + "-" + strconv.Itoa(i), Workload: "release", Model: model, Basis: basis, Format: r.Format, Mode: kind, USD: *cost, Verified: true})
+				if format == "auto" && i == 1 {
+					training = history
+					training.Rows = slices.Clone(history.Rows)
+				}
 				cp, e = turn.Confirm(session)
 				if e != nil {
 					t.Fatal(e)
@@ -123,6 +132,7 @@ func TestEnduranceEvidence(t *testing.T) {
 		if spent > 10 {
 			t.Fatal("budget", provider, spent)
 		}
+		checkHeldOutRelease(t, model, training, held)
 		t.Log(provider, spent)
 	}
 	if dec.Decode(new(restartRecord)) != io.EOF {
