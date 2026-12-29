@@ -331,3 +331,41 @@ race suite, isolation and browser checks, offline client registration,
 MCP relay, delivery and two Docker peers on the same host. The host
 registration test uses disposable profiles and a reference provider.
 It does not establish model-selected use of Agent Zero.
+
+## Remote next-turn redirects · FR02, FR24
+
+The [operator procedure](../CLI.md#authorizing-a-remote-redirect) uses a
+dedicated grant. The receiver derives the instruction from its own
+reviewed fragment. Using the next position in the existing v16 history
+lets both local and remote decisions compete for the same slot. A new
+operation ID prevents applying a plan to an unrelated native turn.
+The model requires a single authoritative mission database. Independent
+writable clones of a database do not coordinate.
+
+| Revision | Failure observed before implementation | Verification |
+| --- | --- | --- |
+| `9f048d8` | The store had no plan or application method. | Two independent SQLite handles agreed on one ID. Reopening, withdrawing, replacing and repeating the first request preserved its original slot. A foreign operation and future cursor failed. |
+| `80be2c4` | The delivery configuration lacked redirect support and the first fixture extraction dropped two certificate pin variables. | Loopback mutual TLS rejected a workflow grant, changed instruction, cancellation and revoked scope. Restoring the pin variables retained the existing channel tests. |
+| `6adf504` | The CLI rejected `--plan`. | A scripted Claude adapter received one resume. A test store committed a request and suppressed its first receipt. The caller reported an unconfirmed outcome and did not open its own database. The original ID survived retransmission and identified the admitted successor. |
+
+On an archive of `6adf504` we ran the following checks successfully.
+
+```bash
+export GOFLAGS=-buildvcs=false
+go vet ./...
+go build -o var/bin/orch ./cmd/orch
+tests/delivery-smoke.sh
+go test -race -count=3 ./internal/delivery ./internal/cli ./internal/store/sqlite \
+  -run 'TestRemoteRedirect|TestMissionRedirect|TestChannel|TestNativeRedirect|TestWorkflowDelivery'
+```
+
+A separate process experiment used the same revision, disposable
+certificates from the delivery fixture and a synthetic running Codex
+attempt created through the Go store. Separate CLI processes planned
+and sent a context digest, stopped and restarted the receiver, then
+retried with the original grant. The JSON receipts compared byte for
+byte. After local withdrawal the same request returned ID 1 in state
+`withdrawn`. History contained one row and the operator database path
+did not exist. The digest was synthetic. This exercise did not launch a
+model, use separate physical hosts or interrupt a running provider.
+The previous six-option root run applies to `f375fb4` only.

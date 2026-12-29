@@ -986,6 +986,62 @@ The operator must withdraw stale instructions before replacing them.
 Older Codex checkpoints whose transcript was overwritten during finalization
 cannot be restored from that copy. Keep the affected attempt for reconciliation.
 
+#### Authorizing a remote redirect
+
+The controller owner can authorize a peer to queue one specific reviewed
+instruction over mutual TLS. The owner keeps control of withdrawal,
+verification and provider launch. The operator must be able to review
+the same prompt or context digest independently. Keep the prompt and
+checkpoint on the controller. Do not send credentials, keys or prompt
+files through this channel.
+
+On the controller, use the mission database and current native run.
+Generate the authorization fragment in a private directory. Review the
+mission, run, operation, digest and previous redirect ID (`after`).
+Zero means no previous decision. Generating this fragment creates
+no redirect. A pending request must be resolved before planning another.
+
+```bash
+umask 077
+orch --db mission.db --json mission redirect --id M --run "$run_id" \
+  --prompt-file "$next" --plan | jq -e '.result' > decision.json
+```
+
+Prepare two independent [TLS grant files](#result-delivery) with a
+dedicated channel, short expiry and opposite peer pins. Install the
+same reviewed fragment on both sides using a trusted administrative
+channel. Each side merges only the fragment into its own local grant.
+Use fresh output paths. Keep all files outside worker access.
+
+```bash
+# On each side, using that side's private TLS configuration
+jq -s '.[0] * .[1]' tls.json decision.json > redirect.json
+# On the controller, using an explicit local bind address
+orch --db mission.db workflow receive --channel redirect.json --listen "$bind"
+# On the operator machine
+orch --json mission redirect --id M --run "$run_id" \
+  --prompt-file "$reviewed_copy" --remote redirect.json
+```
+
+For compiled context, use `--context-digest "$digest"` instead of
+`--prompt-file` in both commands. The channel uses mode `redirect`,
+one mission ID in `sessions` and a contract over the exact plan.
+Workflow observation, supervision, worker and delivery grants cannot
+authorize this request. The receiver reloads the grant on every
+`POST /v1/native/redirect`. The wire request carries version, action,
+channel, mission ID and contract digest. No remote fallback opens a
+local mission database.
+
+After `delivery_unconfirmed`, repeat the identical request with the
+same valid grant or inspect the controller's local history. A matching
+local decision in the same slot is equivalent. The receipt reports
+its current state, including `withdrawn` or `admitted`. It cannot prove
+which peer queued it first. A different intervening instruction closes
+that slot. Revoking the grant stops further requests. Use local
+`--withdraw` to remove pending intent. As with local redirects, a
+separate authorized resume must supply the actual bytes or recompile
+the reviewed context.
+
 ### Native billing reconciliation
 
 Back up the project database before opening it with schema v16.

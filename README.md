@@ -58,7 +58,7 @@ separate. See the [CLI guide](docs/CLI.md) and [security guidance](SECURITY.md).
 [Managed native turns](docs/CLI.md#managed-native-turns) support opt-in
 encrypted checkpoints, mission budgets and SQLite cost history.
 An operator can [redirect the next turn](docs/CLI.md#redirecting-a-native-mission)
-with a reviewed prompt or compiled context.
+with a reviewed prompt or compiled context. A [dedicated mTLS grant](docs/CLI.md#authorizing-a-remote-redirect) can authorize one remote request.
 [Final billing](docs/CLI.md#native-billing-reconciliation) reconciles
 individual charges and keeps provider estimates available for comparison.
 Process restarts require the same profile and protected state. [Git integration](docs/CLI.md#concurrent-git-integration)
