@@ -126,5 +126,5 @@ passed one launch and one resume with a bounded opt-in in-memory rollout.
 The [first P0.5 slice](verification/P0.5-local.md) enforces independent checks and explicit approval for trusted local fixtures.
 The [second P0.5 slice](verification/P0.5-native.md) checks pinned scripts on native working files in a separate read-only filesystem and network namespace.
 The [P0.5 policy engine](../policies/README.md) governs launch, verification and approval for profiled missions.
-[P0.6](verification/P0.6-mixed.md) exercises an offline mixed mission and a direct local reference. Retain the full capability vision
+[P0.6](verification/P0.6-mixed.md) exercises an offline mixed mission and a direct local reference. [Native trials](verification/P0.6-native.md) compare direct and managed Claude Code and Codex edits on the same initial revision. Retain the full capability vision
 and claim only observed guarantees.
