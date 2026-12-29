@@ -33,7 +33,23 @@ with distinct SQLite files and the same session name on both sides.
 The [MCP service](CLI.md#scoped-mcp-tools) binds discovery and calls to
 the mission policy and a finite grant. The SDK client exercises an isolated
 stdio relay. Managed tests use bound SQLite attempts for both host types.
-Live client registration and native Agent Zero conformance remain open.
+Live client registration and native Agent Zero execution remain open.
+
+### Agent Zero discovery boundary
+
+On 29 December 2026 the local [7orchbridge](https://github.com/Y4NN777/7orchbridge)
+preview at `3fcf693` verified authenticated discovery in the real Linux
+amd64 image `agent0ai/agent-zero@sha256:28a9a19e3168d44d53c78fb1a6c7cf086c9e7d6d621d906660d5ec1170d065c1`.
+The runtime reported Git revision `2b0b3a416d80638379dc575798a4174ab4d3e1d9`.
+The dedicated container had no external network or published ports.
+The same generation and volume passed the private handshake after restart.
+The bridge rejected missing and incorrect keys and protocol 2.
+Protocol 1, extension 0.1.0, advertises **zero operations**.
+
+Keep Docker administration and native credentials outside worker scope.
+The orchestrator still needs a scoped SDK adapter, a delegated session
+(mode A), direct native invocation (mode B), cancellation and independent
+artifact checks. The reference MCP tools cannot establish those properties.
 
 ## Where the design holds
 
