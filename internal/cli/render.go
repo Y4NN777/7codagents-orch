@@ -18,6 +18,8 @@ func renderHuman(result any) string {
 			return ""
 		}
 		return v + "\n"
+	case store.Redirect:
+		return renderRedirect(v)
 	case mission.Mission:
 		return renderMission(v)
 	case mission.Event:
@@ -48,7 +50,26 @@ func renderDispatchEvent(session string, e store.DispatchEvent) string {
 	return fmt.Sprintf("%s  #%d  %s  %s%s\n", session, e.Sequence, e.State, e.Updated, mark)
 }
 
+func renderRedirect(r store.Redirect) string {
+	line := fmt.Sprintf("#%d  %s  %s", r.ID, r.Run, r.State)
+	if r.AdmittedRun != "" {
+		line += "  " + r.AdmittedRun
+	}
+	return line + "  " + r.Digest + "\n"
+}
+
 func renderMap(m map[string]any) string {
+	if entries, ok := m["redirects"].([]store.Redirect); ok {
+		var b strings.Builder
+		fmt.Fprintf(&b, "Redirects  %d\n", len(entries))
+		for _, r := range entries {
+			b.WriteString(renderRedirect(r))
+		}
+		return b.String()
+	}
+	if id, ok := m["id"].(int64); ok && m["state"] == "withdrawn" {
+		return fmt.Sprintf("#%d  %v  withdrawn\n", id, m["mission_id"])
+	}
 	if events, ok := m["events"].([]store.DispatchEvent); ok {
 		session, _ := m["session"].(string)
 		var b strings.Builder

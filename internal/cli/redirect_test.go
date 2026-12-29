@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Y4NN777/7codagents-orch/internal/host"
@@ -92,6 +93,10 @@ func TestMissionRedirect(t *testing.T) {
 	}
 	r := redirect("--run", "M-run-2", "--prompt-file", file)
 	redirect("--withdraw", fmt.Sprint(r["id"]))
+	code, out, _ := runHuman(t, db, "mission", "redirect", "--id", "M", "--history")
+	if code != 0 || !strings.Contains(out, "#"+id+"  M-run-1  admitted  M-run-2") || !strings.Contains(out, "M-run-2  withdrawn") || strings.Contains(out, "map[") {
+		t.Fatal(code, out)
+	}
 	if code, env := runDB(t, db, "mission", "events", "--id", "M"); code != 0 {
 		t.Fatal(code, env.Error)
 	} else if raw, _ := json.Marshal(env.Result); bytes.Contains(raw, []byte("private updated")) {
