@@ -443,3 +443,35 @@ func TestLegacyBeginCannotBypassPolicy(t *testing.T) {
 		t.Fatal(m, err)
 	}
 }
+
+func TestMixedSessionOwnership(t *testing.T) {
+	db, _ := openTemp(t)
+	ctx := context.Background()
+	p, err := policy.Parse([]byte(`{"version":1,"workspace_root":"/tmp","timeout_seconds":10,"max_attempts":1,"rules":[{"actor":"operator","action":"launch","resource":"mixed","effect":"allow"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"M-1", "M-2"} {
+		readyMission(t, db, id)
+		if _, err := db.db.Exec(`UPDATE missions SET goal_json=json_set(goal_json,'$.constraints',json_array(?)) WHERE mission_id=?`, p.Bind(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func(id string) error {
+		r := policy.Request{Actor: policy.Operator, Action: policy.Launch, Resource: "mixed", Mission: id, Revision: 2, Workspace: "/tmp/" + id, Input: "digest", Subject: "subject", Timeout: time.Second, Attempt: 1}
+		_, _, _, err := db.BeginHostRun(ctx, id, 2, store.HostWorkspace{Root: r.Workspace, Digest: r.Input, Revision: "base", Request: &r}, []string{"shared"}, "mixed", at)
+		return err
+	}
+	if err := start("M-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := start("M-2"); !errors.Is(err, policy.ErrDenied) {
+		t.Fatalf("overlapping session: %v", err)
+	}
+	if _, _, _, err := db.FinishRun(ctx, "M-1", "M-1-run-1", store.RunResult{Outcome: store.RunExited}, at.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := start("M-2"); err != nil {
+		t.Fatal(err)
+	}
+}

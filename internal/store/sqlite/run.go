@@ -135,6 +135,21 @@ func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int6
 		if err != nil {
 			return err
 		}
+		// The fixed mixed fixture uses its sole argument as the session key.
+		// The active attempt is the lease, including across controller restarts.
+		// transitionTx has acquired SQLite's writer lock before this lookup.
+		if hostName == "mixed" {
+			if p == nil || len(argvCopy) != 1 || strings.TrimSpace(argvCopy[0]) != argvCopy[0] || argvCopy[0] == "" || len(argvCopy[0]) > 128 {
+				return policy.ErrDenied
+			}
+			var held bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM attempts WHERE host='mixed' AND ended_at='' AND json_extract(argv_json,'$[0]')=?)`, argvCopy[0]).Scan(&held); err != nil {
+				return err
+			}
+			if held {
+				return fmt.Errorf("%w: mixed session already leased", policy.ErrDenied)
+			}
+		}
 		var decision policy.Decision
 		if p != nil {
 			if input.Request == nil || input.Revision == "" {
