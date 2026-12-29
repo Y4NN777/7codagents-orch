@@ -529,3 +529,13 @@ profile and the original operator UID. An approval digest identifies a
 change, not a secret. Use OS isolation to deny worker writes to both profile
 directories. A process running with full operator access can edit storage
 outside the managed interface.
+
+Use `skill export --profile DIR --name NAME --to PARENT` to preview a
+transfer. The existing parent must be outside the source profile. Review
+the listed files before repeating with --approve. The export creates a new
+NAME directory and never replaces an existing one. Only an unchanged,
+unlocked active package can be exported. Use install with the exported
+directory as --source to review and import it into another profile.
+Compare the preview digest to the exported digest. The recipient records
+the local import path as origin. Private profile history and controls stay
+with the sender. Review package content for sensitive files before sharing.

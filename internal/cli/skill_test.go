@@ -96,3 +96,33 @@ func TestSkillProfile(t *testing.T) {
 	skillCall(t, 0, append(remove, "--approve", approval)...)
 	skillCall(t, ExitFailed, "load", "--root", "user="+filepath.Join(profile, "skills"), "--name", "greet")
 }
+
+func TestSkillTransfer(t *testing.T) {
+	first := filepath.Join(t.TempDir(), ".claude")
+	second := filepath.Join(t.TempDir(), ".agents")
+	for _, dir := range []string{first, second} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change := func(args ...string) map[string]any {
+		t.Helper()
+		p := resultMap(t, skillCall(t, 0, args...))
+		return resultMap(t, skillCall(t, 0, append(args, "--approve", p["approval"].(string))...))
+	}
+	initial := change("install", "--profile", first, "--name", "greet", "--source", filepath.Join(skillFixture(t), "greet"))
+	dest := t.TempDir()
+	args := []string{"export", "--profile", first, "--name", "greet", "--to", dest}
+	change(args...)
+	skillCall(t, ExitBlocked, args...)
+	preview := []string{"install", "--profile", second, "--name", "greet", "--source", filepath.Join(dest, "greet")}
+	imported := change(preview...)
+	if imported["after"] != initial["after"] {
+		t.Fatal("transfer changed bytes")
+	}
+	change("lock", "--profile", second, "--name", "greet")
+	skillCall(t, ExitBlocked, "remove", "--profile", second, "--name", "greet")
+	change("disable", "--profile", first, "--name", "greet")
+	skillCall(t, ExitFailed, "load", "--root", "user="+filepath.Join(first, "skills"), "--name", "greet")
+	skillCall(t, 0, "load", "--root", "user="+filepath.Join(second, "skills"), "--name", "greet", "--file", "references/sample.txt")
+}
