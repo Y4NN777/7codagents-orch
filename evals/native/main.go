@@ -30,7 +30,8 @@ type usage struct {
 	Created *int64 `json:"cache_creation_input_tokens,omitempty"`
 }
 type trial struct {
-	Chain                                     *chain `json:"chain,omitempty"`
+	Long                                      *longRecord `json:"long,omitempty"`
+	Chain                                     *chain      `json:"chain,omitempty"`
 	Provider, Arm, Revision, Decision, Digest string
 	Status                                    string
 	Milliseconds                              int64
@@ -138,7 +139,20 @@ func (t *trial) managed(app *cli.App, root, src, dst string, g mission.Goal) err
 		}
 		text = rendered
 	}
-	run, runErr := call("run", "--id", "M", "--source", src, "--workspace", dst, "--host", t.Provider, "--native-opt-in", "--assignment", "child", "--timeout", limit.String(), "--prompt", text, "--digest-file", "greet.sh")
+	file := "greet.sh"
+	promptArgs := []string{"--prompt", text}
+	if t.Long != nil {
+		if err := seedInventory(app.DBPath); err != nil {
+			return err
+		}
+		promptArgs, err = t.Long.preview(app)
+		if err != nil {
+			return err
+		}
+		file = t.Long.task.file
+	}
+	launch := []string{"run", "--id", "M", "--source", src, "--workspace", dst, "--host", t.Provider, "--native-opt-in", "--assignment", "child", "--timeout", limit.String(), "--digest-file", file}
+	run, runErr := call(append(launch, promptArgs...)...)
 	t.Revision, _ = run["revision"].(string)
 	journal, err := call("events", "--id", "M")
 	if err != nil {
@@ -148,6 +162,10 @@ func (t *trial) managed(app *cli.App, root, src, dst string, g mission.Goal) err
 	for _, raw := range events {
 		e, _ := raw.(map[string]any)
 		payload, _ := e["payload"].(map[string]any)
+		if t.Long != nil && e["type"] == "run.started" && e["source"] == "controller" {
+			manifest, _ := payload["context"].(map[string]any)
+			t.Long.Linked = manifest["digest"] == t.Long.Digest && manifest["canonical_digest"] == t.Long.Canonical
+		}
 		if e["type"] == "run.result" {
 			t.observe(payload)
 		}
@@ -167,6 +185,11 @@ func (t *trial) managed(app *cli.App, root, src, dst string, g mission.Goal) err
 		return err
 	}
 	id, _ := receipt["receipt_id"].(string)
+	if t.Long != nil {
+		if err := t.Long.verify(dst, t.Digest); err != nil {
+			return err
+		}
+	}
 	var dataOut []byte
 	if t.Chain != nil {
 		if t.Decision != "READY" || t.Results != 1 {
@@ -199,7 +222,14 @@ func (t *trial) run() error {
 		return err
 	}
 	defer os.RemoveAll(root)
-	src, g, err := fixture("tests/fixtures/feature-repo", root)
+	var src string
+	var g mission.Goal
+	if t.Long != nil {
+		t.Long.task, err = longFixture(root, t.Long.Stage-1, t.Long.parent)
+		src, g = t.Long.task.src, t.Long.task.goal
+	} else {
+		src, g, err = fixture("tests/fixtures/feature-repo", root)
+	}
 	if err != nil {
 		return err
 	}
@@ -235,6 +265,13 @@ func (t *trial) run() error {
 	return t.managed(app, root, src, dst, g)
 }
 func main() {
+	if len(os.Args) == 4 && os.Args[1] == "--live-long" {
+		if err := runLong(os.Args[2], os.Args[3], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--audit-matched" {
 		if err := matched(os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
