@@ -9,7 +9,7 @@ coverage and a remaining check for each requirement, without a completion score.
 
 ## Managed integration follow-up
 
-The tables below preserve the audit baseline at `59760ee`. The subsequent
+The tables below extend the audit baseline at `59760ee`. The subsequent
 [managed CLI](CLI.md#managed-native-turns) imports continuity, opens a
 budgeted SQLite attempt, restores the workspace and adapter session, and
 checks prior note access. Current-session eligibility and independent
@@ -186,7 +186,7 @@ still requires operator review.
 | FR12 | [Native working file checks](CLI.md#verify-native-working-files) and content digests | Revalidate the integrated result after a general patch merge. |
 | FR13 | [Journal projection](../internal/cli/trace.go) and per-attempt observations | Reconcile cumulative provider counters against independent billing data. |
 | FR14 | [Controller recovery](CLI.md#durable-controller-restart) and late supervisor receipts | Connect trusted supervisor evidence to managed missions. Unknown outcomes stay blocked. |
-| FR15 | [Context sources](CLI.md#token-budgets-and-local-context) and freshness checks | Revoke indexed session data after deletion. |
+| FR15 | [Context sources](CLI.md#token-budgets-and-local-context) and [session revocation](CLI.md#scoped-mission-memory) | Previously exported copies cannot be withdrawn. |
 | FR16 | [Reviewed profile changes](CLI.md#review-a-profile-change) in disposable profiles | Validate upgrades across real user customizations. |
 | FR17 | [Matched native comparisons](verification/P0.6-native.md) and [context trials](verification/session-context.md) | Repeat across workloads before asserting a general cost benefit. |
 | FR18 | [Machine output](CLI.md#machine-output) and smoke checks | Maintain compatibility across future command versions. |
@@ -200,11 +200,11 @@ still requires operator review.
 | FR21 | [Typed profiles](../internal/policy/policy.go) and workload-specific format selection | Model fallback and role configuration. |
 | FR22 | [Scoped notes and session search](CLI.md#scoped-mission-memory), on-demand extractive summaries and revocation across resume, graph, feedback and economic samples | [Managed resumes](CLI.md#adaptive-context) can insert summaries of prior selected notes. Raw transcript search remains outside this path. |
 | FR23 | [Recurring workflows and timer ticks](CLI.md#recurring-local-workflows), allowances and mTLS delivery | Separate physical hosts and automated invoice ingestion. |
-| FR24 | [CLI workflow status](../internal/cli/workflow.go), history and interruption | Interactive redirection and authorized remote controls. |
+| FR24 | [CLI workflow status](../internal/cli/workflow.go), history, interruption and [remote status and cancellation](CLI.md#remote-supervision) | Interactive redirection. |
 | FR25 | [Local execution](../internal/execution) | Container and SSH backend conformance. A development container is a separate concern. |
-| FR26 | [Local tools](../internal/workflow) with explicit grants | MCP discovery and plugin configuration. |
-| FR27 | [Batch ownership and fan-in](../internal/coordination) | Worker messaging and coordinated source integration. |
-| FR28 | [Readiness checks](CLI.md#readiness-before-approval) | General merge queue, release, deployment and rollback. |
+| FR26 | [Local tools](../internal/workflow), explicit grants and [offline MCP registration](CLI.md#offline-client-registration) | Model-selected use and plugin configuration. |
+| FR27 | [Batch ownership and fan-in](../internal/coordination), [approved multi-file integration](CLI.md#integrating-approved-batch-results) | General worker messaging and non-regular files. |
+| FR28 | [Readiness checks](CLI.md#readiness-before-approval) and [isolated Git rollback](CLI.md#concurrent-git-integration) | General merge queue, release and deployment rollback. |
 | FR29 | [Workflow checks](CLI.md#local-workflow-checks) and a [feature fixture](verification/P0.6-native.md) | Versioned procedures for the wider engineering catalogue. |
 | FR30 | [Digest traces](../internal/cli/trace.go) and [evaluation records](../evals/results) | Configurable batch export, redaction review and compression. |
 | FR31 | [Bootstrap](../scripts/bootstrap.sh), doctor and skill transfer | System upgrade, uninstall and environment migration. |

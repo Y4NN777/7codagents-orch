@@ -80,3 +80,24 @@ The root command above returned `check: PASSED` for tree
 `34950ee29c122b4bfa9a9bed78c60f3b8807df8b`. The dedicated distributed
 test took 17.078 s. A previous archive run included a temporary test
 prototype and was excluded after the staged tree changed.
+
+## Multi-file follow-up · b700350
+
+After the root run above, the version 2 batch path gained
+[ordered file bundles](../CLI.md#integrating-approved-batch-results).
+The initial `TestIntegrate/bundle` failed at preparation. The staged
+archive then passed `go build ./...` and the following targeted checks.
+
+```bash
+ORCH_VERIFY_ISOLATION=1 go test -race -count=1 ./internal/integration ./internal/cli \
+  -run 'TestIntegrate|TestIntegration|TestBatchMission'
+```
+
+The two producer tasks wrote separate outputs. A dependent consumer
+verified both and emitted one approved bundle. The test checked the
+combined contents of two paths, rejected a stale workspace and compared
+the rollback tree ID with the base. A separate test exercised binary data,
+path order, duplicate JSON keys and noncanonical encodings. Bundles are
+limited to 64 regular files and 1 MiB of encoded data per task. Deletions,
+executable mode changes and publication to a shared branch are outside
+this path.
