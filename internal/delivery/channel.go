@@ -27,17 +27,18 @@ import (
 )
 
 type Config struct {
-	Mode     string    `json:"mode,omitempty"`
-	Version  int       `json:"version"`
-	Channel  string    `json:"channel"`
-	Sessions []string  `json:"sessions"`
-	Contract string    `json:"contract_digest"`
-	CA       string    `json:"ca"`
-	Cert     string    `json:"certificate"`
-	Key      string    `json:"private_key"`
-	Endpoint string    `json:"endpoint"`
-	Peer     string    `json:"peer_digest"`
-	Expires  time.Time `json:"expires"`
+	Redirect *store.RedirectPlan `json:"redirect,omitempty"`
+	Mode     string              `json:"mode,omitempty"`
+	Version  int                 `json:"version"`
+	Channel  string              `json:"channel"`
+	Sessions []string            `json:"sessions"`
+	Contract string              `json:"contract_digest"`
+	CA       string              `json:"ca"`
+	Cert     string              `json:"certificate"`
+	Key      string              `json:"private_key"`
+	Endpoint string              `json:"endpoint"`
+	Peer     string              `json:"peer_digest"`
+	Expires  time.Time           `json:"expires"`
 }
 type Message struct {
 	Version  int    `json:"version"`
@@ -65,7 +66,11 @@ func Load(path string) (Config, error) {
 	if e != nil || len(raw) > 65536 || policy.DecodeContract(raw, &c) != nil || c.Version != 1 || !mission.ValidID(c.Channel) || !hash.MatchString(c.Contract) || !hash.MatchString(c.Peer) || !time.Now().Before(c.Expires) || len(c.Sessions) == 0 || len(c.Sessions) > 1000 {
 		return Config{}, ErrDenied
 	}
-	if c.Mode != "" && c.Mode != "deliver" && c.Mode != "observe" && c.Mode != "supervise" && c.Mode != "worker" {
+	if c.Mode == "redirect" {
+		if !c.validRedirect() {
+			return Config{}, ErrDenied
+		}
+	} else if c.Redirect != nil || c.Mode != "" && c.Mode != "deliver" && c.Mode != "observe" && c.Mode != "supervise" && c.Mode != "worker" {
 		return Config{}, ErrDenied
 	}
 	for _, id := range c.Sessions {
@@ -199,6 +204,10 @@ func Serve(ctx context.Context, ln net.Listener, path string, db store.Store) er
 		}
 		if work {
 			c.handleWork(w, r, db, b)
+			return
+		}
+		if r.Method == http.MethodPost && r.RequestURI == redirectRoute {
+			c.handleRedirect(w, r, db, b)
 			return
 		}
 		if r.Method == http.MethodPost && r.RequestURI == "/v1/control" {

@@ -17,11 +17,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Y4NN777/7codagents-orch/internal/mission"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 	"github.com/Y4NN777/7codagents-orch/internal/store/sqlite"
 )
 
-func TestChannel(t *testing.T) {
+func channelFixture(t *testing.T) (context.Context, *sqlite.DB, Config, Config, func(string, Config) string) {
 	root := t.TempDir()
 	save := func(name string, data []byte) string {
 		path := filepath.Join(root, name)
@@ -49,7 +50,7 @@ func TestChannel(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer listener.Close()
+	t.Cleanup(func() { listener.Close() })
 	issue := func(name string, serial int64, usage x509.ExtKeyUsage) (Config, string) {
 		k := key()
 		template := &x509.Certificate{SerialNumber: big.NewInt(serial), NotBefore: ca.NotBefore, NotAfter: ca.NotAfter, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, ExtKeyUsage: []x509.ExtKeyUsage{usage}}
@@ -73,16 +74,23 @@ func TestChannel(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer db.Close()
+	t.Cleanup(func() { db.Close() })
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	done := make(chan error, 1)
 	go func() { done <- Serve(ctx, listener, path, db) }()
-	defer func() {
+	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
 			t.Error(err)
 		}
-	}()
+	})
+	return ctx, db, server, client, config
+}
+func TestChannel(t *testing.T) {
+	ctx, db, server, client, config := channelFixture(t)
+	now := time.Now()
+	clientID, serverID := server.Peer, client.Peer
+	var e error
 	m := Message{Version: 1, Session: "S", Channel: "team", Contract: client.Contract, Workflow: Digest([]byte("workflow")), Report: Digest([]byte("report")), State: "verified"}
 	send := func(c Config, m Message) error { _, e := c.Send(ctx, config("client", c), m); return e }
 	changed := client
@@ -252,5 +260,71 @@ func TestTraceValidation(t *testing.T) {
 		if validTrace(trace) {
 			t.Fatal(ev)
 		}
+	}
+}
+
+func TestRemoteRedirect(t *testing.T) {
+	ctx, db, server, client, config := channelFixture(t)
+	now := time.Now()
+	m, err := mission.New("S", mission.Goal{Statement: "edit fixture", Constraints: []string{"local"}, Criteria: []mission.Criterion{{ID: "C", Statement: "verified", Mandatory: true}}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.CreateMission(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = db.Transition(ctx, "S", 1, mission.Ready, "", now); err != nil {
+		t.Fatal(err)
+	}
+	n := store.NativeReservation{Operation: strings.Repeat("a", 32), Assignment: "edit", Model: "model", Limit: 100, Reserve: 60}
+	_, a, _, err := db.BeginHostRun(ctx, "S", 2, store.HostWorkspace{Root: "/work", Digest: "before", Native: &n}, nil, "codex", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := store.RedirectPlan{Mission: "S", Run: a.RunID, Operation: n.Operation, Digest: "context:" + Digest([]byte("reviewed"))}
+	client.Mode = "redirect"
+	client.Redirect = &p
+	client.Contract = RedirectContract(p)
+	path := config("client", client)
+	send := func() (store.Redirect, error) { return client.SendRedirect(ctx, path) }
+	server.Mode = "supervise"
+	server.Contract = client.Contract
+	config("server", server)
+	if _, err = send(); err != ErrDenied {
+		t.Fatal("workflow grant", err)
+	}
+	server.Mode = "redirect"
+	server.Redirect = &p
+	config("server", server)
+	changed := p
+	changed.Digest = Digest([]byte("reviewed"))
+	wrong := client
+	wrong.Redirect = &changed
+	wrong.Contract = RedirectContract(changed)
+	if _, err = wrong.SendRedirect(ctx, config("wrong", wrong)); err != ErrDenied {
+		t.Fatal("substituted prompt", err)
+	}
+	if _, err = client.Control(ctx, path, "cancel", "S"); err != ErrDenied {
+		t.Fatal("cancel", err)
+	}
+	r, err := send()
+	if err != nil || r.State != "pending" || r.ID < 1 {
+		t.Fatal(r, err)
+	}
+	again, err := send()
+	if err != nil || again != r {
+		t.Fatal(again, err)
+	}
+	if err = db.WithdrawRedirect(ctx, "S", r.ID); err != nil {
+		t.Fatal(err)
+	}
+	again, err = send()
+	if err != nil || again.ID != r.ID || again.State != "withdrawn" {
+		t.Fatal(again, err)
+	}
+	server.Sessions = []string{"other"}
+	config("server", server)
+	if _, err = send(); err != ErrDenied {
+		t.Fatal("revoked", err)
 	}
 }
