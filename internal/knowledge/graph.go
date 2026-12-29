@@ -71,6 +71,10 @@ func Project(project string, m mission.Mission, tasks []mission.Task, deps []mis
 	for _, d := range deps {
 		link("Task:"+d.TaskID, "dependsOn", "Task:"+d.PrerequisiteID)
 	}
+	knowledge := func(scope, id string, revision int64, digest string) string {
+		key := fmt.Sprintf("%s:%s:%d@%s", scope, id, revision, digest)
+		return add("Knowledge", key, digest, "untrusted")
+	}
 	for _, n := range notes {
 		if n.Stale || n.Mission != m.ID || n.SourceRevision != m.Revision {
 			continue
@@ -78,8 +82,7 @@ func Project(project string, m mission.Mission, tasks []mission.Task, deps []mis
 		if n.Digest == "" || n.ID == "" {
 			return Graph{}, ErrGraph
 		}
-		key := fmt.Sprintf("%s:%s:%d", n.Scope, n.ID, n.Revision)
-		link(root, "references", add("Knowledge", key, n.Digest, "untrusted"))
+		link(root, "references", knowledge(n.Scope, n.ID, n.Revision, n.Digest))
 	}
 	for _, r := range runs {
 		run := add("Run", r.ID, "", "")
@@ -87,8 +90,7 @@ func Project(project string, m mission.Mission, tasks []mission.Task, deps []mis
 			if hit.Mission != m.ID || hit.Run != r.ID || hit.Digest == "" || hit.Note == "" || hit.Revision < 1 {
 				return Graph{}, ErrGraph
 			}
-			key := fmt.Sprintf("%s:%s:%d@%s", hit.Scope, hit.Note, hit.Revision, hit.Digest)
-			link(run, "uses", add("Knowledge", key, hit.Digest, "selected"))
+			link(run, "uses", knowledge(hit.Scope, hit.Note, hit.Revision, hit.Digest))
 		}
 		if r.Session != "" {
 			link(run, "inSession", add("Session", r.Session, "", ""))
@@ -154,6 +156,22 @@ func Project(project string, m mission.Mission, tasks []mission.Task, deps []mis
 func (g Graph) Around(start string, depth int) (Graph, error) {
 	if depth < 0 || depth > 8 {
 		return Graph{}, ErrGraph
+	}
+	// Legacy reference queries omitted the digest. Resolve only a unique
+	// visible version, never an arbitrary match across different digests.
+	if strings.HasPrefix(start, "Knowledge:") && !strings.Contains(start, "@") {
+		var resolved string
+		for _, n := range g.Nodes {
+			if n.Kind == "Knowledge" && strings.HasPrefix(n.ID, start+"@") {
+				if resolved != "" {
+					return Graph{}, ErrGraph
+				}
+				resolved = n.ID
+			}
+		}
+		if resolved != "" {
+			start = resolved
+		}
 	}
 	found := map[string]bool{start: true}
 	frontier := found
