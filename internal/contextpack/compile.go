@@ -24,7 +24,16 @@ type Options struct {
 	Require               []string
 }
 type Source = store.ContextSource
+
+// Choice explains an auto decision without copying candidate text.
+type Choice struct {
+	Format   string `json:"format"`
+	Status   string `json:"status"`
+	Bytes    int    `json:"bytes"`
+	Retained int    `json:"retained"`
+}
 type Result struct {
+	Choices   []Choice `json:"choices,omitempty"`
 	Version   string   `json:"renderer_version"`
 	Mission   string   `json:"mission_id"`
 	Revision  int64    `json:"revision"`
@@ -95,11 +104,21 @@ func Compile(m mission.Mission, notes []store.Note, o Options) (Result, error) {
 		return v.Result, err
 	}
 	var candidates []candidate
+	var trace []Choice
 	for _, f := range []string{"json", "markdown", "toon"} {
 		v, err := fit(m, unique, len(required), o, f)
-		if err == nil {
+		choice := Choice{Format: f, Status: "fits", Bytes: v.Bytes, Retained: len(v.Sources)}
+		switch {
+		case err == nil:
 			candidates = append(candidates, v)
+		case errors.Is(err, ErrFormat):
+			choice.Status = "unsupported"
+		case errors.Is(err, ErrBudget):
+			choice.Status = "over_budget"
+		default:
+			return Result{}, err
 		}
+		trace = append(trace, choice)
 	}
 	if len(candidates) == 0 {
 		return Result{}, ErrBudget
@@ -112,6 +131,9 @@ func Compile(m mission.Mission, notes []store.Note, o Options) (Result, error) {
 		}
 		return a.Bytes < b.Bytes
 	})
+	for i := range candidates {
+		candidates[i].Choices = trace
+	}
 	best := candidates[0]
 	best.Reason = "smallest at highest ranked coverage"
 	prefer := o.Prefer
