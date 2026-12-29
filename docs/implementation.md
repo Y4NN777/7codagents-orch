@@ -188,7 +188,7 @@ still requires operator review.
 | FR14 | [Controller recovery](CLI.md#durable-controller-restart) and late supervisor receipts | Connect trusted supervisor evidence to managed missions. Unknown outcomes stay blocked. |
 | FR15 | [Context sources](CLI.md#token-budgets-and-local-context) and [session revocation](CLI.md#scoped-mission-memory) | Previously exported copies cannot be withdrawn. |
 | FR16 | [Reviewed profile changes](CLI.md#review-a-profile-change) in disposable profiles | Validate upgrades across real user customizations. |
-| FR17 | [Matched native comparisons](verification/P0.6-native.md) and [context trials](verification/session-context.md) | Repeat across workloads before asserting a general cost benefit. |
+| FR17 | [Matched native comparisons](verification/P0.6-native.md) and [transfer replay](verification/adaptive-context.md#transfer-to-a-different-workload) | Repeat across workloads before asserting a general cost benefit. |
 | FR18 | [Machine output](CLI.md#machine-output) and smoke checks | Maintain compatibility across future command versions. |
 | FR19 | [Scoped notes](CLI.md#scoped-mission-memory) with revision and sharing controls | Multi-user authorization and remote revocation. |
 | FR20 | [Local DOM regression](CLI.md#local-workflow-checks) with Chrome | Reusable browser sessions and richer evidence capture. |
@@ -217,7 +217,7 @@ still requires operator review.
 | FR38 | Bounded provider output and decision IDs | Validate remote inputs and artifact provenance against exact revisions. |
 | FR39 | [Isolated MCP relay](CLI.md#agent-zero-browser-capture) with a grant-bound browser operation | Demonstrate the same grants in embedded and managed modes. |
 | FR40 | Local provider opt-in and status | Provider upgrade, diagnostics and resource accounting. |
-| FR41 | [Mixed MCP fixture](#agent-zero-mixed-mode-evidence) and [local workflow](verification/P0.6-mixed.md) | Confirm both operations with a configured model and shared resource leases. |
+| FR41 | [Mixed MCP fixture](#agent-zero-mixed-mode-evidence) and [local workflow](verification/P0.6-mixed.md) | Qualify real delegation and cross-session resource sharing. |
 | FR42 | Local DOM and digest checks | Provider-backed desktop, terminal, browser and document conformance. |
 
 ### Skill lifecycle
@@ -263,9 +263,10 @@ fingerprint remains unchanged when delegation is disabled.
 
 The pinned Agent Zero UI rejected an unauthenticated empty message
 with 401 and an authenticated empty message with 400 at
-`/api/api_message`. No model was called. A model-backed mixed assignment,
-attachment export, nested delegation controls and independent host
-registration remain unqualified.
+`/api/api_message`. No model was called. The [offline checks](verification/managed-integration.md#session-isolation)
+cover client registration and exclusion on one bound bridge session.
+Model-backed mixed assignments, attachment export and native nested
+delegation controls remain unqualified.
 
 ## Worker and billing evidence
 

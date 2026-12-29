@@ -1,7 +1,7 @@
 # Managed integration checks · 29 December 2026
 
-The local candidate is `53cf4c4` on top of `5f4265a`.
-The paired runtime adapter is `7orchbridge` at `8e3ee7d`.
+The initial local candidate was `53cf4c4` on top of `5f4265a`.
+The initial paired runtime adapter was `7orchbridge` at `8e3ee7d`.
 These are local checks on Linux amd64 with Go 1.26.12.
 The [plan](../goals/2026-12-29-p1-p7.md#recommended-order-and-exit-checks)
 defines the exit checks. Coverage below is limited to the stated scenarios.
@@ -11,9 +11,9 @@ defines the exit checks. Coverage below is limited to the stated scenarios.
 | Area | Evidence | Limit |
 | --- | --- | --- |
 | Native continuity | [Controller crash](../../internal/cli/recovery_process_test.go), [settlement boundary](../../internal/cli/recover_stage_test.go) and [resume](../../internal/cli/durable_test.go) tests use real local processes or injected adapters. | Re-run failure boundaries with authorized live providers. |
-| Cost feedback | [Four scripted missions](../../internal/cli/billing_learning_test.go) reverse the provisional format ranking after operator settlement. [Historical replay](adaptive-context.md) compares three formats per stage without new spending. | The historical stages share one workload. Final invoice attribution is manual. |
+| Cost feedback | [Four scripted missions](../../internal/cli/billing_learning_test.go) reverse the provisional format ranking after operator settlement. [Historical replay](adaptive-context.md) compares three formats per stage without new spending. | The [transfer replay](adaptive-context.md#transfer-to-a-different-workload) withholds a second workload. Prospective savings remain unproven. Final invoice attribution is manual. |
 | Memory and skills | [Summary resume](../../internal/cli/summary_test.go), [skill feedback](../../internal/cli/feedback_test.go) and [consolidation](../../internal/skill/consolidate_test.go) exercise stale inputs, source withdrawal, matched promotion, archive and restoration. | Extracts come from authorized notes. Template tests cannot establish model reliance on an instruction. |
-| Integration | [Batch mission](../../internal/cli/batch_test.go) and [interrupted publication](../../internal/cli/integration_test.go) check approved outputs, acceptance and rollback. | The batch path handles one output per task. The isolated Git reference is not a shared release branch. |
+| Integration | [Batch mission](../../internal/cli/batch_test.go) and [interrupted publication](../../internal/cli/integration_test.go) check approved outputs, acceptance and rollback. | One task can emit a bundle of up to 64 files. The isolated Git reference is not a shared release branch. |
 | MCP | [Client registration](../../cmd/orch-mcp/registration_test.go) checks the installed Claude Code and Codex clients in temporary offline homes. [Mixed operation](../../cmd/orch-mcp/mixed_test.go) uses a fixture. | No model-selected invocation or paid delegation. |
 | Supervision | [Loopback](../../tests/delivery-smoke.sh) and [two peers](../../tests/distributed-smoke.sh) check mTLS, lease reports, recurring triggers, authority changes, outage, retries and duplicate acknowledgements. | One physical host. Neither SSH nor an arbitrary remote command interface was exercised. |
 
@@ -101,3 +101,41 @@ path order, duplicate JSON keys and noncanonical encodings. Bundles are
 limited to 64 regular files and 1 MiB of encoded data per task. Deletions,
 executable mode changes and publication to a shared branch are outside
 this path.
+
+## Session isolation
+
+Three regressions reproduced before the fixes in the orchestration store.
+
+- Before `372e30c`, project-only observations changed private and shared
+  predictions. Missing scope now excludes a launch from learning while
+  retaining its cost.
+- Before `dbf536f`, ordinary and summarized resumes borrowed each other's
+  billing evidence. SQLite and file-backed predictions distinguish them.
+- Before `468110c`, a raw turn allowed a private session to resume as
+  shared. `TestResumeCannotRelabelMemory` checks denial before reservation
+  and reconstructs older mixed history to verify exclusion from summaries
+  and economic feedback. Raw turns preserve the earlier scope.
+
+The bridge has a separate boundary. At `78b760a` the SQLite journal
+excludes overlapping delegation and capture on one bound session.
+At `10d6acd`, ten race-enabled repetitions with two database handles
+passed after both intents had been admitted on `5cd046a`. A rejected
+intent can be submitted again after confirmed completion. An unknown
+outcome keeps that session unavailable. Cross-session sharing is outside
+this check.
+
+Orchestrator `468110c` with bridge `78b760a` used the dedicated
+network-disabled Agent Zero instance, extension 0.4.0 and image
+`agent0ai/agent-zero@sha256:28a9a19e3168d44d53c78fb1a6c7cf086c9e7d6d621d906660d5ec1170d065c1`.
+With the bridge binary and generation exported as in the CLI guide,
+`go test -race -count=1 -v ./...` inside `providers/agentzero` verified
+a 12,018-byte JPEG. The separate `cmd/orch-mcp/with-bridge.sh` run
+verified an 11,937-byte JPEG, native cancellation acknowledgement,
+retention of the reservation and mixed-mode fixture behavior.
+Host registration was skipped in that pair run and is a separate
+root check. No model-backed message was sent.
+
+The full root command above passed on tree
+`fdfbb3bc054674411b34ddefb77451cee0c3a4fc` (`468110c`) with all six
+optional switches enabled, including host registration and distributed
+delivery. This was a local archive run.
