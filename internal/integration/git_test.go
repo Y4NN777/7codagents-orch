@@ -73,6 +73,25 @@ func TestIntegrate(t *testing.T) {
 	if e := MatchOutputs(ctx, p, outputs); e == nil {
 		t.Fatal("wrong output")
 	}
+	draft := p
+	draft.Batch = &Batch{Mission: "M", Receipt: "R", Artifact: "digest"}
+	draft.Changes = []Change{{"left", "", []string{"a"}}, {"right", "", []string{"b"}}}
+	prepared, err := Prepare(ctx, draft, map[string][]byte{"left": []byte("A"), "right": []byte("B")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range prepared.Changes {
+		if git("rev-parse", c.Commit+"^") != base || git("show", c.Commit+":"+c.Paths[0]) != []string{"A", "B"}[i] || draft.Changes[i].Commit != "" {
+			t.Fatal(c)
+		}
+	}
+	if git("status", "--porcelain") != "?? scratch" || git("for-each-ref", "refs/orch") != "" {
+		t.Fatal("published during preparation")
+	}
+	draft.Changes[1].Paths = []string{"a"}
+	if _, err := Prepare(ctx, draft, map[string][]byte{"left": []byte("A"), "right": []byte("B")}); err == nil {
+		t.Fatal("prepared conflicting outputs")
+	}
 	review, e := Preview(ctx, p)
 	if e != nil {
 		t.Fatal(e)
