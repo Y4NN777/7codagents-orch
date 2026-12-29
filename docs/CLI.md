@@ -1058,8 +1058,10 @@ The database stores a digest of the parsed inputs, including the policy
 and timeout. Raw bodies are not stored. Only one caller can claim a due
 session. A late waiter may run immediately. An early workflow run with
 the same ID is refused. History lists the last state per session, up to
-100 entries. CLI JSON is the only result channel. Capture the run output
-for the individual step hashes.
+100 entries. Schema v9 stores the bounded step report with the terminal
+state in the same transaction. Use `workflow result --session qa-1` after
+restarting. A cancelled claim or an older session without a report cannot
+supply a result. External delivery is a separate integration.
 
 Issue cancel from another terminal. Pending sessions become cancelled.
 For active work, stop_requested interrupts the local execution context
@@ -1072,6 +1074,28 @@ Use `orch --json workflow capabilities --profile policy.json` with an
 optional --provider path to inspect local policy and executable presence.
 It creates disposable preflight directories. It never invokes the tools.
 External dependencies are marked allowed_unverified until actually tested.
+
+### Recurring local workflows
+
+Schedule a finite series with a whole-second interval and 2–1000
+occurrences. Times are offsets from the first UTC instant. A 24h interval
+always means 86400 seconds. Each occurrence has its own single-use ID.
+The entire schedule rolls back if any ID already exists.
+
+```bash
+orch --json workflow schedule --session daily --at 2027-01-01T12:00:00Z --every 24h --count 3 --profile policy.json --spec workflow.json
+orch --json workflow cancel --session daily.2
+orch --json workflow wait --session daily --count 3 --profile policy.json --spec workflow.json
+orch --json workflow result --session daily.3
+```
+
+Restart the waiter with the same arguments. It skips previously verified
+and cancelled occurrences. It stops on unresolved or failed work. A late
+waiter can execute several overdue occurrences in order. A running waiter
+can stop when another process cancels the occurrence it is waiting for.
+The schedule runs only while a foreground waiter is present. SQLite here
+coordinates local processes on trusted storage. Cross-host leases and
+remote result delivery require additional infrastructure.
 
 ## Concurrent Git integration
 
