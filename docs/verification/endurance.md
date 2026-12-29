@@ -65,3 +65,43 @@ requires no provider access.
 ```bash
 go test -race -count=1 -v ./evals/native -run '^TestEnduranceEvidence$'
 ```
+
+## Replaying the corrected selector
+
+The original ledger pooled first turns and complete resends under
+`full`. With nine fixed turns, each format had one first turn. The
+first adaptive turn provided a second TOON sample. On the old selector
+that made a complete resend eligible at turn two without any prior
+resend evidence. An archive of `1ff2775` reproduced zero reused records
+with two launch samples. Training only on the nine fixed turns missed
+the regression. The session importer similarly grouped 11 starts and
+9 resends from the earlier 37-turn campaign.
+
+The selector at `2445aa6` separates the populations. The historical
+test projects the old mixed observations into the resend bucket only
+when reconstructing the archived decisions. No stored record changed.
+The [new comparison](../../evals/native/endurance_replay_test.go) uses
+the nine fixed observations to render turn one and checks its prompt
+digest against the original. It then freezes the ten comparable
+observations for the four follow-ups. Later adaptive costs never train
+this comparison. The replay uses recorded output counts for window
+accounting and writes expected files to simulate successful prior turns.
+
+| Provider profile | Five archived prompts | Five replayed prompts | Reduction | Formats in replay |
+|---|---:|---:|---:|---|
+| Claude Code | 34,560 | 16,491 | 52.28% | TOON for all five |
+| Codex | 34,650 | 16,806 | 51.50% | TOON then four JSON |
+
+Counts use the compiler's reference tokenizer. All four follow-ups
+included the eight required regions and reused the remaining 72.
+These are offline prompt counts. No new model outcome, invoiced saving
+or provider token reduction was measured.
+
+The replay command above exercises both the historical reconstruction
+and the revised selector. The staged race test passed at `28d8e39`.
+The [SQLite regression](../../internal/cli/economy_resume_test.go)
+also ran two missions through a scripted adapter with separate launches,
+resumes and file checks. The original projection filtered the samples
+correctly but displayed `full` for two verified resumes. At `249c2d2`
+the estimate reports `resend`. Unverified first turns still cannot
+qualify a format. The JSONL preview regression also passed.

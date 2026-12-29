@@ -1193,7 +1193,7 @@ orch --json mission context --id M --scope project --query routing --format auto
 
 Use `--context-history`, `--context-workload` and `--context-cost-basis` for
 reviewed dispatch. Each JSONL record contains a unique id, model, workload,
-basis (reported or estimated), format, mode (full, focused, delta or summary),
+basis (reported or estimated), format, mode (full, resend, focused, delta or summary),
 positive usd and a verified boolean. Keep failures in the data. Trust only
 independently audited histories from comparable missions. The reader bounds
 files at 4 MiB and 10000 observations. It rejects duplicates. It does not
@@ -1206,9 +1206,21 @@ the lowest total observed USD divided by verified successes. The numerator
 includes failures. Explicit formats and preferences take precedence.
 Insufficient observations fall back to the existing size and coverage
 rules. The selected estimate is visible in `economy`. Standalone prompts
-use full mode. On a confirmed resume, an embedded controller can supply
-`Options.History` and `History.Focus` to compare full, focused and delta
-at identical source coverage. Never omit IDs in `Options.Require`.
+use `full` for initial prompts. Use `resend` for complete prompts in an
+existing native session. A reviewed JSONL file needs `--history-resume`
+on `mission context` to preview a complete resend. Omit this preview flag
+for SQLite, which uses `sqlite:start` or `sqlite:resume` directly.
+Dispatch derives the phase from `--resume-from`. A summary uses
+`summary` instead. Skill usage requests append `+reports` to the mode.
+
+For older files that mixed starts and resends as `full`, regenerate the
+observations from audited turns before reuse. Keep the original ledger
+for verification. A mixed file alone cannot establish the phase.
+
+On a confirmed resume, an embedded controller can supply `Options.History`
+and `History.Focus` to compare resend, focused and delta at identical
+source coverage. Never omit IDs in `Options.Require`. See the
+[eight-hour replay](verification/endurance.md#replaying-the-corrected-selector).
 These are local empirical rankings. Correlated turns, cumulative native
 counters and model changes can bias them. The algorithm grants no budget
 authority, never changes the configured provider and makes no paid probes.
