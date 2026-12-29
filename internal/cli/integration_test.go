@@ -36,6 +36,7 @@ func TestIntegrationRecoveryCLI(t *testing.T) {
 		t.Helper()
 		c := exec.Command("git", args...)
 		c.Dir = repo
+		c.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + c.Dir, "GIT_CONFIG_NOSYSTEM=1"}
 		out, err := c.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v %v %s", args, err, out)

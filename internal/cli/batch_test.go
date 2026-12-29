@@ -95,6 +95,7 @@ func batchIntegration(t *testing.T, db, receipt, digest string) func() {
 		t.Helper()
 		c := exec.Command("git", args...)
 		c.Dir = repo
+		c.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + c.Dir, "GIT_CONFIG_NOSYSTEM=1"}
 		out, e := c.CombinedOutput()
 		if e != nil {
 			t.Fatal(args, e, string(out))

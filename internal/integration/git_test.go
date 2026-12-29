@@ -18,6 +18,7 @@ func TestIntegrate(t *testing.T) {
 		t.Helper()
 		c := exec.Command("git", args...)
 		c.Dir = dir
+		c.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + c.Dir, "GIT_CONFIG_NOSYSTEM=1"}
 		b, e := c.CombinedOutput()
 		if e != nil {
 			t.Fatalf("%v %s", e, b)
