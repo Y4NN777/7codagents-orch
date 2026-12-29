@@ -46,7 +46,7 @@ grant() {
 grant receiver sender
 grant sender receiver
 start_receiver() {
-  "$bin" --json --db receiver.db workflow receive --listen "$address" --channel receiver.json >server.log &
+  "$bin" --json --db "${1:-receiver.db}" workflow receive --listen "$address" --channel receiver.json >server.log &
   pid=$!
   for _ in {1..100}; do
     kill -0 "$pid"
@@ -134,6 +134,15 @@ done
 review=$(sender work "${worker_args[@]}" --channel sender.json | jq -er 'select(.result.passed==false) | .result.report_digest')
 if owner review "${worker_args[@]}" --report-digest "$review" --output-digest "$expected" >/dev/null; then exit 1; fi
 owner review "${worker_args[@]}" --report-digest "$review" --failed | jq -e '.result.state=="unverified"' >/dev/null
+# Switch the listener to the other database for delivery of the reviewed
+# negative summary. The TLS identities still have their respective roles.
+stop_receiver
+set_mode sender deliver
+set_mode receiver deliver
+start_receiver sender.db
+owner deliver --ready --channel sender.json | jq -e '.result.receipts.negative|startswith("sha256:")' >/dev/null
+sender inbox --channel team --session negative | jq -e '.result.state=="unverified"' >/dev/null
+stop_receiver
 if [[ ${ORCH_VERIFY_ISOLATION:-0} == 1 ]]; then
   # Force renewal and then revoke an active claim from the scheduler.
   printf '# orch-provider-v1\nsleep 20\nprintf ABC' >provider
@@ -149,6 +158,7 @@ if [[ ${ORCH_VERIFY_ISOLATION:-0} == 1 ]]; then
     jq '.mode="worker" | .sessions=["slow"]' "$role.json" >"$role.tmp"
     mv "$role.tmp" "$role.json"
   done
+  start_receiver
   "$bin" --json --db sender.db workflow work "${worker_args[@]}" --channel sender.json >second &
   sender_pid=$!
   first_until=0
