@@ -105,7 +105,14 @@ func missionCreate(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission create")
 	id := fs.String("id", "", "mission identifier")
 	statement := fs.String("goal", "", "goal statement")
-	policyPath := fs.String("policy", "", "immutable JSON policy profile")
+	var policyPath string
+	fs.Func("policy", "immutable JSON policy profile", func(path string) error {
+		if policyPath != "" || strings.TrimSpace(path) == "" {
+			return errors.New("specify a single nonempty policy path")
+		}
+		policyPath = path
+		return nil
+	})
 	var criteria, constraints stringList
 	fs.Var(&criteria, "criterion", "acceptance criterion (ID:statement or statement), repeatable")
 	fs.Var(&constraints, "constraint", "goal constraint, repeatable")
@@ -118,7 +125,7 @@ func missionCreate(open storeOpener, args []string) (any, error) {
 	if len(criteria) == 0 {
 		return nil, usagef("mission create requires at least one --criterion")
 	}
-	bound, err := bindPolicy(*policyPath, constraints)
+	bound, err := bindPolicy(policyPath, constraints)
 	if err != nil {
 		return nil, err
 	}

@@ -62,3 +62,17 @@ func TestGovernedLaunch(t *testing.T) {
 		}
 	}
 }
+
+func TestAmbiguousPolicyInput(t *testing.T) {
+	for _, args := range [][]string{{"--policy", ""}, {"--policy", "missing", "--policy", ""}} {
+		if code, _ := runDB(t, dbPath(t), append([]string{"mission", "create", "--id", "M", "--goal", "goal", "--criterion", "C:test"}, args...)...); code != ExitUsage {
+			t.Errorf("accepted %q", args)
+		}
+	}
+	root, db := t.TempDir(), dbPath(t)
+	governed(t, db, root, `{"actor":"operator","action":"launch","resource":"local","effect":"approve"}`)
+	code, e := runDB(t, db, "mission", "run", "--id", "M-001", "--source", newSource(t), "--workspace", filepath.Join(root, "ws"), "--timeout", "1s", "--", "echo", string([]byte{0xff}))
+	if code != ExitBlocked || e.Error.Kind != "policy_denied" {
+		t.Errorf("lossy argument: %d %+v", code, e.Error)
+	}
+}
