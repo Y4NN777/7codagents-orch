@@ -14,7 +14,7 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
-func missionContext(open storeOpener, args []string) (any, error) {
+func (a *App) missionContext(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission context")
 	id := fs.String("id", "", "mission")
 	scope := fs.String("scope", "", "private, project or shared")
@@ -32,7 +32,7 @@ func missionContext(open storeOpener, args []string) (any, error) {
 	}
 	if *format != "" {
 		o := contextpack.Options{Scope: *scope, Format: *format, Prefer: *prefer, Budget: *limit, Require: require}
-		return withStore(open, func(st store.Store) (any, error) { return compileCurrent(st, *id, *query, o) })
+		return withStore(open, func(st store.Store) (any, error) { return a.compileCurrent(st, *id, *query, o) })
 	}
 	if len(require) > 0 || *prefer != "" {
 		return nil, usagef("rendering options require --format")
@@ -83,7 +83,7 @@ func missionContext(open storeOpener, args []string) (any, error) {
 	})
 }
 
-func compileCurrent(st store.Store, id, query string, o contextpack.Options) (contextpack.Result, error) {
+func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Options) (contextpack.Result, error) {
 	ctx := context.Background()
 	var empty contextpack.Result
 	m, err := st.LoadMission(ctx, id)
@@ -94,7 +94,7 @@ func compileCurrent(st store.Store, id, query string, o contextpack.Options) (co
 	if err != nil {
 		return empty, storeError(err)
 	}
-	result, err := contextpack.Compile(m, notes, o)
+	result, err := a.contextCache.Compile(m, notes, o)
 	switch {
 	case errors.Is(err, contextpack.ErrBudget):
 		return empty, &codedError{code: ExitBlocked, kind: "context_budget", err: err}

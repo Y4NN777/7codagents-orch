@@ -40,7 +40,7 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 		}
 		var manifest *store.ContextManifest
 		if compiled.digest != "" {
-			result, err := compileCurrent(st, id, compiled.query, compiled.options)
+			result, err := a.compileCurrent(st, id, compiled.query, compiled.options)
 			if err != nil {
 				return nil, err
 			}
