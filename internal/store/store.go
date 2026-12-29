@@ -14,6 +14,8 @@ import (
 // Store is the controller's durable state port. A transition and its event
 // are committed atomically, with an optimistic revision check.
 type Store interface {
+	Schedule(context.Context, string, string, int64) error
+	CancelDispatch(context.Context, string) error
 	Reserve(context.Context, string, string) error
 	FinishDispatch(context.Context, string, string, bool) error
 	Dispatch(context.Context, string) (Dispatch, error)
@@ -87,6 +89,7 @@ type Note struct {
 
 // Dispatch is a durable single-use reservation, including uncertain outcomes.
 type Dispatch struct {
+	Due      int64  `json:"due_unix,omitempty"`
 	Session  string `json:"session"`
 	Contract string `json:"contract_digest"`
 	State    string `json:"state"`
