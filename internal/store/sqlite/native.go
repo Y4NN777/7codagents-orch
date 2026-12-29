@@ -48,6 +48,30 @@ func reserveNative(ctx context.Context, tx *sql.Tx, id string, attempt int, host
 		return store.ErrBudget
 	}
 	if count > 0 {
+		// Resuming a native conversation restores every prior turn. Recheck
+		// previously disclosed notes even when the new prompt contains none.
+		// This mission advances its own revision on every attempt. A different
+		// source mission must still be at its recorded revision.
+		var revoked bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM native_turns t JOIN events e USING(mission_id,attempt)
+ JOIN json_each(e.payload_json,'$.context.sources') src
+ WHERE t.mission_id=? AND e.type='run.started' AND e.source='controller' AND e.host_event_id=''
+ AND NOT EXISTS(
+ SELECT 1 FROM notes n JOIN missions m ON n.mission_id=m.mission_id
+ WHERE n.body IS NOT NULL AND n.scope=json_extract(src.value,'$.scope')
+ AND n.id=json_extract(src.value,'$.id') AND n.revision=json_extract(src.value,'$.revision')
+ AND n.digest=json_extract(src.value,'$.digest') AND n.mission_id=json_extract(src.value,'$.mission_id')
+ AND n.source_revision=json_extract(src.value,'$.source_revision')
+ AND (n.mission_id=t.mission_id OR m.revision=n.source_revision)
+ AND ((json_extract(e.payload_json,'$.context.scope')='shared' AND n.shared=1)
+ OR (json_extract(e.payload_json,'$.context.scope')=n.scope AND n.owner=CASE WHEN n.scope='private' THEN ? ELSE -1 END))
+ ))`, id, owner("private")).Scan(&revoked); err != nil {
+			return err
+		}
+		if revoked {
+			return store.ErrStaleRevision
+		}
 		var matches bool
 		e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM native_turns n JOIN attempts a USING(mission_id,attempt)
  WHERE mission_id=? AND generation=? AND attempt=? AND model=? AND assignment=? AND ceiling=? AND artifact=?

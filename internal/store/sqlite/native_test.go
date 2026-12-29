@@ -124,3 +124,46 @@ func TestEconomicEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestResumeRejectsRevokedMemory(t *testing.T) {
+	db, _ := openTemp(t)
+	ctx := context.Background()
+	readyMission(t, db, "M")
+	n, e := db.PutNote(ctx, store.Note{Scope: "project", Mission: "M", ID: "config", Body: "version one"}, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	spec := store.NativeReservation{Assignment: "edit", Model: "model", Limit: 100, Reserve: 10}
+	w := store.HostWorkspace{Root: "/work", Digest: "before", Native: &spec, Context: &store.ContextManifest{Revision: 2, Scope: "project", Sources: []store.ContextSource{{Scope: n.Scope, ID: n.ID, Mission: n.Mission, Digest: n.Digest, Revision: n.Revision, SourceRevision: n.SourceRevision}}}}
+	for i, op := range []string{"first", "second", "third"} {
+		spec.Generation = i
+		spec.Operation = op
+		if i == 2 {
+			if e = db.ChangeNote(ctx, "project", "config", 1, "delete", ""); e != nil {
+				t.Fatal(e)
+			}
+		}
+		_, a, _, e := db.BeginHostRun(ctx, "M", int64(2+2*i), w, nil, "claude-code", at)
+		if i == 2 {
+			if !errors.Is(e, store.ErrStaleRevision) {
+				t.Fatal("resumed deleted source", e)
+			}
+			if countRows(t, db, "select count(*) from attempts") != 2 {
+				t.Fatal("partial reservation")
+			}
+			return
+		}
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = db.RecordNativeSession(ctx, "M", a.RunID, "session"); e != nil {
+			t.Fatal(e)
+		}
+		if _, _, _, e = db.FinishRun(ctx, "M", a.RunID, store.RunResult{Outcome: store.RunExited, Native: &store.NativeResult{Artifact: "after"}}, at); e != nil {
+			t.Fatal(e)
+		}
+		w.Context = nil
+		w.Digest = "after"
+		spec.Session = "session"
+	}
+}
