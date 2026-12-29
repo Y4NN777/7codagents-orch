@@ -86,10 +86,10 @@ func (s Step) apply(ctx context.Context, dir, input string) (string, error) {
 // Run checks all permissions before invoking any tool. Only the previous
 // output crosses step boundaries. Reports carry hashes instead of raw text.
 func Run(parent context.Context, p policy.Profile, w Spec) (Report, error) {
-	return RunWithProvider(parent, p, w, nil)
+	return RunWithProvider(parent, p, w, nil, nil)
 }
 
-func RunWithProvider(parent context.Context, p policy.Profile, w Spec, adapter *provider.Adapter) (Report, error) {
+func RunWithProvider(parent context.Context, p policy.Profile, w Spec, adapter *provider.Adapter, reserve func() error) (Report, error) {
 	var r Report
 	raw, err := json.Marshal(w)
 	if err != nil || len(raw) > limit || !mission.ValidID(w.ID) || w.Version != 1 || len(w.Steps) == 0 || len(w.Steps) > 32 {
@@ -128,6 +128,11 @@ func RunWithProvider(parent context.Context, p policy.Profile, w Spec, adapter *
 		}
 		item.Decision = d.Digest
 		decisions[i] = item
+	}
+	if reserve != nil {
+		if err := reserve(); err != nil {
+			return r, err
+		}
 	}
 	value := w.Input
 	for i, s := range w.Steps {
