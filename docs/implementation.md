@@ -120,6 +120,17 @@ The durations cover entire test cases. No paid provider was configured
 for this fixture. A real combined mission still needs a configured model
 and separately authorized usage.
 
+### Native billing verification
+
+A disposable v13 database created with `4948d9b` contained one failed
+Codex attempt with 60 units held out of 100. The v14 CLI migrated the
+database, showed 40 remaining and accepted a synthetic final charge of
+35. It then showed 65 remaining with no hold. SQLite integrity and
+foreign key checks passed. The [settlement tests](../internal/store/sqlite/native_bill_test.go)
+exercise two database handles, replay, a deficit and contention for a
+single record between native and workflow billing. Actual attribution
+still requires operator review.
+
 ## Where the design holds
 
 - The [entry point](../cmd/orch/main.go) constructs the [CLI](../internal/cli/cli.go).
@@ -163,12 +174,12 @@ and separately authorized usage.
 | FR05 | [Portable discovery](CLI.md#portable-skill-discovery) and host probes | Unified role, tool and plugin discovery. |
 | FR06 | [Claude Code](verification/P0.4-claude-live.md) and [Codex](verification/P0.4-codex-live.md) launch and resume trials | Model routing and capability checks across installed versions. |
 | FR07 | [Policy](../policies/README.md) and filesystem write controls | Verify read, credential and network restrictions per backend. |
-| FR08 | [Process supervisor](../internal/execution/supervisor.go) and bounded concurrency | Durable spend reservations and late provider charges. |
+| FR08 | [Process supervisor](../internal/execution/supervisor.go) and bounded concurrency | Automatic ingestion of late provider invoices. |
 | FR09 | [Readiness](CLI.md#readiness-before-approval) and mandatory checks | Apply obligations to every workflow transition. |
 | FR10 | [Receipt approval](CLI.md#verify-and-approve-a-trusted-local-fixture) bound to reviewed inputs | Group compatible decisions and reject ambiguous scopes. |
 | FR11 | [Independent local checks](verification/P0.5-local.md) with failure evidence | Extend verifier profiles beyond supported fixtures. |
 | FR12 | [Native working file checks](CLI.md#verify-native-working-files) and content digests | Revalidate the integrated result after a general patch merge. |
-| FR13 | [Journal projection](../internal/cli/trace.go) and per-attempt observations | Reconstruct complete session costs across restarts. |
+| FR13 | [Journal projection](../internal/cli/trace.go) and per-attempt observations | Reconcile cumulative provider counters against independent billing data. |
 | FR14 | [Controller recovery](CLI.md#durable-controller-restart) and late supervisor receipts | Connect trusted supervisor evidence to managed missions. Unknown outcomes stay blocked. |
 | FR15 | [Context sources](CLI.md#token-budgets-and-local-context) and freshness checks | Revoke indexed session data after deletion. |
 | FR16 | [Reviewed profile changes](CLI.md#review-a-profile-change) in disposable profiles | Validate upgrades across real user customizations. |

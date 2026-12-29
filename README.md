@@ -53,7 +53,9 @@ and the network available. Keep untrusted work and private credentials
 separate. See the [CLI guide](docs/CLI.md) and [security guidance](SECURITY.md).
 
 [Managed native turns](docs/CLI.md#managed-native-turns) support opt-in
-encrypted checkpoints, mission budgets and SQLite cost history. Process
+encrypted checkpoints, mission budgets and SQLite cost history.
+[Final billing](docs/CLI.md#native-billing-reconciliation) reconciles
+individual charges and keeps provider estimates available for comparison. Process
 restarts require the same profile and protected state. [Git integration](docs/CLI.md#concurrent-git-integration)
 combines disjoint worker commits on a dedicated reference with rollback.
 [Batch preparation](docs/CLI.md#integrating-approved-batch-results) builds

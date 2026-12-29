@@ -77,3 +77,42 @@ o200k_base on each text as a common proxy. Neither tool is a runtime
 dependency. Live reproduction requires separately authorized local hosts,
 isolated profiles, budget enforcement and ORCH_EVAL_CONFIRM=YES before
 invoking the native harness with `--live-long PROVIDER FORMAT`.
+
+## Offline stage holdout
+
+Replay the [24 historical observations](../../evals/results/long.jsonl)
+using the [compiler evaluation](../../evals/native/holdout.go) at `80513df`.
+
+```bash
+go run ./evals/native --holdout-long < evals/results/long.jsonl
+```
+
+The audit requires complete matched inputs and all trials passing. For
+each provider and stage, the compiler sees the other two stages' three
+fixed formats, six samples total. It sees no historical auto prices.
+All 80 notes fit. The reconstructed fixture uses a synthetic workspace
+label, a 128,000-token window and an 8,192-token reserve. The replay picked
+Markdown in all six folds. The table looks up its observed price in
+the held-out fixed arm and compares it with that stage's historical auto
+trial, which selected TOON. Negative changes indicate lower cost.
+
+| Provider and basis | Stage | Markdown USD | Historical auto USD | Change |
+|---|---|---:|---:|---:|
+| Claude Code reported | route | 0.05273190 | 0.05646840 | −6.62% |
+| Claude Code reported | quota | 0.04121600 | 0.03733370 | +10.40% |
+| Claude Code reported | fallback | 0.03843590 | 0.04411250 | −12.87% |
+| Codex estimate | route | 0.00421786 | 0.00486858 | −13.37% |
+| Codex estimate | quota | 0.00415178 | 0.00413000 | +0.53% |
+| Codex estimate | fallback | 0.00421334 | 0.00432334 | −2.54% |
+
+Summed across stages the difference is −4.01% for Claude Code and
+−5.55% for Codex. Markdown took 75.019 seconds on Claude Code against
+49.246 for auto. Cache reads totaled 162,958 versus 183,796 tokens for
+Claude Code and 153,549 versus 175,426 for Codex. The output includes
+trial order, cache counters, elapsed time and training cost per success.
+
+Only three related stages are available per provider. Each fold can use
+later stages, so the replay is retrospective. The ranges above reflect
+stage variability. They cannot establish a confidence interval or a
+general saving. An independent workload with repeated randomized trials
+and failure accounting remains necessary. The replay makes no model calls.

@@ -879,6 +879,47 @@ The latest independent verification must be READY for the exact output
 digest to count as a success. Other charged samples count toward cost.
 Raw prompts carry no format evidence.
 
+### Native billing reconciliation
+
+Back up the project database before opening it with schema v14. The
+migration adds final charges keyed by native operation. Older executables
+reject the upgraded database. Inspect one mission with
+
+```bash
+orch --json mission budget --id M --details
+```
+
+Each terminal entry includes a binding digest over its immutable run,
+assignment, model, generation, outcome, artifact and initial budget
+observations. Select the matching run and its binding, verify the final
+amount against a single local billing record, then submit both together.
+
+```bash
+orch --json mission settle --id M --run M-run-1 --binding "$binding" \
+  --charged-nusd 35000000 --receipt /private/billing/M-run-1.line
+```
+
+The operator attests to the attribution and amount. The controller reads
+a nonempty regular file up to 1 MiB, stores its SHA-256 digest and keeps
+the file contents out of SQLite. It does not consult the provider. Supply
+zero explicitly for confirmed free usage. Repeating the exact submission
+returns the current ledger. Another source or amount for the same turn
+is refused. One record digest may fund only one native run or workflow
+in the same database. A modified or re-encoded file has a different digest.
+
+The final charge replaces that turn's hold, report or estimate in the
+admission calculation. The original observation remains available under
+`observed_nusd`. Subtract `held_nusd`, `estimated_nusd`, `reported_nusd`
+and `billed_nusd` from the limit to obtain `remaining_nusd`. An overrun
+produces a negative balance and blocks new reservations. Settlement cannot
+approve work, change an outcome, reopen a session or release a checkpoint.
+
+For invoice-only format selection choose `--cost-basis billed-codex` or
+`--cost-basis billed-claude-code` with the corresponding SQLite history.
+These projections include confirmed zero charges and omit unbilled runs.
+The original estimated and reported projections remain available for
+comparison. File histories accept only reported or estimated observations.
+
 ### Durable controller restart
 
 Use `internal/continuity` from a dedicated controller to opt in to persistent
