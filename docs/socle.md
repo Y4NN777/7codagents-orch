@@ -158,3 +158,9 @@ assertion as expected. Enabling it with page JavaScript passed. A separate
 headless-shell probe timed out without a DOM. Only installed Chrome was
 validated. Model routing, plugin discovery and the complete engineering
 workflow catalogue remain open.
+
+P6 adds an [optional local process provider](CLI.md#optional-process-provider).
+The delegated fixture is deterministic. Direct digest execution uses no model.
+The version header identifies the local contract only. No remote negotiation,
+authenticated auxiliary model, MCP bridge, paid execution, remote session
+recovery or cross-host lease guarantees have been established.
