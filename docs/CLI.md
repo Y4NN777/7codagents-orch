@@ -797,9 +797,11 @@ permits another turn. Independent verification and approval are still
 required for delivery. Interrupted or uncertain dispatches require
 reconciliation. A checkpoint alone cannot close an active SQLite attempt.
 
-The budget unit is one billionth of a US dollar. Reservations are local
-admission controls. They cannot cap provider billing. Unknown costs retain
-the reserved amount. Claude supplies reported charges. For gpt-5.6-luna the
+The budget unit is one billionth of a US dollar. Managed launches and
+resumes pass the requested model to the native CLI. Claude Code also
+receives the turn reservation as `--max-budget-usd`. Codex uses local
+admission control only. Neither path guarantees final provider billing.
+Unknown costs retain the reserved amount. Claude supplies reported charges. For gpt-5.6-luna the
 Codex estimate uses the trial rates of USD 0.20 per million uncached input
 tokens, 0.02 cached and 1.20 output. Check for cumulative counters.
 

@@ -21,7 +21,7 @@ func (s resumeStub) Probe() host.Capabilities {
 	return c
 }
 func (s resumeStub) Resume(r host.ResumeSpec) (host.RunHandle, <-chan host.Event, error) {
-	if r.NativeSessionID != "sess1" {
+	if r.NativeSessionID != "sess1" || r.Model != "haiku" || r.MaxCostNUSD != 100000000 {
 		return host.RunHandle{}, nil, host.ErrInvalidSpec
 	}
 	*s.resumed++
@@ -42,6 +42,9 @@ func TestDurableNativeCLI(t *testing.T) {
 	calls, resumed := 0, 0
 	adapter := resumeStub{scriptedHost{name: "claude-code", events: func(s host.LaunchSpec) []host.Event {
 		calls++
+		if calls == 1 && (s.Model != "haiku" || s.MaxCostNUSD != 150000000) {
+			t.Errorf("wrong managed arguments %q %d", s.Model, s.MaxCostNUSD)
+		}
 		if e := os.WriteFile(filepath.Join(s.Workspace, "result"), []byte("done"), 0600); e != nil {
 			t.Fatal(e)
 		}

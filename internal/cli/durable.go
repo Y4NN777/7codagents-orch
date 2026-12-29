@@ -37,7 +37,7 @@ func (d *durableRun) validate(name, src, digest string) error {
 	if d.dir == "" && d.from == "" && d.model == "" && d.limit == 0 && d.reserve == 0 {
 		return nil
 	}
-	if (name != "codex" && name != "claude" && name != "claude-code") || digest != "" || d.model == "" || d.limit <= 0 || d.reserve <= 0 || d.reserve > d.limit || d.dir == "" || (d.from == "") != (src != "") {
+	if (name != "codex" && name != "claude" && name != "claude-code") || digest != "" || !host.ValidModel(d.model) || d.limit <= 0 || d.reserve <= 0 || d.reserve > d.limit || d.dir == "" || (d.from == "") != (src != "") {
 		return usagef("durable native turns need a checkpoint directory, model, budget, reservation and exactly one of source or resume-from")
 	}
 	// The native boundary replaces /tmp before binding the workspace. The
@@ -124,11 +124,15 @@ func (d *durableRun) prepare(st store.Store, id, name, assignment string, input 
 }
 func (d *durableRun) launch(h host.Host, s host.LaunchSpec) (host.RunHandle, <-chan host.Event, error) {
 	if d.lease != nil {
+		s.Model = d.model
+		if d.provider == "claude-code" {
+			s.MaxCostNUSD = d.reserve
+		}
 		if e := d.lease.Reserve(); e != nil {
 			return host.RunHandle{}, nil, e
 		}
 		if d.from != "" {
-			return h.Resume(host.ResumeSpec{RunID: s.RunID, Attempt: s.Attempt, MissionID: s.MissionID, AssignmentID: s.AssignmentID, Workspace: s.Workspace, Prompt: s.Prompt, Deadline: s.Deadline, NativeSessionID: d.lease.Previous.Session})
+			return h.Resume(host.ResumeSpec{Model: s.Model, MaxCostNUSD: s.MaxCostNUSD, RunID: s.RunID, Attempt: s.Attempt, MissionID: s.MissionID, AssignmentID: s.AssignmentID, Workspace: s.Workspace, Prompt: s.Prompt, Deadline: s.Deadline, NativeSessionID: d.lease.Previous.Session})
 		}
 	}
 	return h.Start(s)
