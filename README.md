@@ -57,6 +57,7 @@ Both modes are intended to keep the engineer in control of important decisions a
 Currently implemented:
 
 - Mission management and task dependency validation.
+- [Local workflows](docs/CLI.md#local-workflow-checks), [isolated provider fixtures](docs/CLI.md#optional-process-provider) and [one-time scheduling](docs/CLI.md#one-time-scheduling-and-supervision).
 - [Scoped mission memory](docs/CLI.md#scoped-mission-memory) and [offline skill comparisons](docs/CLI.md#matched-skill-evaluation).
 - [Coordinated local tasks](docs/CLI.md#coordinated-local-assignments) with bounded parallelism and verified dependencies.
 - [Portable skills](docs/CLI.md#portable-skill-discovery) with local search, reviewed installation, locks, transfer and restoration. [Offline discovery checks](skills/README.md#native-discovery-experiment) cover Claude Code and Codex.
