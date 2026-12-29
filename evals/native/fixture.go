@@ -66,12 +66,12 @@ func preflight(src string, g mission.Goal, root string) error {
 	return nil
 }
 
-// GPT-5.4 mini standard API equivalent, USD per million tokens.
+// GPT-5.6 Luna standard API equivalent, USD per million tokens.
 // Input includes cached tokens. Output includes reasoning.
 func estimate(input, cached, output int64) *float64 {
-	if cached < 0 || input < cached || output < 0 {
+	if input > 272000 || cached < 0 || input < cached || output < 0 {
 		return nil
 	}
-	usd := (float64(input-cached)*0.75 + float64(cached)*0.075 + float64(output)*4.50) / 1e6
+	usd := (float64(input-cached)*0.20 + float64(cached)*0.02 + float64(output)*1.20) / 1e6
 	return &usd
 }
