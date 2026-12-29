@@ -47,6 +47,8 @@ func digest(s string) string { return fmt.Sprintf("sha256:%x", sha256.Sum256([]b
 
 func (s Step) valid() bool {
 	switch s.Tool {
+	case "browser-dom":
+		return s.Match == "" && s.With == ""
 	case "contains", "excludes":
 		return s.Match != "" && s.With == ""
 	case "replace":
@@ -58,6 +60,8 @@ func (s Step) valid() bool {
 
 func (s Step) apply(ctx context.Context, dir, input string) (string, error) {
 	switch s.Tool {
+	case "browser-dom":
+		return render(ctx, dir, input)
 	case "contains", "excludes":
 		if strings.Contains(input, s.Match) != (s.Tool == "contains") {
 			return "", ErrCheck
