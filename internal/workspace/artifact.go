@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 )
 
 // Artifact binds Git HEAD to the actual working files, including untracked
@@ -108,4 +109,42 @@ func ArtifactDigest(root string) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("sha256:%x", h.Sum(nil)), nil
+}
+
+var baseDigest = regexp.MustCompile("^sha256:[a-f0-9]{64}$")
+
+// NativeFingerprint accepts working files on the controller's original,
+// unpacked main branch. Never invoke Git using an agent's configuration.
+// The authoritative snapshot excludes .git, just like CopyArtifact.
+func NativeFingerprint(root string, base Artifact) (Artifact, error) {
+	if !commitID.MatchString(base.Revision) || !baseDigest.MatchString(base.Digest) {
+		return Artifact{}, ErrNotWorkspace
+	}
+	for _, rel := range []string{".", ".git", ".git/refs", ".git/refs/heads"} {
+		info, err := os.Lstat(filepath.Join(root, rel))
+		if err != nil || !info.IsDir() {
+			return Artifact{}, ErrNotWorkspace
+		}
+	}
+	for rel, want := range map[string]string{".git/HEAD": "ref: refs/heads/main\n", ".git/refs/heads/main": base.Revision + "\n"} {
+		path := filepath.Join(root, rel)
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(want)) {
+			return Artifact{}, ErrNotWorkspace
+		}
+		f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			return Artifact{}, err
+		}
+		content, err := io.ReadAll(io.LimitReader(f, int64(len(want)+1)))
+		f.Close()
+		if err != nil || string(content) != want {
+			return Artifact{}, ErrNotWorkspace
+		}
+	}
+	digest, err := ArtifactDigest(root)
+	if err != nil {
+		return Artifact{}, err
+	}
+	return Artifact{Revision: base.Revision, Digest: digest, Dirty: digest != base.Digest}, nil
 }
