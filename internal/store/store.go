@@ -17,6 +17,7 @@ type Lease struct{ Session, Contract, Peer, Channel, Attempt string }
 // Store is the controller's durable state port. A transition and its event
 // are committed atomically, with an optimistic revision check.
 type Store interface {
+	ApplyRedirect(context.Context, RedirectPlan) (Redirect, error)
 	QueueRedirect(ctx context.Context, missionID, runID, digest string) (Redirect, error)
 	WithdrawRedirect(ctx context.Context, missionID string, id int64) error
 	Redirects(ctx context.Context, missionID string) ([]Redirect, error)

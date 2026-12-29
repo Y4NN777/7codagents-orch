@@ -121,3 +121,70 @@ func TestNativeRedirect(t *testing.T) {
 		t.Fatal(turns, err)
 	}
 }
+
+func TestRemoteRedirectReplay(t *testing.T) {
+	ctx := context.Background()
+	db, path := openTemp(t)
+	readyMission(t, db, "M")
+	spec := store.NativeReservation{Operation: "original", Assignment: "edit", Model: "model", Limit: 100, Reserve: 60}
+	_, a, _, err := db.BeginHostRun(ctx, "M", 2, store.HostWorkspace{Root: "/work", Digest: "before", Native: &spec}, nil, "codex", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	p := store.RedirectPlan{Mission: "M", Run: a.RunID, Operation: "original", Digest: "sha256:" + strings.Repeat("b", 64)}
+	bad := p
+	bad.Operation = "other"
+	if _, err = db.ApplyRedirect(ctx, bad); !errors.Is(err, store.ErrRedirect) {
+		t.Fatal(err)
+	}
+	replies := make(chan store.Redirect, 2)
+	for _, conn := range []*DB{db, other} {
+		go func() {
+			r, e := conn.ApplyRedirect(ctx, p)
+			if e != nil {
+				t.Error(e)
+			}
+			replies <- r
+		}()
+	}
+	r, s := <-replies, <-replies
+	if r.ID <= 0 || r != s {
+		t.Fatal(r, s)
+	}
+	if err = db.WithdrawRedirect(ctx, "M", r.ID); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	db, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	replay, err := db.ApplyRedirect(ctx, p)
+	if err != nil || replay.ID != r.ID || replay.State != "withdrawn" {
+		t.Fatal(replay, err)
+	}
+	bad = p
+	bad.Digest = "context:" + p.Digest
+	if _, err = db.ApplyRedirect(ctx, bad); !errors.Is(err, store.ErrRedirect) {
+		t.Fatal("changed instruction", err)
+	}
+	bad.After = r.ID + 100
+	if _, err = db.ApplyRedirect(ctx, bad); !errors.Is(err, store.ErrRedirect) {
+		t.Fatal("future cursor", err)
+	}
+	bad.After = r.ID
+	next, err := db.ApplyRedirect(ctx, bad)
+	if err != nil || next.ID <= r.ID {
+		t.Fatal(next, err)
+	}
+	replay, err = db.ApplyRedirect(ctx, p)
+	if err != nil || replay.ID != r.ID || replay.State != "withdrawn" {
+		t.Fatal(replay, err)
+	}
+}

@@ -63,3 +63,13 @@ type Redirect struct {
 	Resolved    string `json:"resolved,omitempty"`
 	AdmittedRun string `json:"admitted_run,omitempty"`
 }
+
+// RedirectPlan binds a reviewed instruction to one slot in a mission's
+// append-only redirect history. After is zero only for its first slot.
+type RedirectPlan struct {
+	Mission   string `json:"mission_id"`
+	Run       string `json:"run_id"`
+	Operation string `json:"operation"`
+	Digest    string `json:"prompt_digest"`
+	After     int64  `json:"after"`
+}
