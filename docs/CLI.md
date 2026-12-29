@@ -779,16 +779,52 @@ embedded API is separate from standalone `mission run`.
    native session ID, new artifact digest and used tokens. Close the
    controller before a later process attempts the next generation.
 
-The checkpoint stores source fingerprints. The private state file also
-contains the native session ID and, on Codex, a transcript up to 1 MiB
-that can contain sensitive data. Storage is plaintext with local access
-controls, atomic rename and fsync. Use an encrypted volume where required.
-The checksum detects corruption, not malicious changes by the owner.
-Prevent the worker from accessing the state directory. Erase the dedicated
-state and disposable profiles when retention ends. A lock prevents two
-writers. A crashed pending turn blocks automatic replay. Reconcile effects
-independently before starting over. There is no automatic recovery of an
-unconfirmed mid-turn action or of a missing provider profile.
+Before the first reservation set `ORCH_RESTART_KEY` in the controller
+to the canonical absolute path of a private, single-link file holding 32
+random bytes. Provision the file once in a separate trusted key directory
+outside both the workspace and checkpoint directory. Keep the key available
+across restarts. Exclude it and the state from worker mounts and backups
+accessible to workers. Never put key bytes in arguments or environment
+variables. A disposable example in an existing private directory follows.
+
+```bash
+export ORCH_RESTART_KEY="$(mktemp "$key_directory/restart.XXXXXXXX")"
+head -c 32 /dev/urandom > "$ORCH_RESTART_KEY"
+```
+
+AES-256-GCM authenticates the checkpoint and canonical directory using
+a fresh random nonce for every write. Atomic rename and fsync protect
+publication. The encrypted record includes context fingerprints, native
+identity and potentially a sensitive Codex transcript. The provider's own
+profile, workspace and cost ledger remain separate. Old plaintext v1
+files and wrong or missing keys fail closed. Finish existing v1 sessions
+with their original controller or begin a newly authorized mission in a
+fresh directory after reconciling outstanding effects. Retain the expected
+generation independently to detect rollback. Erase disposable profiles,
+keys and state when retention ends.
+
+`Commit` combines `Stage` and `Finish`. After a verified stage, the next
+`Begin` checks the next generation and current digest under the directory
+lock and reports `Recovered` once. For an interruption before stage,
+correlate `Lease.Operation()` with a separate trusted supervisor before
+dispatch. On receipt of independent terminal and acceptance evidence,
+call `continuity.Reconcile` with the original generation, operation ID,
+before digest and verified snapshot. The controller recalculates the
+workspace digest and applies a matching receipt once. The caller must
+authenticate the supervisor and verify external effects. A worker's
+assertion alone cannot establish termination. Without a receipt the
+reservation remains blocked. A missing native profile still requires
+operator intervention.
+
+For ongoing selection, use `contextpack.Record` with a stable attempt ID,
+including charged failures, in a dedicated controller directory. Reload
+the ledger through `ReadHistory` for each decision. A duplicate observation
+is idempotent. Conflicting reuse of an ID fails. The native release
+experiment enables writes with `ORCH_EVAL_LEDGER` and selects
+`ORCH_EVAL_FORMAT` from `markdown`, `json`, `toon` or `auto`. Auto requires
+an existing ledger. `ORCH_EVAL_STOP_AFTER_STAGE=2` leaves the second
+verified turn staged for a fresh controller. These switches apply to
+`--live-restart` only.
 
 ### Mission knowledge graph
 
