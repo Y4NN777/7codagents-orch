@@ -134,61 +134,88 @@ func (s *DB) Verify(ctx context.Context, id string, revision int64) (mission.Eve
 	return event, err
 }
 
+// checkedReceipt is always called inside the caller's transaction. A
+// successful preview never substitutes for revalidation during approval.
+func checkedReceipt(ctx context.Context, tx *sql.Tx, id string, revision int64, receiptID string) (mission.Mission, map[string]any, error) {
+	m, a, last, err := verificationState(ctx, tx, id, revision, policy.Review)
+	if err != nil {
+		return mission.Mission{}, nil, err
+	}
+	if last.Type != "verification.completed" || last.EventID != receiptID {
+		return mission.Mission{}, nil, store.ErrVerification
+	}
+	var raw string
+	if err := tx.QueryRowContext(ctx, "SELECT payload_json FROM events WHERE event_id=?", receiptID).Scan(&raw); err != nil {
+		return mission.Mission{}, nil, err
+	}
+	var evidence struct {
+		Revision int64 `json:"revision"`
+		Receipt  struct {
+			ID       string `json:"receipt_id"`
+			Decision string `json:"decision"`
+			Verifier struct {
+				Identity string `json:"identity"`
+				Run      string `json:"run_id"`
+			} `json:"verifier"`
+			Artifact struct {
+				Run      string `json:"artifact_id"`
+				Dirty    bool   `json:"dirty"`
+				Digest   string `json:"digest"`
+				Revision string `json:"git_revision"`
+			} `json:"artifact"`
+			Criteria []verification.Result `json:"criteria"`
+		} `json:"receipt"`
+	}
+	if err := json.Unmarshal([]byte(raw), &evidence); err != nil {
+		return mission.Mission{}, nil, store.ErrVerification
+	}
+	r := evidence.Receipt
+	if evidence.Revision != revision || r.ID != receiptID || r.Decision != "READY" || r.Artifact.Run != a.RunID || len(r.Criteria) != len(m.Goal.Criteria) || len(r.Criteria) == 0 {
+		return mission.Mission{}, nil, store.ErrVerification
+	}
+	for i, c := range r.Criteria {
+		if c.ID != m.Goal.Criteria[i].ID || c.Status != "passed" || c.Evidence == "" {
+			return mission.Mission{}, nil, store.ErrVerification
+		}
+	}
+	profile, err := verificationProfile(ctx, tx, a, m)
+	if err != nil {
+		return mission.Mission{}, nil, err
+	}
+	if r.Verifier.Identity != profile.Identity() || r.Verifier.Run != receiptID {
+		return mission.Mission{}, nil, store.ErrVerification
+	}
+	actual, err := profile.Fingerprint(a.Workspace)
+	if err != nil || actual.Dirty != r.Artifact.Dirty || actual.Digest != r.Artifact.Digest || actual.Revision != r.Artifact.Revision {
+		return mission.Mission{}, nil, fmt.Errorf("%w: artifact changed or unavailable", store.ErrVerification)
+	}
+
+	var payload struct {
+		Receipt map[string]any `json:"receipt"`
+	}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return mission.Mission{}, nil, store.ErrVerification
+	}
+	return m, payload.Receipt, nil
+}
+
+func (s *DB) Readiness(ctx context.Context, id string, revision int64, receiptID string) (map[string]any, error) {
+	var receipt map[string]any
+	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
+		var err error
+		_, receipt, err = checkedReceipt(ctx, tx, id, revision, receiptID)
+		return err
+	})
+	return receipt, err
+}
+
 func (s *DB) Approve(ctx context.Context, id string, revision int64, receiptID string) (mission.Mission, mission.Event, error) {
 	var approved mission.Mission
 	var event mission.Event
 	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
-		m, a, last, err := verificationState(ctx, tx, id, revision, policy.Review)
+		m, _, err := checkedReceipt(ctx, tx, id, revision, receiptID)
 		if err != nil {
 			return err
-		}
-		if last.Type != "verification.completed" || last.EventID != receiptID {
-			return store.ErrVerification
-		}
-		var raw string
-		if err := tx.QueryRowContext(ctx, "SELECT payload_json FROM events WHERE event_id=?", receiptID).Scan(&raw); err != nil {
-			return err
-		}
-		var evidence struct {
-			Revision int64 `json:"revision"`
-			Receipt  struct {
-				ID       string `json:"receipt_id"`
-				Decision string `json:"decision"`
-				Verifier struct {
-					Identity string `json:"identity"`
-					Run      string `json:"run_id"`
-				} `json:"verifier"`
-				Artifact struct {
-					Run      string `json:"artifact_id"`
-					Dirty    bool   `json:"dirty"`
-					Digest   string `json:"digest"`
-					Revision string `json:"git_revision"`
-				} `json:"artifact"`
-				Criteria []verification.Result `json:"criteria"`
-			} `json:"receipt"`
-		}
-		if err := json.Unmarshal([]byte(raw), &evidence); err != nil {
-			return store.ErrVerification
-		}
-		r := evidence.Receipt
-		if evidence.Revision != revision || r.ID != receiptID || r.Decision != "READY" || r.Artifact.Run != a.RunID || len(r.Criteria) != len(m.Goal.Criteria) || len(r.Criteria) == 0 {
-			return store.ErrVerification
-		}
-		for i, c := range r.Criteria {
-			if c.ID != m.Goal.Criteria[i].ID || c.Status != "passed" || c.Evidence == "" {
-				return store.ErrVerification
-			}
-		}
-		profile, err := verificationProfile(ctx, tx, a, m)
-		if err != nil {
-			return err
-		}
-		if r.Verifier.Identity != profile.Identity() || r.Verifier.Run != receiptID {
-			return store.ErrVerification
-		}
-		actual, err := profile.Fingerprint(a.Workspace)
-		if err != nil || actual.Dirty != r.Artifact.Dirty || actual.Digest != r.Artifact.Digest || actual.Revision != r.Artifact.Revision {
-			return fmt.Errorf("%w: artifact changed or unavailable", store.ErrVerification)
 		}
 		approved, event, err = transitionTx(ctx, tx, m, mission.Succeeded, "approved receipt "+receiptID, time.Now())
 		return err
