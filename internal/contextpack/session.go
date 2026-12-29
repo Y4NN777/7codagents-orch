@@ -3,6 +3,7 @@ package contextpack
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"slices"
 
@@ -40,6 +41,38 @@ func (t Turn) Confirm(session string) (*Checkpoint, error) {
 // Continue consumes a fresh authorized snapshot. Repeat every mandatory
 // source and changed record, even if the previous message would no longer fit.
 func Continue(prev *Checkpoint, session string, m mission.Mission, notes []store.Note, o Options) (Turn, error) {
+	if prev == nil || o.History == nil {
+		return continueMode(prev, session, m, notes, o)
+	}
+	if o.History.validate() != nil {
+		return Turn{}, ErrHistory
+	}
+	// Compare only modes covering the exact same source identities and versions.
+	o.mode = "delta"
+	best, e := continueMode(prev, session, m, notes, o)
+	if e != nil {
+		return Turn{}, e
+	}
+	for _, mode := range []string{"focused", "full"} {
+		opt := o
+		opt.mode = mode
+		if mode == "focused" {
+			if len(o.History.Focus) == 0 {
+				continue
+			}
+			opt.Require = append(slices.Clone(o.Require), o.History.Focus...)
+		}
+		candidate, err := continueMode(prev, session, m, notes, opt)
+		if err != nil || candidate.Economy == nil || !maps.Equal(candidate.next.known, best.next.known) {
+			continue
+		}
+		if best.Economy == nil || candidate.Economy.PerSuccess < best.Economy.PerSuccess {
+			best = candidate
+		}
+	}
+	return best, nil
+}
+func continueMode(prev *Checkpoint, session string, m mission.Mission, notes []store.Note, o Options) (Turn, error) {
 	b, _ := json.Marshal([]any{Version, os.Getuid(), m.ID, o.Scope, o.Tokens.Model, o.Tokens.Encoding})
 	c := Checkpoint{session: session, binding: hash(string(b)), known: map[noteKey]string{}}
 	var t Turn
@@ -67,7 +100,7 @@ func Continue(prev *Checkpoint, session string, m mission.Mission, notes []store
 		data, _ := json.Marshal(n)
 		marks[key] = hash(string(data))
 		if prev != nil && prev.known[key] != "" {
-			if marks[key] == prev.known[key] && !slices.Contains(required, n.ID) {
+			if o.mode != "full" && marks[key] == prev.known[key] && !slices.Contains(required, n.ID) {
 				c.known[key] = marks[key]
 				t.Reused++
 				continue

@@ -19,6 +19,8 @@ var (
 )
 
 type Options struct {
+	History               *History
+	mode                  string
 	Inputs                []Input
 	Tokens                TokenBudget
 	Scope, Format, Prefer string
@@ -36,6 +38,7 @@ type Choice struct {
 	Retained int    `json:"retained"`
 }
 type Result struct {
+	Economy    *Estimate         `json:"economy,omitempty"`
 	Inputs     map[string]string `json:"inputs,omitempty"`
 	Tokens     int               `json:"tokens,omitempty"`
 	Encoding   string            `json:"tokenizer,omitempty"`
@@ -69,6 +72,12 @@ func valid(f string) bool  { return f == "markdown" || f == "json" || f == "toon
 func Compile(m mission.Mission, notes []store.Note, o Options) (Result, error) {
 	if o.Budget < 1 || o.Budget > 1<<20 || !valid(o.Format) && o.Format != "auto" || o.Prefer != "" && (!valid(o.Prefer) || o.Format != "auto") || o.Scope != "private" && o.Scope != "project" && o.Scope != "shared" {
 		return Result{}, ErrFormat
+	}
+	if o.History != nil && (o.Tokens.Model == "" || o.History.validate() != nil) {
+		return Result{}, ErrHistory
+	}
+	if o.mode == "" {
+		o.mode = "full"
 	}
 	required := map[string]bool{}
 	for _, id := range o.Require {
@@ -144,6 +153,22 @@ func Compile(m mission.Mission, notes []store.Note, o Options) (Result, error) {
 	}
 	best := candidates[0]
 	best.Reason = "smallest at highest ranked coverage"
+	if o.History != nil && o.Prefer == "" {
+		var chosen *candidate
+		for i := range candidates {
+			v := &candidates[i]
+			if v.coverage != best.coverage || v.Economy == nil {
+				continue
+			}
+			if chosen == nil || v.Economy.PerSuccess < chosen.Economy.PerSuccess {
+				chosen = v
+			}
+		}
+		if chosen != nil {
+			chosen.Reason = "lowest observed USD per verified success at equal coverage"
+			return chosen.Result, nil
+		}
+	}
 	prefer := o.Prefer
 	if prefer == "" {
 		prefer = "markdown"
@@ -223,6 +248,9 @@ func fit(m mission.Mission, notes []store.Note, required int, o Options, f strin
 	canonical, err := render(d, "json")
 	if err != nil {
 		return candidate{}, err
+	}
+	if o.History != nil {
+		v.Economy = o.History.estimate(o.Tokens.Model, f, o.mode)
 	}
 	v.Tokens = count(v.Text)
 	v.Bytes = len(v.Text)
