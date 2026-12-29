@@ -905,6 +905,10 @@ charged compiled attempts with matching metadata enter the projection.
 SQLite also requires the original launch scope to match the preview
 scope, even for launches without notes. Records missing the scope still
 count toward the budget but cannot influence a format decision.
+With `--session-summary`, use `sqlite:resume`. Only prior resumes that
+included the summary input contribute to this projection. A review file
+must label these examples with mode `summary`. The file format has no
+scope field, so keep each reviewed file within one retrieval scope.
 The latest independent verification must be READY for the exact output
 digest to count as a success. Other charged samples count toward cost.
 Raw prompts carry no format evidence.
@@ -1058,7 +1062,7 @@ orch --json mission context --id M --scope project --query routing --format auto
 
 Use `--context-history`, `--context-workload` and `--context-cost-basis` for
 reviewed dispatch. Each JSONL record contains a unique id, model, workload,
-basis (reported or estimated), format, mode (full, focused or delta),
+basis (reported or estimated), format, mode (full, focused, delta or summary),
 positive usd and a verified boolean. Keep failures in the data. Trust only
 independently audited histories from comparable missions. The reader bounds
 files at 4 MiB and 10000 observations. It rejects duplicates. It does not

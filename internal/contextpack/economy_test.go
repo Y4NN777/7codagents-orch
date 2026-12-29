@@ -25,6 +25,17 @@ func TestEconomy(t *testing.T) {
 	if e != nil || r.Format != "json" || r.Economy == nil {
 		t.Fatal(e, r.Format)
 	}
+	summary := o
+	summary.Inputs = []Input{{ID: "session-summary", Body: "previous notes"}}
+	if got, err := Compile(m, nil, summary); err != nil || got.Economy != nil {
+		t.Fatal("full prompt history influenced summary", got.Economy, err)
+	}
+	for _, id := range []string{"sum1", "sum2"} {
+		add(id, "toon", "summary", 0.02, true)
+	}
+	if got, err := Compile(m, nil, summary); err != nil || got.Economy == nil || got.Economy.Mode != "summary" || got.Format != "toon" {
+		t.Fatal("summary mode", got.Economy, err)
+	}
 	o.Prefer = "markdown"
 	r, e = Compile(m, nil, o)
 	if e != nil || r.Format != "markdown" {

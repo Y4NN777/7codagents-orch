@@ -29,12 +29,22 @@ type NativeTurn struct {
 
 // EconomicContext selects comparable launches before the history size cap.
 type EconomicContext struct {
-	Scope  string
-	Resume bool
+	Scope   string
+	Resume  bool
+	Summary bool
 }
 
 type EconomicSample struct {
 	RunID, Format string
 	Cost          int64
 	Verified      bool
+}
+
+const SessionSummaryInput = "session-summary"
+
+func (c EconomicContext) Mode() string {
+	if c.Summary {
+		return "summary"
+	}
+	return "full"
 }

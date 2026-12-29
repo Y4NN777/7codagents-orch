@@ -43,6 +43,7 @@ func TestSettleNative(t *testing.T) {
 	spec.Generation, spec.Session, spec.Operation, spec.Reserve = 1, "session", "second", 60
 	w.Digest = "after"
 	w.Context.Revision = 4
+	w.Context.Inputs = map[string]string{"session-summary": receipt}
 	if _, _, _, err := db.BeginHostRun(ctx, "M", 4, w, nil, "codex", at); !errors.Is(err, store.ErrBudget) {
 		t.Fatal(err)
 	}
@@ -93,7 +94,14 @@ func TestSettleNative(t *testing.T) {
 		basis  string
 		cost   int64
 	}{{false, "billed-codex", 30}, {true, "billed-codex", 90}, {true, "estimated", 10}} {
-		rows, err := db.EconomicEvidence(ctx, "edit", "model", sample.basis, store.EconomicContext{Scope: "project", Resume: sample.resume})
+		q := store.EconomicContext{Scope: "project", Resume: sample.resume}
+		if sample.resume {
+			if leaked, e := db.EconomicEvidence(ctx, "edit", "model", sample.basis, q); e != nil || len(leaked) > 0 {
+				t.Fatal("summary mixed into full resumes", leaked, e)
+			}
+		}
+		q.Summary = sample.resume
+		rows, err := db.EconomicEvidence(ctx, "edit", "model", sample.basis, q)
 		if err != nil || len(rows) != 1 || rows[0].Cost != sample.cost {
 			t.Fatal(sample, rows, err)
 		}

@@ -78,6 +78,13 @@ func TestCompiledResumeSummary(t *testing.T) {
 		}
 	}
 	preview(ExitBlocked, "json", "--session-summary", "--max-bytes", "180")
+	for _, history := range []string{"sqlite:start", "sqlite:resume"} {
+		want := 0
+		if history == "sqlite:start" {
+			want = ExitBlocked
+		}
+		preview(want, "auto", "--session-summary", "--history", history, "--model", "claude-haiku-4-5-20251001", "--window", "64000", "--workload", "edit", "--cost-basis", "reported")
+	}
 	full := preview(0, "json", "--session-summary", "--require-note", "route")
 	if !strings.Contains(full["text"].(string), "OMITTAIL") {
 		t.Fatal("required note shortened")

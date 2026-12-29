@@ -78,6 +78,12 @@ func Compile(m mission.Mission, notes []store.Note, o Options) (Result, error) {
 	}
 	if o.mode == "" {
 		o.mode = "full"
+		for _, input := range o.Inputs {
+			if input.ID == store.SessionSummaryInput {
+				o.mode = "summary"
+				break
+			}
+		}
 	}
 	required := map[string]bool{}
 	for _, id := range o.Require {
