@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
+	"github.com/Y4NN777/7codagents-orch/internal/policy"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
@@ -424,5 +425,21 @@ func TestSecondAttemptNumbering(t *testing.T) {
 	}
 	if ev.Type != "run.started" || ev.Attempt != 2 || ev.RunID != "M-001-run-2" || ev.Sequence != 8 {
 		t.Fatalf("second run.started = %+v", ev)
+	}
+}
+
+func TestLegacyBeginCannotBypassPolicy(t *testing.T) {
+	db, _ := openTemp(t)
+	ctx := context.Background()
+	readyMission(t, db, "M-001")
+	if _, err := db.db.Exec(`UPDATE missions SET goal_json=json_set(goal_json,'$.constraints',json_array('policy:v1:invalid'))`); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := db.BeginRun(ctx, "M-001", 2, "/tmp/ws", []string{"true"}, at); !errors.Is(err, policy.ErrDenied) {
+		t.Fatal(err)
+	}
+	m, err := db.LoadMission(ctx, "M-001")
+	if err != nil || m.Revision != 2 || countRows(t, db, "SELECT COUNT(*) FROM attempts") != 0 {
+		t.Fatal(m, err)
 	}
 }

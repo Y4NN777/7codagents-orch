@@ -21,7 +21,7 @@ import (
 // writes run.started, appends non-control observations idempotently and writes
 // run.terminated; adapter copies of run.started/run.terminated are validated
 // but never appended as observations.
-func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, source, dest, scenario, assignment, prompt string, argv []string, timeout time.Duration) (any, error) {
+func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, source, dest, scenario, assignment, prompt string, argv []string, timeout time.Duration, authorization string) (any, error) {
 	if adapter == nil {
 		return nil, &codedError{code: ExitUnsupported, kind: "unsupported", err: errors.New("host adapter is not configured")}
 	}
@@ -38,9 +38,9 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 				err:  fmt.Errorf("%w: %s → Running", store.ErrInvalidTransition, current.State),
 			}
 		}
-		ws, err := workspace.Materialize(source, dest)
+		ws, input, err := prepareWorkspace(st, current, source, dest, hostName, authorization, timeout, hostName == "codex" || hostName == "claude-code", append([]string{assignment, scenario, prompt}, argv...)...)
 		if err != nil {
-			return nil, workspaceError(err)
+			return nil, err
 		}
 		discardWorkspace := func() { _ = ws.Remove() }
 
@@ -57,15 +57,6 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 			return nil, &codedError{code: ExitBlocked, kind: "worker_cancelled", err: errors.New("run cancelled before start")}
 		}
 
-		input := store.HostWorkspace{Root: ws.Root}
-		if hostName == "codex" || hostName == "claude-code" {
-			input.Revision = ws.Revision
-			input.Digest, err = workspace.ArtifactDigest(ws.Root)
-			if err != nil {
-				discardWorkspace()
-				return nil, workspaceError(err)
-			}
-		}
 		m, attempt, _, err := st.BeginHostRun(ctx, id, current.Revision, input, argv, hostName, time.Now())
 		if err != nil {
 			discardWorkspace()

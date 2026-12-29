@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
+	"github.com/Y4NN777/7codagents-orch/internal/policy"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 	"github.com/Y4NN777/7codagents-orch/internal/store/sqlite"
 )
@@ -104,6 +105,7 @@ func missionCreate(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission create")
 	id := fs.String("id", "", "mission identifier")
 	statement := fs.String("goal", "", "goal statement")
+	policyPath := fs.String("policy", "", "immutable JSON policy profile")
 	var criteria, constraints stringList
 	fs.Var(&criteria, "criterion", "acceptance criterion (ID:statement or statement), repeatable")
 	fs.Var(&constraints, "constraint", "goal constraint, repeatable")
@@ -116,7 +118,11 @@ func missionCreate(open storeOpener, args []string) (any, error) {
 	if len(criteria) == 0 {
 		return nil, usagef("mission create requires at least one --criterion")
 	}
-	goal := mission.Goal{Statement: *statement, Constraints: constraints}
+	bound, err := bindPolicy(*policyPath, constraints)
+	if err != nil {
+		return nil, err
+	}
+	goal := mission.Goal{Statement: *statement, Constraints: bound}
 	for i, raw := range criteria {
 		c := mission.Criterion{Mandatory: true}
 		if idx := strings.Index(raw, ":"); idx > 0 {
@@ -318,6 +324,8 @@ func missionAttempts(open storeOpener, args []string) (any, error) {
 // storeError maps port errors to stable exit codes and machine kinds.
 func storeError(err error) error {
 	switch {
+	case errors.Is(err, policy.ErrDenied):
+		return &codedError{code: ExitBlocked, kind: "policy_denied", err: err}
 	case errors.Is(err, store.ErrVerification):
 		return &codedError{code: ExitBlocked, kind: "verification_required", err: err}
 	case errors.Is(err, store.ErrStaleRevision):

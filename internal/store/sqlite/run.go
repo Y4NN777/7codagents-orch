@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
+	"github.com/Y4NN777/7codagents-orch/internal/policy"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
@@ -66,6 +67,10 @@ func transitionTx(ctx context.Context, tx *sql.Tx, current mission.Mission, to m
 // is written when the revision is stale or the transition is refused.
 func (s *DB) BeginRun(ctx context.Context, missionID string, expectRevision int64, workspace string, argv []string, now time.Time) (mission.Mission, store.Attempt, mission.Event, error) {
 	return s.beginRun(ctx, missionID, expectRevision, store.HostWorkspace{Root: workspace}, argv, "", now)
+}
+
+func (s *DB) BeginLocalRun(ctx context.Context, id string, revision int64, input store.HostWorkspace, argv []string, now time.Time) (mission.Mission, store.Attempt, mission.Event, error) {
+	return s.beginRun(ctx, id, revision, input, argv, "", now)
 }
 
 // BeginHostRun is BeginRun for an attempt executed through a host adapter. It
@@ -126,6 +131,29 @@ func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int6
 			`SELECT COALESCE(MAX(attempt), 0) + 1 FROM attempts WHERE mission_id = ?`, missionID).Scan(&next); err != nil {
 			return err
 		}
+		p, err := policy.Load(current.Goal.Constraints)
+		if err != nil {
+			return err
+		}
+		var decision policy.Decision
+		if p != nil {
+			if input.Request == nil || input.Revision == "" {
+				return policy.ErrDenied
+			}
+			r := *input.Request
+			r.Actor, r.Action, r.Resource = policy.Operator, policy.Launch, hostName
+			if hostName == "" {
+				r.Resource = "local"
+			}
+			r.Mission, r.Revision, r.Workspace, r.Attempt, r.Input = missionID, expectRevision, workspace, next, input.Digest
+			if r != *input.Request {
+				return policy.ErrDenied
+			}
+			decision = p.Decide(r)
+			if decision.Effect != policy.Allow {
+				return policy.ErrDenied
+			}
+		}
 		runID := fmt.Sprintf("%s-run-%d", missionID, next)
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO attempts(mission_id, attempt, run_id, workspace, argv_json, host, started_at)
@@ -140,6 +168,9 @@ func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int6
 		payload := map[string]any{
 			"workspace": workspace,
 			"argv":      argvCopy,
+		}
+		if p != nil {
+			payload["policy_digest"] = decision.Digest
 		}
 		if hostName != "" {
 			payload["host"] = hostName

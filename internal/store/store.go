@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
+	"github.com/Y4NN777/7codagents-orch/internal/policy"
 )
 
 // Store is the controller's durable state port. A transition and its event
@@ -22,6 +23,7 @@ type Store interface {
 	Tasks(ctx context.Context, missionID string) ([]mission.Task, []mission.Dependency, error)
 	Events(ctx context.Context, missionID string, afterSequence int64) ([]mission.Event, error)
 	ValidateDAG(ctx context.Context, missionID string) ([]string, error)
+	BeginLocalRun(ctx context.Context, missionID string, expectRevision int64, input HostWorkspace, argv []string, now time.Time) (mission.Mission, Attempt, mission.Event, error)
 	BeginRun(ctx context.Context, missionID string, expectRevision int64, workspace string, argv []string, now time.Time) (mission.Mission, Attempt, mission.Event, error)
 	BeginHostRun(ctx context.Context, missionID string, expectRevision int64, workspace HostWorkspace, argv []string, hostName string, now time.Time) (mission.Mission, Attempt, mission.Event, error)
 	RecordProcess(ctx context.Context, missionID, runID string, pid int, pidStart string) error
@@ -57,6 +59,7 @@ var (
 // HostWorkspace identifies the controller-created input before an adapter
 // starts. A missing baseline cannot authorize verification of native output.
 type HostWorkspace struct {
+	Request  *policy.Request
 	Root     string
 	Revision string
 	Digest   string
