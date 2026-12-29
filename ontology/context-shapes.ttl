@@ -16,3 +16,17 @@ orch:VersionShape a sh:NodeShape ;
 orch:DecisionShape a sh:NodeShape ;
     sh:targetClass mishkan:Decision ;
     sh:property [ sh:path orch:basedOn ; sh:class orch:Verification ; sh:minCount 1 ; sh:maxCount 1 ] .
+orch:SkillObservationShape a sh:NodeShape ;
+    sh:targetClass orch:SkillObservation ;
+    sh:property [ sh:path orch:observedIn ; sh:class orch:Run ; sh:minCount 1 ; sh:maxCount 1 ] ;
+    sh:property [ sh:path orch:forSkill ; sh:class orch:SkillVersion ; sh:minCount 1 ; sh:maxCount 1 ] ;
+    sh:property [ sh:path orch:reportedBy ; sh:class orch:SkillReport ; sh:maxCount 1 ] ;
+    sh:property [ sh:path orch:checkedBy ; sh:class orch:Evidence ; sh:maxCount 1 ] ;
+    sh:property [ sh:path orch:status ; sh:minCount 1 ; sh:maxCount 1 ] ;
+    sh:or (
+        [ sh:property [ sh:path orch:checkedBy ; sh:minCount 1 ] ]
+        [ sh:not [ sh:property [ sh:path orch:status ; sh:in ("verified" "passed" "failed") ] ] ]
+    ) .
+orch:SkillReportShape a sh:NodeShape ;
+    sh:targetClass orch:SkillReport ;
+    sh:property [ sh:path orch:status ; sh:minCount 1 ; sh:maxCount 1 ; sh:in ("used" "skipped" "unknown" "conflicting") ] .

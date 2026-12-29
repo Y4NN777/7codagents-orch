@@ -88,6 +88,28 @@ func checkSkillFeedback(t *testing.T, revoke bool) {
 		if entry["status"] != status || entry["instructions"] != digest || entry["discovery"] != "selected" {
 			t.Fatal(entry)
 		}
+		ttl := call(0, "graph", "--id", "M", "--project", "P", "--format", "turtle")["turtle"].(string)
+		if strings.Contains(ttl, "orch-skills/v1") || strings.Contains(ttl, "write marker") {
+			t.Fatal("raw skill details in graph")
+		}
+		if status == "source_revoked" {
+			if strings.Contains(ttl, "orch:SkillVersion") || strings.Contains(ttl, "orch:SkillObservation") || strings.Contains(ttl, "orch:SkillReport") {
+				t.Fatal("revoked skill in graph")
+			}
+		} else {
+			for _, want := range []string{"orch:SkillObservation", "orch:forSkill", "orch:SkillReport", "orch:reportedBy", "orch:status \"used\"", "orch:status \"" + status + "\""} {
+				if !strings.Contains(ttl, want) {
+					t.Fatalf("graph missing %s", want)
+				}
+			}
+			expected := status == "verified" || status == "failed"
+			if strings.Count(ttl, "orch:checkedBy") != map[bool]int{true: 1, false: 0}[expected] {
+				t.Fatal("wrong evidence count", ttl)
+			}
+			if expected && !strings.Contains(ttl, "orch:checkedBy <urn:7codagents-orch:graph:P:M:Evidence:"+entry["receipt_id"].(string)+"%2FC>") {
+				t.Fatal("wrong receipt", ttl)
+			}
+		}
 		if status == "source_revoked" {
 			if entry["reported_use"] != nil || entry["report_event"] != nil {
 				t.Fatal(entry)

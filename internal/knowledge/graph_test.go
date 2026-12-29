@@ -89,3 +89,42 @@ func TestKnowledgeIdentity(t *testing.T) {
 		t.Fatal("distinct versions merged", v, e)
 	}
 }
+
+func TestSkillEvidence(t *testing.T) {
+	m := mission.Mission{ID: "M", Revision: 5, Goal: mission.Goal{Criteria: []mission.Criterion{{ID: "C"}}}}
+	observation := SkillObservation{Skill: "skill-edit", Status: "verified", Report: "skipped", Event: "E", Receipt: "V", Criterion: "C"}
+	run := Run{ID: "R", Skills: map[string]string{"skill-edit": "v1"}, Observations: []SkillObservation{observation}}
+	receipt := Receipt{ID: "V", Run: "R", Content: "matching", Decision: "READY", Digest: "artifact", Results: []Check{{ID: "C", Status: "passed"}}}
+	project := func(receipts ...Receipt) (Graph, error) { return Project("P", m, nil, nil, nil, []Run{run}, receipts) }
+	g, err := project(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := g.Around("SkillObservation:R/skill-edit", 1)
+	if err != nil || len(view.Edges) != 5 || len(view.Nodes) != 5 {
+		t.Fatal(view, err)
+	}
+	// An independent pass and a worker's claim about use remain distinct.
+	if !strings.Contains(view.Turtle(), `orch:status "skipped"`) || !strings.Contains(view.Turtle(), `orch:status "verified"`) {
+		t.Fatal(view)
+	}
+	newer := receipt
+	newer.ID = "new"
+	if _, err = project(receipt, newer); err == nil {
+		t.Fatal("superseded")
+	}
+	for _, change := range []func(*Receipt){
+		func(v *Receipt) { v.Run = "other" }, func(v *Receipt) { v.Content = "stale" }, func(v *Receipt) { v.Decision = "BLOCKED" },
+		func(v *Receipt) { v.Results = nil }, func(v *Receipt) { v.Results = []Check{{ID: "C", Status: "failed"}} },
+	} {
+		v := receipt
+		change(&v)
+		if _, err = project(v); err == nil {
+			t.Fatal("invalid verification", v)
+		}
+	}
+	run.Skills = nil
+	if _, err = project(receipt); err == nil {
+		t.Fatal("unselected skill")
+	}
+}

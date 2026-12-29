@@ -28,7 +28,11 @@ type Graph struct {
 	Nodes            []Node
 	Edges            []Edge
 }
+type SkillObservation struct {
+	Skill, Status, Report, Event, Receipt, Criterion string
+}
 type Run struct {
+	Observations       []SkillObservation
 	Selected           []store.SessionMatch
 	Session, Previous  string
 	ID, Task, Revision string
@@ -84,6 +88,10 @@ func Project(project string, m mission.Mission, tasks []mission.Task, deps []mis
 		}
 		link(root, "references", knowledge(n.Scope, n.ID, n.Revision, n.Digest))
 	}
+	latest := map[string]Receipt{}
+	for _, receipt := range receipts {
+		latest[receipt.Run] = receipt
+	}
 	for _, r := range runs {
 		run := add("Run", r.ID, "", "")
 		for _, hit := range r.Selected {
@@ -111,6 +119,59 @@ func Project(project string, m mission.Mission, tasks []mission.Task, deps []mis
 				link(run, "uses", add("SkillVersion", id+"@"+digest, digest, "selected"))
 			}
 		}
+		for _, o := range r.Observations {
+			digest := r.Skills[o.Skill]
+			if digest == "" || !strings.HasPrefix(o.Skill, "skill-") || o.Status == "" {
+				return Graph{}, ErrGraph
+			}
+			key := r.ID + "/" + o.Skill
+			observation := add("SkillObservation", key, "", o.Status)
+			link(observation, "observedIn", run)
+			link(observation, "forSkill", "SkillVersion:"+o.Skill+"@"+digest)
+			if o.Report != "" {
+				switch o.Report {
+				case "conflicting":
+					if o.Event != "" {
+						return Graph{}, ErrGraph
+					}
+				case "used", "skipped", "unknown":
+					if o.Event == "" {
+						return Graph{}, ErrGraph
+					}
+				default:
+					return Graph{}, ErrGraph
+				}
+				reportID := key
+				if o.Event != "" {
+					reportID = o.Event + "/" + o.Skill
+				}
+				link(observation, "reportedBy", add("SkillReport", reportID, "", o.Report))
+			}
+			if o.Receipt != "" {
+				v := latest[r.ID]
+				if v.ID != o.Receipt || v.Content != "matching" || o.Criterion == "" {
+					return Graph{}, ErrGraph
+				}
+				valid := false
+				for _, result := range v.Results {
+					if result.ID != o.Criterion {
+						continue
+					}
+					status := result.Status
+					if status == "passed" && v.Decision == "READY" {
+						status = "verified"
+					}
+					valid = status == o.Status
+				}
+				if !valid {
+					return Graph{}, ErrGraph
+				}
+				link(observation, "checkedBy", "Evidence:"+o.Receipt+"/"+o.Criterion)
+			} else if o.Status == "verified" || o.Status == "passed" || o.Status == "failed" {
+				return Graph{}, ErrGraph
+			}
+		}
+
 	}
 	for _, r := range receipts {
 		if r.Digest == "" || r.ID == "" || r.Decision == "" {
@@ -221,7 +282,7 @@ func (g Graph) Turtle() string {
 			kind = "mishkan:" + n.Kind
 		case "Run", "Verification":
 			kind += ", prov:Activity"
-		case "Evidence", "ArtifactVersion":
+		case "Evidence", "ArtifactVersion", "SkillObservation", "SkillReport":
 			kind += ", prov:Entity"
 		}
 		fmt.Fprintf(&b, "%s a %s ; orch:revision %d", iri(n.ID), kind, g.Revision)

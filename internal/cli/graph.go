@@ -91,6 +91,27 @@ func projectGraph(st store.Store, id, project string, notes []store.Note, matche
 	for _, match := range matches {
 		selected[match.Run] = append(selected[match.Run], match)
 	}
+	current, err := st.CurrentRunMemory(context.Background(), id)
+	if err != nil {
+		return empty, storeError(err)
+	}
+	findings, err := skillFindings(trace, events, current, false)
+	if err != nil {
+		return empty, err
+	}
+	observations := map[string][]graph.SkillObservation{}
+	for _, f := range findings {
+		if f.Instructions == "" || !current[f.Run] {
+			continue
+		}
+		o := graph.SkillObservation{Skill: f.Skill, Status: f.Status, Report: f.ReportedUse, Event: f.ReportEvent}
+		switch f.Status {
+		case "passed", "verified", "failed":
+			o.Receipt = f.Receipt
+			o.Criterion = f.Criterion
+		}
+		observations[f.Run] = append(observations[f.Run], o)
+	}
 	var runs []graph.Run
 	for _, event := range events {
 		if event.Sequence > trace["sequence"].(int64) {
@@ -99,7 +120,7 @@ func projectGraph(st store.Store, id, project string, notes []store.Note, matche
 		if event.Source != "controller" || event.Type != "run.started" {
 			continue
 		}
-		r := graph.Run{ID: event.RunID, Selected: selected[event.RunID]}
+		r := graph.Run{ID: event.RunID, Selected: selected[event.RunID], Observations: observations[event.RunID]}
 		if i, ok := byRun[r.ID]; ok {
 			r.Session = turns[0].RunID
 			if i > 0 {
@@ -107,7 +128,7 @@ func projectGraph(st store.Store, id, project string, notes []store.Note, matche
 			}
 		}
 		r.Revision, _ = event.Payload["base_revision"].(string)
-		if c, ok := event.Payload["context"]; ok {
+		if c, ok := event.Payload["context"]; ok && current[r.ID] {
 			raw, _ := json.Marshal(c)
 			var manifest store.ContextManifest
 			if json.Unmarshal(raw, &manifest) != nil {
@@ -134,6 +155,10 @@ func projectGraph(st store.Store, id, project string, notes []store.Note, matche
 			return empty, graph.ErrGraph
 		}
 		receipts = append(receipts, r)
+	}
+	latest, err := st.CurrentRunMemory(context.Background(), id)
+	if err != nil || !reflect.DeepEqual(latest, current) {
+		return empty, storeError(store.ErrStaleRevision)
 	}
 	return graph.Project(project, trace["mission"].(mission.Mission), trace["tasks"].([]mission.Task), trace["dependencies"].([]mission.Dependency), notes, runs, receipts)
 }

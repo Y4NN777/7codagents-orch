@@ -33,3 +33,9 @@ orch:digest a rdf:Property .
 orch:Session a rdfs:Class .
 orch:inSession rdfs:domain orch:Run ; rdfs:range orch:Session .
 orch:resumes rdfs:domain orch:Run ; rdfs:range orch:Run .
+orch:SkillObservation rdfs:subClassOf prov:Entity .
+orch:SkillReport rdfs:subClassOf prov:Entity .
+orch:observedIn rdfs:domain orch:SkillObservation ; rdfs:range orch:Run .
+orch:forSkill rdfs:domain orch:SkillObservation ; rdfs:range orch:SkillVersion .
+orch:reportedBy rdfs:domain orch:SkillObservation ; rdfs:range orch:SkillReport .
+orch:checkedBy rdfs:domain orch:SkillObservation ; rdfs:range orch:Evidence .
