@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,6 +12,9 @@ import (
 
 func TestRestartRelease(t *testing.T) {
 	setupRestartKey(t)
+	t.Setenv("ORCH_EVAL_FORMAT", "json")
+	t.Setenv("ORCH_EVAL_STOP_AFTER_STAGE", "2")
+	t.Setenv("ORCH_EVAL_LEDGER", filepath.Join(t.TempDir(), "costs"))
 
 	t.Setenv("ORCH_EVAL_CONFIRM", "")
 	if restart("codex", "1", io.Discard) == nil {
@@ -18,7 +23,14 @@ func TestRestartRelease(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "trial")
 	for i := 1; i <= 5; i++ {
 		index := i
-		e := runRestart(root, "claude-code", i, io.Discard, func(s *sessionRecord, dir, text string, prior []byte) ([]byte, error) {
+		var b bytes.Buffer
+		if i == 4 {
+			t.Setenv("ORCH_EVAL_FORMAT", "auto")
+		}
+		e := runRestart(root, "claude-code", i, &b, func(s *sessionRecord, dir, text string, prior []byte) ([]byte, error) {
+			if index == 1 && s.Format != "json" {
+				t.Fatal("forced JSON ignored", s.Format)
+			}
 			if !strings.Contains(text, "NEVER write the literal word REGION") {
 				t.Fatal("ambiguous key placeholder")
 			}
@@ -39,6 +51,10 @@ func TestRestartRelease(t *testing.T) {
 		})
 		if e != nil {
 			t.Fatal(i, e)
+		}
+		var r restartRecord
+		if json.Unmarshal(b.Bytes(), &r) != nil || r.Recovered != (i == 3) || r.Staged != (i == 2) || r.Format != "json" || i >= 4 && r.Estimate == nil {
+			t.Fatal(i, r)
 		}
 	}
 	if runRestart(root, "claude-code", 5, io.Discard, nil) == nil {
