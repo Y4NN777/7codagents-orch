@@ -273,3 +273,49 @@ func TestManagedReconcileRequiresDeadWorker(t *testing.T) {
 		t.Fatal("duplicate or missing terminal event")
 	}
 }
+
+func TestReconcileBeforeRegistration(t *testing.T) {
+	db, path := openTemp(t)
+	ctx := context.Background()
+	readyMission(t, db, "M")
+	spec := store.NativeReservation{Operation: "gated", Model: "model", Assignment: "edit", Limit: 100, Reserve: 60, GatePID: 812, GateIdentity: "boot:7"}
+	_, a, _, err := db.BeginHostRun(ctx, "M", 2, store.HostWorkspace{Root: "/work", Digest: "before", Native: &spec}, nil, "codex", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	db, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	status := store.LivenessAlive
+	check := func(pid int, id string) store.Liveness {
+		if pid != 812 || id != "boot:7" {
+			t.Fatal(pid, id)
+		}
+		return status
+	}
+	for _, force := range []bool{true, false} {
+		status = store.LivenessAlive
+		if _, _, _, err := db.ReconcileAttempt(ctx, "M", 1, at, check, force); !errors.Is(err, store.ErrAttemptAlive) {
+			t.Fatal(err)
+		}
+		status = store.LivenessUnknown
+		if _, _, _, err := db.ReconcileAttempt(ctx, "M", 1, at, check, force); !errors.Is(err, store.ErrAttemptUnverifiable) {
+			t.Fatal(err)
+		}
+	}
+	status = store.LivenessDead
+	_, _, event, err := db.ReconcileAttempt(ctx, "M", 1, at, check, false)
+	if err != nil || event.Payload["dispatch"] != "not_started" {
+		t.Fatal(event, err)
+	}
+	turns, err := db.NativeTurns(ctx, "M")
+	if err != nil || len(turns) != 1 || turns[0].Cost == nil || *turns[0].Cost != 0 {
+		t.Fatal(turns, err)
+	}
+	if err := db.RecordProcess(ctx, "M", a.RunID, 813, "boot:8"); !errors.Is(err, store.ErrAttemptNotActive) {
+		t.Fatal(err)
+	}
+}

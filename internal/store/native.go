@@ -7,6 +7,10 @@ var ErrBudget = errors.New("budget unavailable or exhausted")
 // Amounts are integer billionths of a US dollar. A nil cost holds the
 // reservation until an independently attributed charge is available.
 type NativeReservation struct {
+	// GatePID and GateIdentity identify the controller that holds the only
+	// release pipe. Both must be absent for adapters without an exec gate.
+	GatePID                      int    `json:"-"`
+	GateIdentity                 string `json:"-"`
 	Operation, Assignment, Model string
 	Generation                   int
 	Session                      string `json:"-"`

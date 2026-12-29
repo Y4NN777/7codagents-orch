@@ -240,6 +240,13 @@ func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int6
 			payload["context"] = input.Context
 		}
 		if n := input.Native; n != nil {
+			if n.GatePID != 0 || n.GateIdentity != "" {
+				if n.GatePID <= 0 || strings.TrimSpace(n.GateIdentity) == "" {
+					return store.ErrInvalidRun
+				}
+				payload["exec_gate_pid"] = n.GatePID
+				payload["exec_gate_identity"] = n.GateIdentity
+			}
 			payload["native_operation"] = n.Operation
 			payload["generation"] = n.Generation
 			payload["reserved_nusd"] = n.Reserve
