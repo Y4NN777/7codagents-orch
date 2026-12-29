@@ -52,7 +52,7 @@ Both modes are intended to keep the engineer in control of important decisions a
 
 ## Development status
 
-**Early development — P0.6 native mission comparison.**
+**Early development — [P0 complete](docs/socle.md).** The first managed feature mission passed on Linux with Claude Code and Codex.
 
 Currently implemented:
 

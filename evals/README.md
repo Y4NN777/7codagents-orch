@@ -11,6 +11,11 @@ go run ./evals/native --summary < evals/results/codex.jsonl
 ORCH_VERIFY_ISOLATION=1 go test ./evals/native
 ```
 
+Each trial needs a positive duration in milliseconds. Successful trials
+require a digest with the prefix `sha256:` and 64 lowercase hexadecimal
+digits. Failed trials may omit the digest if no file was produced. Invalid
+records stop the comparison before any summary is written.
+
 ## Running a new experiment
 
 Each live invocation can spend money. Obtain fresh permission and a budget.

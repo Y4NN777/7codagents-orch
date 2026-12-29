@@ -1,8 +1,32 @@
 # Foundation (socle): scope and decisions
 
-Revision 0.5. Aligned with design v0.6 and the P0.4 integration-hardening
-artifact. This file records decisions and implementation evidence, not claims
-of completed product behavior.
+## P0 closed · 2026-12-29
+
+The [first managed feature mission](ARCHITECTURE.md#first-implementation-slice)
+passed on Linux. The controller ran a scoped assignment, checked the artifact
+independently and required approval of the current receipt. Recovery after
+controller loss required reconciliation and an explicit new attempt.
+
+| Milestone | Observed result |
+| --- | --- |
+| P0.1–P0.3 | CLI, SQLite journal, task graph validation, disposable Git workspaces, supervision and crash reconciliation passed the local checks. |
+| P0.4 | [Claude Code](verification/P0.4-claude-live.md) and [Codex](verification/P0.4-codex-live.md) each completed an authorized launch and resume pair. |
+| P0.5 | [Mission policies](../policies/README.md) gate profiled launches and review. [Local checks](verification/P0.5-local.md) and [isolated native checks](verification/P0.5-native.md) bind approval to a tested artifact and revision. |
+| P0.6 | The [offline mixed mission](verification/P0.6-mixed.md) and [native trials](verification/P0.6-native.md) exercised delegation followed by a direct file digest. All eight matched edits passed, including four managed missions with scripted approval. |
+| P0.6.1 | The [offline comparison](../evals/README.md) rejects absent or nonpositive durations and malformed SHA-256 evidence. Both published series still reproduce the original results. |
+
+### Limits of the evidence
+
+Native runs require explicit opt-in. The worker boundary restricts writes
+but leaves the host root readable and the network accessible. The isolated
+verifier runs separately. The smoke tests cover a single resume per adapter.
+Transparent recovery of a native conversation after a controller restart,
+verification across new native commits, automatic dependency scheduling and
+general external tool orchestration remain outside this demonstration.
+
+The two matched pairs per host cover one task. Claude reported USD costs.
+Codex costs are estimates and the failed Codex pilot has unknown spend.
+No general cost advantage or hard provider billing limit is established.
 
 ## Scope of the socle
 
@@ -19,25 +43,10 @@ The socle supports the first managed feature mission (increment 1, previously ca
 - SQLite mission store, optimistic state transitions, per-mission event journal and task DAG validation (P0.2);
 - disposable Git workspaces, synchronous Linux process-group supervision, durable attempts, signal cancellation and crash reconciliation (P0.3);
 - tri-state process liveness, fail-closed reconciliation and schema v3 attempt integrity (P0.3 audit);
-- streamed Host port with ordered single-pump event delivery, a shared adapter conformance suite, and Claude Code and Codex CLI adapters that probe, require a verified isolation boundary and deadline, normalize stream-json/JSONL events, stop the process group, and support stub-tested resume (P0.4, deterministic stubs only);
-- payload digest/size policy and bounded/spooled event delivery (P0.4 integration);
-- SQLite schema v4 host attempt/native-session identity, idempotent host observation persistence and fake-host wiring into `mission run` (P0.4 integration);
-- fail-closed bubblewrap-style isolation boundary probing (with bounded launcher diagnostics), explicit stdin/process-identity handling, opt-in `--isolate` local wrapping and explicit non-default gated native mission wiring, plus an opt-in live smoke harness, disposable-VM validation of real `bwrap` filesystem-write confinement, and owner-authorized live smoke attempts that failed before a successful turn (P0.4 integration follow-up);
-- a disposable per-run writable Codex state home copied from a configured source outside the workspace (bounded, symlink-skipping, removed after the run or failed start), a free live-preflight harness with proxy allowlist enforcement and sanitized usage logs, and an opt-in reproducible isolation verification script (P0.4 integration follow-up; VM script pass and host fail-closed observed, no live provider call).
-
-Not implemented or not verified: a general worker sandbox or network
-isolation (local fixture execution remains file coordination, and the
-bubblewrap-style boundary confines filesystem writes and process namespaces in
-a disposable VM but leaves the host root readable, does not isolate the
-network, and remains fail-closed on the host where `bwrap` cannot map uids);
-Codex USD cost, general provider compatibility,
-persistent Codex state or cross-process resume;
-default/automatic wiring of Claude Code or Codex
-into `mission run`; live end-to-end feature missions; dependency-aware task
-dispatch, general approval policy, verification across native commits, ontology,
-evaluations, external agent delegation or direct capabilities. Local fixture
-execution is advisory in effect even when the CLI does not use a separate
-consent flag; it does not establish a completed feature mission.
+- streamed Host port, adapter conformance tests, bounded payloads and event delivery, schema v4 attempt identity and idempotent observations (P0.4);
+- opt-in native hosts, verified workspace write confinement and disposable Codex state (P0.4);
+- versioned policies, pinned checks and receipt approval (P0.5);
+- mixed operations, exclusive fixture sessions and matched native comparisons (P0.6–P0.6.1).
 
 ## Decisions
 
@@ -99,32 +108,20 @@ consent flag; it does not establish a completed feature mission.
 - `.github/workflows/check.yml`: invokes the common `scripts/check.sh` entry point.
 - `docs/ai-usage/`: provenance and unverified risks.
 
-The v0.6 document revision did not establish provider support. P0.3 adds local
-fixture evidence only; neither record covers external provider integration or
-improvement over direct agent execution.
+### P0.6.1 closure checks
 
-## Next step
+The audit of 4dcf4db reproduced two errors. Removing one direct Claude
+duration reduced the reported mean from 9,670.5 to 4,843 ms. Replacing the
+digest with an invalid string still counted the trial as passed. The
+published records themselves were intact.
 
-P0.4 integration hardening is implemented and deterministically tested:
-payload/delivery limits, schema v4 observation persistence, fake-host mission
-wiring, fail-closed isolation/deadline/stdin handling, resume conformance,
-Claude Code and Codex adapters with stub conformance, isolation diagnostics,
-opt-in local `--isolate` wrapping and explicit non-default gated native
-mission wiring. Real `bwrap` filesystem-write confinement was validated in a
-disposable VM, and owner-authorized live smoke attempts were executed there
-but failed before a successful turn (expired Claude login; Codex read-only
-`CODEX_HOME` and account usage limit). Follow-up code adds disposable
-writable per-run Codex state outside the workspace (not retained between
-runs), free live preflight with proxy allowlist enforcement, and an opt-in
-reproducible isolation verification script. A Docker dev container
-(`.devcontainer/`) now provides Go, Git and `bubblewrap` with the required
-capability/profile tradeoff; `check.sh`, `verify-isolation.sh` and free
-`--check` preflight passed there without any provider call or credential. A later
-[Codex live verification](verification/P0.4-codex-live.md) on another host
-passed one launch and one resume with a bounded opt-in in-memory rollout.
-[Claude Code](verification/P0.4-claude-live.md) passed both turns with a disposable writable profile. Keep native execution opt-in.
-The [first P0.5 slice](verification/P0.5-local.md) enforces independent checks and explicit approval for trusted local fixtures.
-The [second P0.5 slice](verification/P0.5-native.md) checks pinned scripts on native working files in a separate read-only filesystem and network namespace.
-The [P0.5 policy engine](../policies/README.md) governs launch, verification and approval for profiled missions.
-[P0.6](verification/P0.6-mixed.md) exercises an offline mixed mission and a direct local reference. [Native trials](verification/P0.6-native.md) compare direct and managed Claude Code and Codex edits on the same initial revision. Retain the full capability vision
-and claim only observed guarantees.
+On 8a4a343, `ORCH_VERIFY_ISOLATION=1 go test -race ./evals/native -count=1`
+and `go build ./...` passed. Seven malformed cases that previously emitted
+summaries now return errors without partial output. A failed trial can lack
+an artifact and still contributes its time and known charge. Unknown charges
+remain unknown. The digest check validates the recorded format. The original
+temporary workspaces are no longer available for rehashing.
+
+Earlier VM and container records describe those environments at the time of
+each experiment. The successful live runs linked above used separate
+authorized local profiles. The closure checks use existing records offline.
