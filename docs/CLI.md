@@ -1345,5 +1345,57 @@ one call or ID.1, ID.2 and so on for multiple calls. An unresolved
 operation consumes its slot. The grant allowance is independent of
 the parent native budget. A changed grant or script invalidates the
 running service. The [SDK test](../cmd/orch-mcp/stdio_test.go) exercises
-a real stdio restart and an isolated relay. Live agent registration and
-Agent Zero operations still need separate qualification.
+a real stdio restart and an isolated relay. Live coding-agent registration still needs separate qualification.
+
+## Agent Zero browser capture
+
+This optional provider uses the local Go SDK in a sibling checkout named
+`7orchbridge` at `bccbd0a`. The default build stays independent of that
+checkout. The native fixture needs a dedicated offline instance with plugin
+0.3.0, the tokenizer cache, Docker CLI, Chromium and Bubblewrap. See
+the bridge's `docs/verification/browser.md`. Use an idle fixture only.
+These tests create a blank context and a local screenshot. They withdraw
+the grant on exit and preserve the native evidence.
+
+From the orchestrator root, with the bridge built and running locally:
+
+```bash
+export ORCHBRIDGE_BIN="$(realpath ../7orchbridge/bin/7orchbridge)"
+image=$(jq -r .image ../7orchbridge/assets/configs/release.json)
+export ORCHBRIDGE_TEST_GENERATION=$("$ORCHBRIDGE_BIN" inspect qualification "$image" | jq -er 'select(.running) | .generation')
+mkdir -p var/bin
+export ORCH_MCP_BINARY="$PWD/var/bin/orch-mcp-agentzero"
+(cd providers/agentzero && go test -race -count=1 -v ./...)
+cmd/orch-mcp/with-bridge.sh
+```
+
+The build helper uses a temporary module file. Without the two
+`ORCHBRIDGE_*` test variables it builds and runs the regular local checks
+without a live capture. Setting `ORCHBRIDGE_SOURCE` overrides the sibling
+location for the helper. The provider module itself expects the sibling.
+
+For a controller-owned session use a private JSON file as `--provider`
+and supply `--listen` as described above. The descriptor must start with
+`{` and have the fields `version` (1), `socket`, `generation` and `instance`.
+Use the socket from the bridge's `serve-session` command. Open the session
+under operator control before starting MCP. The provider only observes
+existing sessions. Keep the descriptor and bridge socket out of worker
+mounts.
+
+The grant must match the bridge's agent, assignment, mission, revision,
+grant ID and validity window. The provider fingerprint is `sha256:` plus
+the lowercase SHA-256 hex digest of
+`7orchbridge/browser.capture/v1/INSTANCE/GENERATION` with both identifiers
+substituted and no newline. Allow the controller to invoke
+`browser.capture@FINGERPRINT` in the mission policy. The single-call
+grant and bridge scope must bind the same exact input, for example
+`{"label":"Local-1"}`. The MCP tool `browser_capture` takes that JSON as
+its string argument `input`. Its only supported content is a label with
+1–64 ASCII letters, digits, underscores or hyphens. It cannot visit a
+worker-supplied URL.
+
+The SDK delivers the JPEG to the trusted controller. The adapter checks
+the label marker and digest and creates `WORKSPACE_ROOT/OPERATION/capture.jpg`.
+The directory must be new. Only the artifact digest is returned as the
+MCP output value. The dispatch receipt verifies this operation only.
+Mission completion still requires evidence for the remaining criteria.

@@ -33,7 +33,7 @@ with distinct SQLite files and the same session name on both sides.
 The [MCP service](CLI.md#scoped-mcp-tools) binds discovery and calls to
 the mission policy and a finite grant. The SDK client exercises an isolated
 stdio relay. Managed tests use bound SQLite attempts for both host types.
-Live client registration and native Agent Zero execution remain open.
+Live coding-agent registration and model-backed delegation remain open.
 
 ### Agent Zero discovery boundary
 
@@ -52,12 +52,20 @@ a restart. A different agent, duplicate creation and revoked access were
 refused. Offline creation required the verified cl100k vocabulary cache.
 The private Unix socket SDK test used a separate bridge process and a
 fixed administrator-selected assignment. It exercised no model, browser
-or orchestrator provider. The native operation catalogue is still empty.
+or orchestrator provider. This release advertised no operations.
 
 Keep Docker administration and native credentials outside worker scope.
-The orchestrator still needs a scoped SDK adapter, a delegated session
-(mode A), direct native invocation (mode B), cancellation and independent
-artifact checks. The reference MCP tools cannot establish those properties.
+The [optional adapter](CLI.md#agent-zero-browser-capture) at `4acdb4a`
+used the local SDK at `bccbd0a` and plugin 0.3.0. A real Agent Zero
+browser captured an offline page. The orchestrator checked the JPEG
+marker and digest, then recorded a verified SQLite dispatch. At
+`b72f586` an isolated MCP client exercised that path in 30.37 seconds,
+with a 12,200-byte artifact, changed input denial and replay denial.
+The client was a test process using an assignment labelled claude-code.
+Neither Claude Code nor Codex was launched. The runtime could not
+reach external services and logged blocked embedding resource downloads.
+Model-backed delegation, arbitrary external navigation, cancellation,
+registration with live hosts and a combined A+B mission remain open.
 
 ## Where the design holds
 
@@ -87,7 +95,7 @@ artifact checks. The reference MCP tools cannot establish those properties.
 | Worker isolation | [Native host isolation](../internal/host/isolation) confines writes. The host root can remain readable and the network available. | File mode 0600 cannot isolate a worker with the same UID. Exclude key and checkpoint paths from its mounts or use a separate identity before allowing untrusted workers. |
 | Cost learning | [CLI context](../internal/cli/context.go) consumes reviewed history. The restart harness records observations. | Automatic recording is scoped to an experiment. Report estimates separately and compare initial turns with initial turns and resumes with resumes. |
 | Workflow composition | [Workflow steps](../internal/workflow/workflow.go), [batch tasks](../internal/coordination) and mission gates have distinct execution paths. | The v1 step format covers a bounded pipeline. ADR-004 remains open for the general workflow representation. |
-| External provider | [Reference process](../providers/reference.sh) implements deterministic delegation and direct hashing. | Connect the [7orchbridge](https://github.com/Y4NN777/7orchbridge) SDK under ADR-015. Qualify both authenticated modes, shared policy, provenance and cancellation before advertising support. |
+| External provider | [Reference process](../providers/reference.sh) implements deterministic delegation and direct hashing. | The local [bridge adapter](CLI.md#agent-zero-browser-capture) now covers one direct capture. Qualify delegation, mixed execution and cancellation before advertising broader support. |
 
 ## Requirement map
 
