@@ -125,3 +125,17 @@ temporary workspaces are no longer available for rehashing.
 Earlier VM and container records describe those environments at the time of
 each experiment. The successful live runs linked above used separate
 authorized local profiles. The closure checks use existing records offline.
+
+## After P0
+
+The [P1–P7 delivery plan](goals/2026-12-29-p1-p7.md) maps post-P0 labels
+to the SRS. P1 added [local skills](../skills/README.md) and offline
+discovery checks for two native CLIs. Remote catalogue acquisition, bulk
+editing, profile migration and authenticated model use remain unverified.
+
+P2 adds a [bounded batch host](CLI.md#coordinated-local-assignments) for
+trusted, deterministic Bash tasks. Only declared prerequisite outputs
+cross the read-only assignment boundary. The controller owns the results
+directory, records assignment events and requires independent verification.
+The first scope excludes arbitrary source patch merging, multi-provider
+dispatch, remote merge queues, deployment and automatic rollback.
