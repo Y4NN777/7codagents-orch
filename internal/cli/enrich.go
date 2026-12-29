@@ -6,12 +6,14 @@ import (
 )
 
 type enrichment struct {
+	summary                              bool
 	history, workload, basis             string
 	profiles, skills, root, pkg, project string
 	tokens                               contextpack.TokenBudget
 }
 
 func (x *enrichment) flags(fs *flag.FlagSet, p string) {
+	fs.BoolVar(&x.summary, p+"session-summary", false, "summarize matching notes from earlier managed turns")
 	fs.StringVar(&x.history, p+"history", "", "audited observations JSONL")
 	fs.StringVar(&x.workload, p+"workload", "", "comparable workload name")
 	fs.StringVar(&x.basis, p+"cost-basis", "", "reported, estimated, billed-claude-code or billed-codex")

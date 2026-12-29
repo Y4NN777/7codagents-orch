@@ -694,6 +694,22 @@ The transaction opening the attempt checks the selected notes, access and
 source revisions again. Its `run.started` context manifest stores metadata
 and digests without copying note bodies or the search query.
 
+For a managed native resume, add `--session-summary` to a formatted
+preview and `--context-session-summary` to the corresponding
+`mission run --resume-from` with its reviewed digest. The compiler
+automatically derives a mandatory input from matching notes used in
+earlier managed turns in this mission and retrieval scope. An independent
+attempt cannot contribute. No matching turn or insufficient budget blocks
+the preview. A new session cannot launch with this input.
+
+The compiler omits an optional full note when the excerpt already covers
+its exact digest. Use `--require-note` and `--context-require-note` to
+retain the whole note as well. The summary includes counts for runs with
+matching direct sources, not every subsequent resume. Review all excerpts
+as untrusted data. Only the input digest enters the manifest. SQLite checks
+the original managed note lineage again at resume admission. This mode
+does not summarize private host transcripts or erase earlier host state.
+
 Omitting `--format` keeps the original JSON context behavior above. With
 `auto`, `markdown`, `json` or `toon`, the limit applies to the exact UTF-8
 message before host framing, excluding CLI metadata. Default 16384 bytes,

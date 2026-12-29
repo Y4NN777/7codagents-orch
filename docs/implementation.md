@@ -196,7 +196,7 @@ still requires operator review.
 | ID | Implemented scope and evidence | Remaining acceptance or limit |
 | --- | --- | --- |
 | FR21 | [Typed profiles](../internal/policy/policy.go) and workload-specific format selection | Model fallback and role configuration. |
-| FR22 | [Scoped notes and session search](CLI.md#scoped-mission-memory), on-demand extractive summaries and revocation across resume, graph, feedback and economic samples | Automatic insertion into long sessions and permitted transcript search. |
+| FR22 | [Scoped notes and session search](CLI.md#scoped-mission-memory), on-demand extractive summaries and revocation across resume, graph, feedback and economic samples | [Managed resumes](CLI.md#adaptive-context) can insert summaries of prior selected notes. Raw transcript search remains outside this path. |
 | FR23 | [Recurring workflows and timer ticks](CLI.md#recurring-local-workflows), allowances and mTLS delivery | Separate physical hosts and automated invoice ingestion. |
 | FR24 | [CLI workflow status](../internal/cli/workflow.go), history and interruption | Interactive redirection and authorized remote controls. |
 | FR25 | [Local execution](../internal/execution) | Container and SSH backend conformance. A development container is a separate concern. |

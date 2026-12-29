@@ -38,7 +38,7 @@ func (s resumeStub) Resume(r host.ResumeSpec) (host.RunHandle, <-chan host.Event
 		return host.RunHandle{}, nil, host.ErrInvalidSpec
 	}
 	*s.resumed++
-	return s.Start(host.LaunchSpec{RegisterProcess: r.RegisterProcess, MissionID: r.MissionID, RunID: r.RunID, Attempt: r.Attempt, Workspace: r.Workspace})
+	return s.Start(host.LaunchSpec{Prompt: r.Prompt, RegisterProcess: r.RegisterProcess, MissionID: r.MissionID, RunID: r.RunID, Attempt: r.Attempt, Workspace: r.Workspace})
 }
 
 func TestDurableNativeCLI(t *testing.T) {

@@ -39,6 +39,9 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 				err:  fmt.Errorf("%w: %s → Running", store.ErrInvalidTransition, current.State),
 			}
 		}
+		if compiled.extra.summary && (durable.dir == "" || durable.from == "") {
+			return nil, blockedTurn()
+		}
 		var manifest *store.ContextManifest
 		if compiled.extra.history == "sqlite:start" || compiled.extra.history == "sqlite:resume" {
 			x := compiled.extra

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -104,8 +105,27 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 			return empty, &codedError{code: ExitBlocked, kind: "context_history", err: contextpack.ErrHistory}
 		}
 	}
+	// Summary text derives only from already disclosed managed turns.
+	// The admission transaction rechecks their entire source lineage.
+	var summary store.SessionSummary
+	if x.summary {
+		summary, err = st.SummarizeNative(ctx, o.Scope, query, id)
+		if err != nil {
+			return empty, storeError(err)
+		}
+		if summary.Runs == 0 {
+			return empty, &codedError{code: ExitBlocked, kind: "context_source", err: contextpack.ErrRequired}
+		}
+	}
 	load := func() ([]contextpack.Input, error) {
 		inputs, e := x.load(task)
+		if e == nil && x.summary {
+			b, err := json.Marshal(summary)
+			if err != nil {
+				return nil, err
+			}
+			inputs = append(inputs, contextpack.Input{ID: "session-summary", Body: string(b)})
+		}
 		if e != nil || x.project == "" {
 			return inputs, e
 		}
@@ -122,7 +142,17 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 	if err != nil {
 		return empty, &codedError{code: ExitBlocked, kind: "context_input", err: contextpack.ErrRequired}
 	}
-	result, err := a.contextCache.Compile(m, notes, o)
+	selection := notes
+	if x.summary {
+		// A required note always retains its full text. Only suppress exact
+		// versions already represented by excerpts, never fresh corrections.
+		covered := map[string]bool{}
+		for _, excerpt := range summary.Excerpts {
+			covered[excerpt.Digest] = true
+		}
+		selection = slices.DeleteFunc(slices.Clone(notes), func(n store.Note) bool { return covered[n.Digest] && !slices.Contains(o.Require, n.ID) })
+	}
+	result, err := a.contextCache.Compile(m, selection, o)
 	switch {
 	case errors.Is(err, contextpack.ErrBudget):
 		return empty, &codedError{code: ExitBlocked, kind: "context_budget", err: err}
@@ -144,6 +174,12 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 	if o.History != nil {
 		history, e := x.readHistory(ctx, st)
 		if e != nil || !reflect.DeepEqual(history, o.History) {
+			return empty, storeError(store.ErrStaleRevision)
+		}
+	}
+	if x.summary {
+		again, e := st.SummarizeNative(ctx, o.Scope, query, id)
+		if e != nil || !reflect.DeepEqual(again, summary) {
 			return empty, storeError(store.ErrStaleRevision)
 		}
 	}
