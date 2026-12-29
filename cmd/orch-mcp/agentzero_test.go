@@ -21,7 +21,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func TestNativeMCP(t *testing.T) {
+func TestNativeMCP(t *testing.T)       { nativeMCP(t, false) }
+func TestNativeMCPCancel(t *testing.T) { nativeMCP(t, true) }
+func nativeMCP(t *testing.T, interrupt bool) {
 	bin, gen, serverBin := os.Getenv("ORCHBRIDGE_BIN"), os.Getenv("ORCHBRIDGE_TEST_GENERATION"), os.Getenv("ORCH_MCP_BINARY")
 	if bin == "" || gen == "" || serverBin == "" {
 		t.Skip("requires offline Agent Zero, MCP and Bubblewrap")
@@ -62,7 +64,12 @@ func TestNativeMCP(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = bridgeClient.Open(ctx); e != nil {
+	session, e := bridgeClient.Open(ctx)
+	if e == bridge.ErrUnknown {
+		t.Log("bind response unknown, observing the original session once")
+		session, e = bridgeClient.Observe(ctx)
+	}
+	if e != nil {
 		t.Fatal(e)
 	}
 	fp := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("7orchbridge/browser.capture/v1/qualification/"+gen)))
@@ -138,6 +145,58 @@ func TestNativeMCP(t *testing.T) {
 	}
 	if call("wrong") != "" {
 		t.Fatal("changed input")
+	}
+	if interrupt {
+		live, disconnect := context.WithCancel(ctx)
+		defer disconnect()
+		returned := make(chan error, 1)
+		go func() {
+			_, err := cs.CallTool(live, &mcp.CallToolParams{Name: "browser_capture", Arguments: map[string]any{"input": input}})
+			returned <- err
+		}()
+		wait := func(want string) {
+			t.Helper()
+			var state string
+			for range 180 {
+				page, err := bridgeClient.Events(ctx, session.ID, 0, 10)
+				if err != nil {
+					t.Fatal("events", err)
+				}
+				if n := len(page.Events); n > 0 {
+					event := page.Events[n-1]
+					if event.Operation != id {
+						t.Fatal("wrong operation")
+					}
+					state = event.State
+					if state == want {
+						return
+					}
+					if state != "dispatching" && state != "cancel_requested" {
+						break
+					}
+				}
+				time.Sleep(250 * time.Millisecond)
+			}
+			t.Fatal("expected", want, "got", state)
+		}
+		wait("dispatching")
+		disconnect()
+		if err := <-returned; err == nil {
+			t.Fatal("MCP returned success after interruption")
+		}
+		wait("cancelled")
+		if _, err := os.Stat(filepath.Join(root, id, "capture.jpg")); !os.IsNotExist(err) {
+			t.Fatal("unexpected artifact", err)
+		}
+		d, err := db.Dispatch(ctx, id)
+		if err != nil || d.State == "verified" || d.Budget == nil || d.Budget.Remaining != 0 {
+			t.Fatal("unconfirmed settlement", d.State, err)
+		}
+		if call(input) != "" {
+			t.Fatal("cancelled request replayed")
+		}
+		t.Log("MCP cancellation acknowledged by native runtime, reservation retained", d.State)
+		return
 	}
 	result := call(input)
 	data, e := os.ReadFile(filepath.Join(root, id, "capture.jpg"))
