@@ -834,6 +834,34 @@ does not retry a launch, clear a pending protected checkpoint or grant
 permission to continue. A terminal provider receipt still needs independent
 validation.
 
+#### Recovering a staged terminal result
+
+After an interrupted managed turn, check for a staged result **before**
+declaring the attempt lost. Use the original database, private checkpoint
+directory, workspace and restart key. For example, for attempt 1 run
+
+```bash
+orch --json mission reconcile --id M --attempt 1 --checkpoint-dir "$private/state"
+orch --json mission attempts --id M
+orch --json mission budget --id M
+```
+
+This recovery path rejects `--force`. It requires the most recent turn,
+its authenticated staged success, the original operation and session,
+one matching adapter result and the unchanged workspace digest. An open
+attempt also requires confirmed process death. A pending reservation
+without a staged success cannot satisfy these conditions.
+
+If SQLite still has an open attempt, the command records its terminal
+event and cost once. If the SQLite transaction already committed, the
+command checks the existing artifact and charge and finalizes only the
+checkpoint. The result field `finished_attempt` distinguishes the first
+case from the second. The mission remains in Verifying for independent
+checks. The command never launches or resumes an agent. A second recovery
+of the same finalized checkpoint is refused. An ordinary lost-attempt
+reconciliation is a separate decision and prevents later settlement
+as a successful turn.
+
 The budget unit is one billionth of a US dollar. Managed launches and
 resumes pass the requested model to the native CLI. Claude Code also
 receives the turn reservation as `--max-budget-usd`. Codex uses local

@@ -34,9 +34,12 @@ controller death and releases the reservation. In the second it refuses
 the live worker, records loss after confirmed exit and retains the
 unpriced reservation. The [launch gate test](../internal/host/isolation/gate_test.go)
 kills the process that owns the release pipe while the launcher waits.
-The target command never writes its marker. Live provider behavior,
-machine failures and recovery of pending checkpoints after an interrupted
-launch need separate verification.
+The target command never writes its marker. The [staged recovery test](../internal/cli/recover_stage_test.go)
+exits a controller process on both sides of SQLite settlement, after
+writing the protected checkpoint. Both simulated profiles recover exactly
+one terminal event and one cost. The CLI refuses changed workspaces and
+duplicate recovery. Live providers, machine failures and operations
+without terminal evidence need separate qualification.
 
 [Result delivery](CLI.md#result-delivery) now transfers terminal workflow
 summaries over mutual TLS to a SQLite inbox. The [loopback check](../tests/delivery-smoke.sh)
