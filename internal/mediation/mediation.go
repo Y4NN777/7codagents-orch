@@ -77,7 +77,7 @@ func (s *Service) valid(ctx context.Context) bool {
 		return false
 	}
 	t := turns[len(turns)-1]
-	return t.RunID == g.Run && t.Assignment == g.Assignment && t.Host == g.Host && t.Outcome == ""
+	return t.Session != "" && t.RunID == g.Run && t.Assignment == g.Assignment && t.Host == g.Host && t.Outcome == ""
 }
 
 func Open(ctx context.Context, db store.Store, g Grant, a provider.Adapter, current func() bool) (*Service, error) {
