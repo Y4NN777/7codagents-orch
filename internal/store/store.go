@@ -11,9 +11,16 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/policy"
 )
 
+// Lease identifies a single remote execution under an authenticated channel.
+type Lease struct{ Session, Contract, Peer, Channel, Attempt string }
+
 // Store is the controller's durable state port. A transition and its event
 // are committed atomically, with an optimistic revision check.
 type Store interface {
+	ScheduleRemote(context.Context, string, string, int64, int64, int, int64, int64) ([]Dispatch, error)
+	Claim(context.Context, Lease, int64) error
+	Renew(context.Context, Lease, int64) error
+	ReportLease(context.Context, Lease, []byte) error
 	Receive(context.Context, string, string, []byte) (bool, error)
 	Inbox(context.Context, string, string) ([]byte, error)
 	PublishDispatch(context.Context, string, string, bool, []byte) error
@@ -100,12 +107,14 @@ type Note struct {
 
 // Dispatch is a durable single-use reservation, including uncertain outcomes.
 type Dispatch struct {
-	Budget   *DispatchBudget `json:"budget,omitempty"`
-	Due      int64           `json:"due_unix,omitempty"`
-	Session  string          `json:"session"`
-	Contract string          `json:"contract_digest"`
-	State    string          `json:"state"`
-	Updated  string          `json:"updated"`
+	Remote     bool            `json:"remote,omitempty"`
+	LeaseUntil int64           `json:"lease_until,omitempty"`
+	Budget     *DispatchBudget `json:"budget,omitempty"`
+	Due        int64           `json:"due_unix,omitempty"`
+	Session    string          `json:"session"`
+	Contract   string          `json:"contract_digest"`
+	State      string          `json:"state"`
+	Updated    string          `json:"updated"`
 }
 
 type ContextSource struct {

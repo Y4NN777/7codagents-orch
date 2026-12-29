@@ -18,24 +18,28 @@ func (s *DB) Reserve(ctx context.Context, id, contract string) error {
 	}
 	return inTx(ctx, s.db, func(tx *sql.Tx) error {
 		if err := changed(tx.ExecContext(ctx, `INSERT INTO dispatches(session,contract,state,updated) VALUES(?,?,'reserved',?) ON CONFLICT(session) DO UPDATE SET state='reserved',updated=excluded.updated
- WHERE state='scheduled' AND dispatches.contract=excluded.contract AND due<=?`, id, contract, formatTime(time.Now()), time.Now().Unix())); err != nil {
+ WHERE state='scheduled' AND remote=0 AND dispatches.contract=excluded.contract AND due<=?`, id, contract, formatTime(time.Now()), time.Now().Unix())); err != nil {
 			return err
 		}
-		// Include the new claim in the count. Roll the state transition back on
-		// exhaustion. Division avoids overflow at the maximum integer ceiling.
-		var exceeded bool
-		err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+		return checkAllowance(ctx, tx, id)
+	})
+}
+
+func checkAllowance(ctx context.Context, tx *sql.Tx, id string) error {
+	// Include the new claim in the count. Roll the state transition back on
+	// exhaustion. Division avoids overflow at the maximum integer ceiling.
+	var exceeded bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM dispatch_budgets b JOIN dispatches d ON d.series=b.series
  WHERE d.session=? AND (SELECT count(*) FROM dispatches x WHERE x.series=b.series AND x.state NOT IN ('scheduled','cancelled'))>b.ceiling/b.reserve
  )`, id).Scan(&exceeded)
-		if err != nil {
-			return err
-		}
-		if exceeded {
-			return store.ErrBudget
-		}
-		return nil
-	})
+	if err != nil {
+		return err
+	}
+	if exceeded {
+		return store.ErrBudget
+	}
+	return nil
 }
 func (s *DB) FinishDispatch(ctx context.Context, id, contract string, pass bool) error {
 	state := "unverified"
@@ -45,7 +49,7 @@ func (s *DB) FinishDispatch(ctx context.Context, id, contract string, pass bool)
 	return changed(s.db.ExecContext(ctx, `UPDATE dispatches SET state=?,updated=? WHERE session=? AND contract=? AND state='reserved'`, state, formatTime(time.Now()), id, contract))
 }
 
-const dispatchQuery = `SELECT session,contract,state,updated,due,coalesce(d.series,''),coalesce(ceiling,0),coalesce(reserve,0),
+const dispatchQuery = `SELECT session,contract,state,updated,due,remote,coalesce((SELECT expires FROM dispatch_leases l WHERE l.session=d.session),0),coalesce(d.series,''),coalesce(ceiling,0),coalesce(reserve,0),
  CASE WHEN d.series IS NULL THEN 0 ELSE (SELECT count(*) FROM dispatches x WHERE x.series=d.series AND x.state NOT IN ('scheduled','cancelled')) END
  FROM dispatches d LEFT JOIN dispatch_budgets b ON b.series=d.series`
 
@@ -53,7 +57,10 @@ func scanDispatch(row interface{ Scan(...any) error }) (store.Dispatch, error) {
 	var d store.Dispatch
 	var b store.DispatchBudget
 	var n int64
-	err := row.Scan(&d.Session, &d.Contract, &d.State, &d.Updated, &d.Due, &b.Series, &b.Ceiling, &b.Reserve, &n)
+	err := row.Scan(&d.Session, &d.Contract, &d.State, &d.Updated, &d.Due, &d.Remote, &d.LeaseUntil, &b.Series, &b.Ceiling, &b.Reserve, &n)
+	if d.State == "leased" && d.LeaseUntil <= time.Now().Unix() {
+		d.State = "unknown"
+	}
 	if err == nil && b.Series != "" {
 		b.Held = n * b.Reserve
 		b.Remaining = b.Ceiling - b.Held
@@ -80,7 +87,7 @@ func (s *DB) Schedule(ctx context.Context, id, contract string, due int64) error
 // Only a pending timer can be definitively cancelled by a database write.
 func (s *DB) CancelDispatch(ctx context.Context, id string) error {
 	return changed(s.db.ExecContext(ctx, `UPDATE dispatches SET state=CASE state WHEN 'scheduled' THEN 'cancelled' ELSE 'stop_requested' END,updated=?
- WHERE session=? AND state IN ('scheduled','reserved')`, formatTime(time.Now()), id))
+ WHERE session=? AND state IN ('scheduled','reserved','leased')`, formatTime(time.Now()), id))
 }
 
 // DispatchHistory shows the latest state per session, never the input data.
@@ -110,17 +117,17 @@ func (s *DB) ScheduleSeries(ctx context.Context, id, contract string, first, int
 	if count < 2 {
 		return nil, store.ErrInvalidRun
 	}
-	return s.schedule(ctx, id, contract, first, interval, count, 0, 0)
+	return s.schedule(ctx, id, contract, first, interval, count, 0, 0, false)
 }
 
 func (s *DB) ScheduleBudget(ctx context.Context, id, contract string, first, interval int64, count int, ceiling, reserve int64) ([]store.Dispatch, error) {
 	if ceiling <= 0 || reserve <= 0 || reserve > ceiling {
 		return nil, store.ErrBudget
 	}
-	return s.schedule(ctx, id, contract, first, interval, count, ceiling, reserve)
+	return s.schedule(ctx, id, contract, first, interval, count, ceiling, reserve, false)
 }
 
-func (s *DB) schedule(ctx context.Context, id, contract string, first, interval int64, count int, ceiling, reserve int64) ([]store.Dispatch, error) {
+func (s *DB) schedule(ctx context.Context, id, contract string, first, interval int64, count int, ceiling, reserve int64, remote bool) ([]store.Dispatch, error) {
 	const lastSecond int64 = 253402300799
 	if !mission.ValidID(id) || contract == "" || count < 1 || count > 1000 || first < 1 || first > lastSecond || count == 1 && interval != 0 || count > 1 && (interval < 1 || interval > (lastSecond-first)/int64(count-1)) {
 		return nil, store.ErrInvalidRun
@@ -144,10 +151,10 @@ func (s *DB) schedule(ctx context.Context, id, contract string, first, interval 
 				return store.ErrInvalidRun
 			}
 			due := first + int64(i)*interval
-			if e := changed(tx.ExecContext(ctx, `INSERT INTO dispatches(session,contract,state,updated,due,series) VALUES(?,?,'scheduled',?,?,?) ON CONFLICT DO NOTHING`, name, contract, updated, due, series)); e != nil {
+			if e := changed(tx.ExecContext(ctx, `INSERT INTO dispatches(session,contract,state,updated,due,series,remote) VALUES(?,?,'scheduled',?,?,?,?) ON CONFLICT DO NOTHING`, name, contract, updated, due, series, remote)); e != nil {
 				return e
 			}
-			d := store.Dispatch{Session: name, Contract: contract, State: "scheduled", Updated: updated, Due: due}
+			d := store.Dispatch{Session: name, Contract: contract, State: "scheduled", Updated: updated, Due: due, Remote: remote}
 			if reserve > 0 {
 				d.Budget = &store.DispatchBudget{Series: id, Ceiling: ceiling, Reserve: reserve, Remaining: ceiling}
 			}
@@ -175,7 +182,7 @@ func (s *DB) PublishDispatch(ctx context.Context, id, contract string, pass bool
 }
 func (s *DB) DispatchReport(ctx context.Context, id string) ([]byte, error) {
 	var data []byte
-	e := s.db.QueryRowContext(ctx, `SELECT report FROM dispatches WHERE session=? AND report IS NOT NULL AND state IN ('verified','unverified')`, id).Scan(&data)
+	e := s.db.QueryRowContext(ctx, `SELECT report FROM dispatches WHERE session=? AND report IS NOT NULL AND state IN ('verified','unverified','reported')`, id).Scan(&data)
 	if errors.Is(e, sql.ErrNoRows) {
 		return nil, store.ErrNotFound
 	}
