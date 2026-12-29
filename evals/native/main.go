@@ -1,0 +1,219 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/Y4NN777/7codagents-orch/internal/cli"
+	"github.com/Y4NN777/7codagents-orch/internal/host"
+	"github.com/Y4NN777/7codagents-orch/internal/host/claude"
+	"github.com/Y4NN777/7codagents-orch/internal/mission"
+	"github.com/Y4NN777/7codagents-orch/internal/mixed"
+	"github.com/Y4NN777/7codagents-orch/internal/policy"
+	"github.com/Y4NN777/7codagents-orch/internal/verification"
+	"github.com/Y4NN777/7codagents-orch/internal/workspace"
+)
+
+const limit = 90 * time.Second
+
+type usage struct {
+	Input   *int64 `json:"input_tokens"`
+	Output  *int64 `json:"output_tokens"`
+	Cached  *int64 `json:"cached_input_tokens,omitempty"`
+	Read    *int64 `json:"cache_read_input_tokens,omitempty"`
+	Created *int64 `json:"cache_creation_input_tokens,omitempty"`
+}
+type trial struct {
+	Provider, Arm, Revision, Decision, Digest string
+	Status                                    string
+	Milliseconds                              int64
+	Tokens                                    usage
+	ReportedUSD                               *float64
+	EstimatedUSD                              *float64
+	Results                                   int
+}
+
+func (t *trial) observe(payload map[string]any) {
+	t.Results++
+	if t.Results != 1 {
+		t.ReportedUSD = nil
+		t.EstimatedUSD = nil
+		t.Tokens = usage{}
+		return
+	}
+	data, _ := json.Marshal(payload)
+	var r struct {
+		Usage usage
+		Cost  *float64 `json:"total_cost_usd"`
+	}
+	if json.Unmarshal(data, &r) != nil {
+		return
+	}
+	t.ReportedUSD, t.Tokens = r.Cost, r.Usage
+	u := r.Usage
+	if t.Provider == "codex" && u.Input != nil && u.Cached != nil && u.Output != nil {
+		t.EstimatedUSD = estimate(*u.Input, *u.Cached, *u.Output)
+	}
+}
+func (t *trial) direct(h host.Host, src, dst string, g mission.Goal) error {
+	ws, err := workspace.Materialize(src, dst)
+	if err != nil {
+		return err
+	}
+	t.Revision = ws.Revision
+	base, err := workspace.ArtifactDigest(dst)
+	if err != nil {
+		return err
+	}
+	handle, events, err := h.Start(host.LaunchSpec{MissionID: "M", AssignmentID: "child", RunID: "M-run-1", Attempt: 1, Workspace: dst, Prompt: prompt, Deadline: time.Now().Add(limit)})
+	if err != nil {
+		return err
+	}
+	ok := false
+	for e := range events {
+		switch e.Type {
+		case "run.result":
+			t.observe(e.Payload)
+		case host.EventRunTerminated:
+			ok = e.Payload["outcome"] == "exited" && e.Payload["result"] == "success"
+		}
+	}
+	if err := h.Stop(handle); err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("direct host failed")
+	}
+	t.Digest, err = mixed.Digest(dst, "greet.sh")
+	if err != nil {
+		return err
+	}
+	report, err := verification.Native(workspace.Artifact{Revision: t.Revision, Digest: base}).Run(context.Background(), dst, g)
+	t.Decision = report.Decision
+	return err
+}
+func (t *trial) managed(app *cli.App, root, src, dst string, g mission.Goal) error {
+	app.DBPath = filepath.Join(root, "state.db")
+	call := func(args ...string) (map[string]any, error) {
+		var out bytes.Buffer
+		app.Stdout = &out
+		code := app.Run(append([]string{"--json", "mission"}, args...))
+		var env cli.Envelope
+		if err := json.Unmarshal(out.Bytes(), &env); err != nil {
+			return nil, err
+		}
+		m, _ := env.Result.(map[string]any)
+		if code != 0 {
+			return m, fmt.Errorf("mission %s failed (%d)", args[0], code)
+		}
+		return m, nil
+	}
+	p := policy.Profile{Version: 1, MaxAttempts: 1, TimeoutSeconds: int(limit.Seconds()), WorkspaceRoot: root, AllowUnknownCost: true, RequireIsolation: true}
+	for _, action := range []string{policy.Launch, policy.Verify, policy.Review} {
+		p.Rules = append(p.Rules, policy.Rule{Actor: policy.Operator, Action: action, Resource: t.Provider, Effect: policy.Allow})
+	}
+	p.Rules = append(p.Rules, policy.Rule{Actor: policy.Controller, Action: policy.Delegate, Resource: t.Provider, Effect: policy.Allow}, policy.Rule{Actor: policy.Controller, Action: policy.Invoke, Resource: "file.digest", Effect: policy.Allow})
+	data, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(root, "policy.json")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		return err
+	}
+	args := []string{"create", "--id", "M", "--goal", prompt, "--policy", path}
+	for i, c := range g.Criteria {
+		args = append(args, "--criterion", c.ID+":"+c.Statement, "--constraint", g.Constraints[i])
+	}
+	if _, err := call(args...); err != nil {
+		return err
+	}
+	if _, err := call("transition", "--id", "M", "--to", "Ready"); err != nil {
+		return err
+	}
+	run, runErr := call("run", "--id", "M", "--source", src, "--workspace", dst, "--host", t.Provider, "--native-opt-in", "--assignment", "child", "--timeout", limit.String(), "--prompt", prompt, "--digest-file", "greet.sh")
+	t.Revision, _ = run["revision"].(string)
+	journal, err := call("events", "--id", "M")
+	if err != nil {
+		return err
+	}
+	events, _ := journal["events"].([]any)
+	for _, raw := range events {
+		e, _ := raw.(map[string]any)
+		payload, _ := e["payload"].(map[string]any)
+		if e["type"] == "run.result" {
+			t.observe(payload)
+		}
+		if e["source"] == "controller.mixed" && e["type"] == "operation.completed" && payload["mode"] == "B" {
+			t.Digest, _ = payload["digest"].(string)
+		}
+	}
+	if runErr != nil {
+		return runErr
+	}
+	if t.Digest == "" {
+		return errors.New("missing direct digest")
+	}
+	receipt, err := call("verify", "--id", "M", "--expect", "4")
+	t.Decision, _ = receipt["decision"].(string)
+	if err != nil {
+		return err
+	}
+	id, _ := receipt["receipt_id"].(string)
+	_, err = call("approve", "--id", "M", "--expect", "4", "--receipt", id)
+	return err
+}
+func (t *trial) run() error {
+	root, err := os.MkdirTemp("", "orch-eval-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(root)
+	src, g, err := fixture("tests/fixtures/feature-repo", root)
+	if err != nil {
+		return err
+	}
+	if err := preflight(src, g, root); err != nil {
+		return err
+	}
+	app := cli.New(io.Discard, io.Discard)
+	app.Claude = claude.New(claude.Options{PermissionMode: "acceptEdits", IsolationPath: os.Getenv("ORCH_ISOLATION")})
+	h := app.Codex
+	if t.Provider == "claude-code" {
+		h = app.Claude
+	}
+	if h.Probe().Launch == host.Unsupported {
+		return errors.New("unsupported host")
+	}
+	dst := filepath.Join(root, "work")
+	start := time.Now()
+	defer func() { t.Milliseconds = time.Since(start).Milliseconds() }()
+	if t.Arm == "direct" {
+		return t.direct(h, src, dst, g)
+	}
+	return t.managed(app, root, src, dst, g)
+}
+func main() {
+	if len(os.Args) != 4 || os.Args[1] != "--live" || os.Getenv("ORCH_EVAL_CONFIRM") != "YES" || (os.Args[2] != "codex" && os.Args[2] != "claude-code") || (os.Args[3] != "direct" && os.Args[3] != "managed") {
+		fmt.Fprintln(os.Stderr, "requires ORCH_EVAL_CONFIRM=YES and --live {codex|claude-code} {direct|managed}")
+		os.Exit(2)
+	}
+	t := trial{Provider: os.Args[2], Arm: os.Args[3], Status: "failed"}
+	err := t.run()
+	if err == nil && t.Decision == "READY" && t.Results == 1 {
+		t.Status = "passed"
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(t); err != nil || t.Status != "passed" {
+		os.Exit(1)
+	}
+}
