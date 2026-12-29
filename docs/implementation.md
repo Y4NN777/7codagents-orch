@@ -28,11 +28,15 @@ one reference update succeeds. Machine crashes and filesystem loss
 remain untested. Native CLI coverage here is
 injected-host coverage. The [controller crash test](../internal/cli/recovery_process_test.go)
 uses separate real Linux processes for controller and worker and simulated
-Claude Code and Codex adapters. It terminates the controller at its first
-stream read. Reconciliation refuses the live worker, records loss after
-confirmed exit and retains the unpriced reservation. Crashes before the
-handle is recorded remain unresolved. Recheck live provider behavior
-independently.
+Claude Code and Codex adapters. It kills the controller before registration
+and at the first stream read. In the first case reconciliation confirms
+controller death and releases the reservation. In the second it refuses
+the live worker, records loss after confirmed exit and retains the
+unpriced reservation. The [launch gate test](../internal/host/isolation/gate_test.go)
+kills the process that owns the release pipe while the launcher waits.
+The target command never writes its marker. Live provider behavior,
+machine failures and recovery of pending checkpoints after an interrupted
+launch need separate verification.
 
 [Result delivery](CLI.md#result-delivery) now transfers terminal workflow
 summaries over mutual TLS to a SQLite inbox. The [loopback check](../tests/delivery-smoke.sh)

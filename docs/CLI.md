@@ -814,12 +814,25 @@ erase copies already delivered to a provider. A successful terminal event
 permits another turn. Independent verification and approval are still
 required for delivery. Interrupted or uncertain dispatches require
 reconciliation. A checkpoint alone cannot close an active SQLite attempt.
-The controller records the PID and process identity returned by the
-adapter before consuming its stream, including on resume. A crash between
-dispatch and recording the handle can leave an unverifiable attempt.
-Keep it blocked pending independent investigation. Process death does
-not settle provider billing or authorize a repeat dispatch. An unknown
-charge retains the reservation after reconciliation.
+Managed Claude Code and Codex launches and resumes require Linux
+process identities and `/bin/sh`. The controller records its own identity
+with the reservation. An anonymous pipe holds the isolation launcher
+until the controller commits the worker identity to SQLite. The launcher
+inherits the registered PID on exec. A closed pipe prevents dispatch.
+
+| Observation | Reconciliation and budget |
+|---|---|
+| Gated launch refused before registration | The attempt fails with zero charge. |
+| Controller confirmed dead before registration | Reconcile once. The event records `dispatch=not_started` and releases the reservation. |
+| Registered worker confirmed dead | Mark lost. Keep the reservation if billing is unknown. |
+| Relevant process alive or unverifiable | Leave the attempt open, including with `--force`. |
+| Older managed attempt without either identity | Keep blocked pending independent investigation. |
+
+The registered worker may still have been waiting for release. Its death
+alone cannot prove whether a provider received the request. Reconciliation
+does not retry a launch, clear a pending protected checkpoint or grant
+permission to continue. A terminal provider receipt still needs independent
+validation.
 
 The budget unit is one billionth of a US dollar. Managed launches and
 resumes pass the requested model to the native CLI. Claude Code also
