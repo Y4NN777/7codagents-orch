@@ -45,6 +45,8 @@ func auditSessions(in io.Reader, out io.Writer) error {
 		{"codex", "full", "gpt-5.6-luna", "pilot-full", 2},
 		{"codex", "delta", "gpt-5.6-luna", "delta-attempt-1", 1},
 		{"codex", "delta", "gpt-5.6-luna", "delta-attempt-2", 1},
+		{"codex", "delta", "gpt-5.6-luna", "delta-diagnostic", 1},
+		{"codex", "ranked", "gpt-5.6-luna", "ranked", 0},
 	} {
 		var cp *contextpack.Checkpoint
 		var id string
