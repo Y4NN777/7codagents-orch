@@ -64,6 +64,9 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 		if durable.dir != "" {
 			details = append(details, durable.dir, durable.from, durable.model, fmt.Sprint(durable.limit), fmt.Sprint(durable.reserve))
 		}
+		if durable.redirect != 0 {
+			details = append(details, "redirect", fmt.Sprint(durable.redirect))
+		}
 		ws, input, err := prepareTurn(st, current, source, dest, hostName, authorization, timeout, hostName == "codex" || hostName == "claude-code", nil, durable.from != "", details...)
 		if err != nil {
 			return nil, err
@@ -83,6 +86,10 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 			if err := durable.prepare(st, id, hostName, assignment, &input, adapter); err != nil {
 				discardWorkspace()
 				return nil, err
+			}
+			if durable.redirect != 0 {
+				input.Native.RedirectID = durable.redirect
+				input.Native.PromptDigest = redirectHash(prompt)
 			}
 			ws.Revision = input.Revision
 		}

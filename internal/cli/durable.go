@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/Y4NN777/7codagents-orch/internal/continuity"
@@ -18,14 +19,22 @@ import (
 )
 
 type durableRun struct {
-	provider         string
-	dir, from, model string
-	limit, reserve   int64
-	lease            *continuity.Lease
+	provider                 string
+	dir, from, model         string
+	limit, reserve, redirect int64
+	lease                    *continuity.Lease
 }
 
 func durableFlags(fs *flag.FlagSet) *durableRun {
 	d := new(durableRun)
+	fs.Func("redirect", "pending redirect ID for this resume", func(value string) error {
+		id, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || id <= 0 || d.redirect != 0 {
+			return errors.New("specify a single positive redirect ID")
+		}
+		d.redirect = id
+		return nil
+	})
 	fs.StringVar(&d.dir, "checkpoint-dir", "", "private native controller directory")
 	fs.StringVar(&d.from, "resume-from", "", "last completed run ID")
 	fs.StringVar(&d.model, "native-model", "", "operator-pinned model identity")
