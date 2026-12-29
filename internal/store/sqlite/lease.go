@@ -43,7 +43,13 @@ func (s *DB) ReportLease(ctx context.Context, l store.Lease, data []byte) error 
 	if len(data) == 0 || len(data) > 65536 {
 		return store.ErrInvalidRun
 	}
-	return changed(s.db.ExecContext(ctx, `UPDATE dispatches SET state='reported',report=?,updated=CASE WHEN state='leased' THEN ? ELSE updated END
+	return changed(s.db.ExecContext(ctx, `UPDATE dispatches SET state=CASE WHEN state='leased' THEN 'reported' ELSE state END,report=?,updated=CASE WHEN state='leased' THEN ? ELSE updated END
  WHERE session=? AND contract=? AND EXISTS(SELECT 1 FROM dispatch_leases l WHERE l.session=dispatches.session AND peer=? AND channel=? AND attempt=? AND
- ((state='leased' AND expires>unixepoch() AND report IS NULL) OR (state='reported' AND report=?)))`, string(data), formatTime(time.Now()), l.Session, l.Contract, l.Peer, l.Channel, l.Attempt, string(data)))
+ ((state='leased' AND expires>unixepoch() AND report IS NULL) OR (state IN ('reported','verified') AND report=?)))`, string(data), formatTime(time.Now()), l.Session, l.Contract, l.Peer, l.Channel, l.Attempt, string(data)))
+}
+
+// ReviewLease is a local owner operation. The worker socket has no
+// transition to verified. Compare the actual reviewed bytes atomically.
+func (s *DB) ReviewLease(ctx context.Context, id, contract string, data []byte) error {
+	return changed(s.db.ExecContext(ctx, `UPDATE dispatches SET state='verified',updated=? WHERE session=? AND contract=? AND remote=1 AND state='reported' AND report=? AND json_extract(report,'$.passed')=1`, formatTime(time.Now()), id, contract, string(data)))
 }

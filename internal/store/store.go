@@ -21,6 +21,7 @@ type Store interface {
 	Claim(context.Context, Lease, int64) error
 	Renew(context.Context, Lease, int64) error
 	ReportLease(context.Context, Lease, []byte) error
+	ReviewLease(context.Context, string, string, []byte) error
 	Receive(context.Context, string, string, []byte) (bool, error)
 	Inbox(context.Context, string, string) ([]byte, error)
 	PublishDispatch(context.Context, string, string, bool, []byte) error

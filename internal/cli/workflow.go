@@ -109,13 +109,18 @@ func (a *App) workflowCommand(args []string) (any, error) {
 			return d, nil
 		})
 	}
-	if len(args) == 0 || (args[0] != "work" && args[0] != "run" && args[0] != "schedule" && args[0] != "wait" && args[0] != "tick" && args[0] != "capabilities") {
-		return nil, usagef("workflow requires capabilities, run, work, schedule, wait, tick, cancel, history or status")
+	if len(args) == 0 || (args[0] != "review" && args[0] != "work" && args[0] != "run" && args[0] != "schedule" && args[0] != "wait" && args[0] != "tick" && args[0] != "capabilities") {
+		return nil, usagef("workflow requires capabilities, run, work, review, schedule, wait, tick, cancel, history or status")
 	}
 	op := args[0]
 	fs := newFlagSet("workflow " + op)
 	var at, channel, resend string
 	var remoteOnly bool
+	var reviewedReport, expected string
+	if op == "review" {
+		fs.StringVar(&reviewedReport, "report-digest", "", "exact reported digest under review")
+		fs.StringVar(&expected, "output-digest", "", "independently expected final output digest")
+	}
 	if op == "work" {
 		fs.StringVar(&channel, "channel", "", "trusted worker grant")
 		fs.StringVar(&resend, "resend", "", "retransmit a recorded attempt without running tools")
@@ -208,6 +213,22 @@ func (a *App) workflowCommand(args []string) (any, error) {
 			}
 			contract := fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
 			switch op {
+			case "review":
+				if reviewedReport == "" || expected == "" {
+					return nil, usagef("review requires --report-digest and --output-digest")
+				}
+				if _, e := preflight(p, w, adapter); e != nil {
+					return workflowResult(workflow.Report{}, e)
+				}
+				data, e := st.DispatchReport(ctx, *session)
+				var report workflow.Report
+				if e != nil || delivery.Digest(data) != reviewedReport || policy.DecodeContract(data, &report) != nil || !matchesReview(w, report, fingerprint, expected) || !authorized() {
+					return nil, storeError(store.ErrVerification)
+				}
+				if e = st.ReviewLease(ctx, *session, contract, data); e != nil {
+					return nil, storeError(e)
+				}
+				return st.Dispatch(ctx, *session)
 			case "work":
 				return workRemote(ctx, st, *session, contract, channel, resend, p, w, adapter, authorized)
 			case "schedule":

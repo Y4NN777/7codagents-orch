@@ -108,6 +108,12 @@ stop_receiver
 start_receiver
 sender work "${worker_args[@]}" --channel sender.json --resend "$attempt" >second
 cmp first second
+review=$(jq -er '.result.report_digest' first)
+if owner review "${worker_args[@]}" --report-digest "$review" --output-digest "$contract" >/dev/null; then exit 1; fi
+expected="sha256:$(printf 'private text' | sha256sum | cut -d' ' -f1)"
+owner review "${worker_args[@]}" --report-digest "$review" --output-digest "$expected" | jq -e '.result.state=="verified"' >/dev/null
+sender work "${worker_args[@]}" --channel sender.json --resend "$attempt" >/dev/null
+owner status --session remote | jq -e '.result.state=="verified"' >/dev/null
 grant sender receiver
 rm receiver.json
 if sender deliver --channel sender.json >/dev/null; then exit 1; fi

@@ -1,8 +1,12 @@
 package cli
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
+	"github.com/Y4NN777/7codagents-orch/internal/delivery"
+	"github.com/Y4NN777/7codagents-orch/internal/policy"
+	"github.com/Y4NN777/7codagents-orch/internal/workflow"
 	"os"
 	"path/filepath"
 	"testing"
@@ -213,4 +217,29 @@ func TestRemoteSchedule(t *testing.T) {
 	run(ExitInconsistent, "run")
 	run(ExitInconsistent, "tick")
 	run(ExitUsage, "work")
+}
+
+func TestReviewEvidence(t *testing.T) {
+	spec := workflow.Spec{Version: 1, ID: "W", Input: "ok", Steps: []workflow.Step{{Tool: "contains", Match: "ok"}}}
+	profile := policy.Profile{Version: 1, WorkspaceRoot: t.TempDir(), TimeoutSeconds: 10, MaxAttempts: 1, Rules: []policy.Rule{{Actor: policy.Controller, Action: policy.Invoke, Resource: "contains", Effect: policy.Allow}}}
+	report, e := workflow.Run(context.Background(), profile, spec)
+	if e != nil {
+		t.Fatal(e)
+	}
+	expected := delivery.Digest([]byte("ok"))
+	if !matchesReview(spec, report, "", expected) {
+		t.Fatal("matching evidence")
+	}
+	if matchesReview(spec, report, "", delivery.Digest([]byte("other"))) {
+		t.Fatal("changed output")
+	}
+	report.Steps[0].Input = delivery.Digest([]byte("other"))
+	if matchesReview(spec, report, "", expected) {
+		t.Fatal("substituted input")
+	}
+	report.Steps[0].Input = expected
+	report.Steps[0].Tool = "excludes"
+	if matchesReview(spec, report, "", expected) {
+		t.Fatal("substituted tool")
+	}
 }

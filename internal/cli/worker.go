@@ -134,3 +134,37 @@ func runLeased(ctx context.Context, c delivery.Config, path string, st store.Sto
 	}
 	return nil
 }
+
+// Match an independently supplied final digest and the entire chain of
+// declared steps. This does not run any remote tool a second time.
+func matchesReview(w workflow.Spec, r workflow.Report, fingerprint, expected string) bool {
+	raw, e := json.Marshal(w)
+	if e != nil || r.Digest != delivery.Digest(raw) || !r.Passed || len(r.Steps) == 0 || len(r.Steps) != len(w.Steps) {
+		return false
+	}
+	previous := delivery.Digest([]byte(w.Input))
+	for i, item := range r.Steps {
+		if item.Tool != w.Steps[i].Tool || item.Input != previous || item.Output == "" {
+			return false
+		}
+		action := policy.Invoke
+		switch item.Tool {
+		case provider.Upper, provider.Digest:
+			if item.Tool == provider.Upper {
+				action = policy.Delegate
+			}
+			if fingerprint == "" || item.Provider != fingerprint || item.Operation == "" {
+				return false
+			}
+		default:
+			if item.Provider != "" || item.Operation != "" {
+				return false
+			}
+		}
+		if item.Action != action {
+			return false
+		}
+		previous = item.Output
+	}
+	return previous == expected
+}
