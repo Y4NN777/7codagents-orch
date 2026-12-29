@@ -21,7 +21,7 @@ import (
 // writes run.started, appends non-control observations idempotently and writes
 // run.terminated; adapter copies of run.started/run.terminated are validated
 // but never appended as observations.
-func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, source, dest, scenario, assignment, prompt string, argv []string, timeout time.Duration, authorization string) (any, error) {
+func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, source, dest, scenario, assignment, prompt string, argv []string, timeout time.Duration, authorization, digestFile string) (any, error) {
 	if adapter == nil && hostName != "mixed" {
 		return nil, &codedError{code: ExitUnsupported, kind: "unsupported", err: errors.New("host adapter is not configured")}
 	}
@@ -38,12 +38,19 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 				err:  fmt.Errorf("%w: %s → Running", store.ErrInvalidTransition, current.State),
 			}
 		}
-		ws, input, err := prepareWorkspace(st, current, source, dest, hostName, authorization, timeout, hostName == "codex" || hostName == "claude-code", append([]string{assignment, scenario, prompt}, argv...)...)
+		ws, input, err := prepareWorkspace(st, current, source, dest, hostName, authorization, timeout, hostName == "codex" || hostName == "claude-code", append([]string{assignment, scenario, prompt, digestFile}, argv...)...)
 		if err != nil {
 			return nil, err
 		}
 		discardWorkspace := func() { _ = ws.Remove() }
 
+		plan := nativePlan{file: digestFile, assignment: assignment, provider: hostName}
+		if digestFile != "" {
+			if err := plan.authorize(current, input.Request); err != nil {
+				discardWorkspace()
+				return nil, storeError(err)
+			}
+		}
 		runCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 
@@ -79,7 +86,15 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 		if timeout > 0 {
 			spec.Deadline = time.Now().Add(timeout)
 		}
-		handle, stream, startErr := adapter.Start(spec)
+		var handle host.RunHandle
+		var stream <-chan host.Event
+		var startErr error
+		if digestFile != "" {
+			startErr = plan.record(runCtx, st, attempt, 0, "prepared", "")
+		}
+		if startErr == nil {
+			handle, stream, startErr = adapter.Start(spec)
+		}
 		if startErr != nil {
 			runResult := store.RunResult{
 				Outcome:  store.RunFailed,
@@ -115,6 +130,14 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 		}
 
 		runResult := storeResultFromHost(terminal, protocolErr, obsErr, cancelled)
+		if digestFile != "" && runResult.Outcome == store.RunExited {
+			opCtx, cancel := context.WithDeadline(runCtx, spec.Deadline)
+			defer cancel()
+			if err := plan.complete(opCtx, st, attempt, runResult); err != nil {
+				runResult.Outcome, runResult.ExitCode, runResult.Reason = store.RunFailed, 1, err.Error()
+			}
+			observations += int(plan.sequence)
+		}
 		m, finished, event, err := st.FinishRun(ctx, id, attempt.RunID, runResult, time.Now())
 		if err != nil {
 			return nil, storeError(err)

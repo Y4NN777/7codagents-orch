@@ -1196,10 +1196,24 @@ func (r *run) handleStdoutLine(line string) {
 			r.noteSession(id)
 			payload["session_id"] = id
 		}
+		// Retain numerical counters only. Missing usage remains unknown.
+		var usage map[string]json.RawMessage
+		if json.Unmarshal(record["usage"], &usage) == nil {
+			counters := map[string]any{}
+			for _, key := range []string{"input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"} {
+				var n *int64
+				if json.Unmarshal(usage[key], &n) == nil && n != nil && *n >= 0 {
+					counters[key] = *n
+				}
+			}
+			if len(counters) > 0 {
+				payload["usage"] = counters
+			}
+		}
 		if raw, ok := record["total_cost_usd"]; ok {
-			var cost float64
-			if json.Unmarshal(raw, &cost) == nil {
-				payload["total_cost_usd"] = cost
+			var cost *float64
+			if json.Unmarshal(raw, &cost) == nil && cost != nil && *cost >= 0 {
+				payload["total_cost_usd"] = *cost
 			}
 		}
 		r.emit("run.result", payload)

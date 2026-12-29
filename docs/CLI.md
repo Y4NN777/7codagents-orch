@@ -450,3 +450,18 @@ The assignment is an exclusive database-local session key of up to 128 bytes.
 Inspect operation.prepared and operation.completed in mission events. Use the
 normal verify and approve commands after the attempt exits. See the
 [reproducible comparison](verification/P0.6-mixed.md).
+
+### Native assignment followed by a direct digest
+
+Add `--digest-file greet.sh` to a profiled native mission run to request a
+direct SHA-256 read after the delegated host exits successfully. The launch
+authorization covers the filename. Use a distinct assignment ID. In addition
+to normal native controls, grant controller delegate on the canonical host
+and controller invoke on file.digest. Both grants are required before dispatch.
+The selected file must be a visible, regular workspace leaf no larger than
+1 MiB. No model call selects or performs the digest.
+
+The controller journals operation.prepared and operation.completed with
+source controller.mixed. Failed or ambiguous operations cannot produce a
+successful run. Independent verification and current receipt approval are
+still required. See the [native comparison](verification/P0.6-native.md).
