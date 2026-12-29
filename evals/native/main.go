@@ -207,6 +207,13 @@ func (t *trial) run() error {
 	return t.managed(app, root, src, dst, g)
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--summary" {
+		if err := summarize(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) != 4 || os.Args[1] != "--live" || os.Getenv("ORCH_EVAL_CONFIRM") != "YES" || (os.Args[2] != "codex" && os.Args[2] != "claude-code") || (os.Args[3] != "direct" && os.Args[3] != "managed") {
 		fmt.Fprintln(os.Stderr, "requires ORCH_EVAL_CONFIRM=YES and --live {codex|claude-code} {direct|managed}")
 		os.Exit(2)

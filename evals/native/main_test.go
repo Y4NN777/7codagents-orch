@@ -88,3 +88,25 @@ func TestSeparateTrials(t *testing.T) {
 		t.Fatal("different initial revisions")
 	}
 }
+
+func TestComparison(t *testing.T) {
+	price := 0.10
+	var runs []trial
+	for _, arm := range []string{"direct", "managed", "managed", "direct"} {
+		runs = append(runs, trial{Provider: "claude-code", Arm: arm, Status: "passed", Revision: "frozen", Decision: "READY", Digest: "valid", Milliseconds: 1000, ReportedUSD: &price, Results: 1})
+	}
+	runs[1].Status = "failed"
+	s, err := compare(runs)
+	if err != nil || s.Managed.Passed != 1 || s.Managed.USDPerSuccess == nil || *s.Managed.USDPerSuccess != 0.20 {
+		t.Fatal(s, err)
+	}
+	runs[2].ReportedUSD = nil
+	s, err = compare(runs)
+	if err != nil || s.Managed.USDPerSuccess != nil || s.Managed.USD != nil {
+		t.Fatal("unknown charge treated as zero")
+	}
+	runs[2].Revision = "other"
+	if _, err := compare(runs); err == nil {
+		t.Fatal("mixed revisions")
+	}
+}
