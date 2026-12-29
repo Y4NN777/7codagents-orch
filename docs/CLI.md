@@ -1749,7 +1749,7 @@ A Codex warning about helper aliases under /tmp does not affect this test.
 ## Agent Zero browser capture
 
 This optional provider uses the local Go SDK in a sibling checkout named
-`7orchbridge` at `ffc986c`. The default build stays independent of that
+`7orchbridge` at `8e3ee7d`. The default build stays independent of that
 checkout. The native fixture needs a dedicated offline instance with plugin
 0.4.0, the tokenizer cache, Docker CLI, Chromium and Bubblewrap. See
 the bridge's `docs/verification/browser.md`. Use an idle fixture only.

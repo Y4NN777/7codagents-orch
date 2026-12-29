@@ -9,6 +9,9 @@ the evidence before approving the result.
 on Linux. [P1–P7](docs/goals/2026-12-29-p1-p7.md) provide local workflows,
 skills and experiments. The [implementation review](docs/implementation.md)
 maps each requirement to the available code and remaining work.
+The [managed integration checks](docs/verification/managed-integration.md)
+cover reviewed session summaries, skill consolidation, offline MCP
+registration and result delivery between Docker containers.
 
 ## Try a mission without a provider
 
@@ -55,16 +58,21 @@ separate. See the [CLI guide](docs/CLI.md) and [security guidance](SECURITY.md).
 [Managed native turns](docs/CLI.md#managed-native-turns) support opt-in
 encrypted checkpoints, mission budgets and SQLite cost history.
 [Final billing](docs/CLI.md#native-billing-reconciliation) reconciles
-individual charges and keeps provider estimates available for comparison. Process
-restarts require the same profile and protected state. [Git integration](docs/CLI.md#concurrent-git-integration)
+individual charges and keeps provider estimates available for comparison.
+Process restarts require the same profile and protected state. [Git integration](docs/CLI.md#concurrent-git-integration)
 combines disjoint worker commits on a dedicated reference with rollback.
 [Batch preparation](docs/CLI.md#integrating-approved-batch-results) builds
 sibling commits from approved task outputs and checks their digests.
 A [remote worker](docs/CLI.md#distributed-workflow-leases) can claim budgeted work over mutual TLS and submit a report for local review.
 A [delivery channel](docs/CLI.md#result-delivery) can send workflow summaries to another controller over mutual TLS.
 The [optional process provider](docs/CLI.md#optional-process-provider)
-supports [scoped MCP tools](docs/CLI.md#scoped-mcp-tools) through a deterministic fixture. [7orchbridge](https://github.com/Y4NN777/7orchbridge) owns the Agent Zero runtime integration. The [optional bridge build](docs/CLI.md#agent-zero-browser-capture) supports verified local browser captures over MCP and [opt-in message delegation](docs/CLI.md#agent-zero-message-delegation). The [local qualification](docs/implementation.md#agent-zero-discovery-boundary) also covers context persistence and grant withdrawal. Model-backed delegation and
-automatic delivery to a shared branch remain open.
+supports [scoped MCP tools](docs/CLI.md#scoped-mcp-tools) through a deterministic fixture.
+
+[7orchbridge](https://github.com/Y4NN777/7orchbridge) owns the Agent Zero runtime integration.
+The [optional bridge build](docs/CLI.md#agent-zero-browser-capture) supports verified local browser captures over MCP
+and [opt-in message delegation](docs/CLI.md#agent-zero-message-delegation).
+The [local qualification](docs/implementation.md#agent-zero-discovery-boundary) also covers context persistence and grant withdrawal.
+Model-backed delegation and automatic delivery to a shared branch remain open.
 
 ## Design and contribution
 
