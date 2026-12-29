@@ -148,7 +148,7 @@ registration with live hosts and a combined A+B mission remain open.
 | FR30 | [Digest traces](../internal/cli/trace.go) and [evaluation records](../evals/results) | Configurable batch export, redaction review and compression. |
 | FR31 | [Bootstrap](../scripts/bootstrap.sh), doctor and skill transfer | System upgrade, uninstall and environment migration. |
 | FR32 | [Mission graph](CLI.md#mission-knowledge-graph) and [Go import graph](../internal/contextpack/graph.go) | Cross-language symbol resolution and incremental indexing. |
-| FR33 | [Local delegation](CLI.md#optional-process-provider) | Authenticated auxiliary agent with recoverable assignment binding. |
+| FR33 | [Scoped message delegation](CLI.md#agent-zero-message-delegation) with fixture responses | Qualify model-backed responses and artifact export. |
 | FR34 | [Direct digest](../providers/reference.sh) and [offline browser capture](../providers/agentzero/capture.go) | Additional typed actions with independent checks. |
 | FR35 | [Provider v1 header](../internal/provider/provider.go) and optional configuration | Remote version and capability negotiation. |
 | FR36 | Disposable isolated local calls | Project-specific remote environments and credential separation. |
@@ -156,7 +156,7 @@ registration with live hosts and a combined A+B mission remain open.
 | FR38 | Bounded provider output and decision IDs | Validate remote inputs and artifact provenance against exact revisions. |
 | FR39 | [Isolated MCP relay](CLI.md#agent-zero-browser-capture) with a grant-bound browser operation | Demonstrate the same grants in embedded and managed modes. |
 | FR40 | Local provider opt-in and status | Provider upgrade, diagnostics and resource accounting. |
-| FR41 | [Mixed fixture](verification/P0.6-mixed.md) and direct operations | Combined authenticated delegation and direct calls with shared leases. |
+| FR41 | [Mixed MCP fixture](#agent-zero-mixed-mode-evidence) and [local workflow](verification/P0.6-mixed.md) | Confirm both operations with a configured model and shared resource leases. |
 | FR42 | Local DOM and digest checks | Provider-backed desktop, terminal, browser and document conformance. |
 
 ### Skill lifecycle
@@ -188,3 +188,20 @@ and separate tests and evaluation binaries from CLI consumers.
 Run the [common checks](../scripts/check.sh) and the targeted checks in the
 [delivery plan](goals/2026-12-29-p1-p7.md). The native measurements linked
 above are historical evidence with their own dates and limits.
+
+## Agent Zero mixed-mode evidence
+
+At orchestrator revision `4bdb2d9` with bridge `ffc986c`,
+`TestMixedAgentZero` in `cmd/orch-mcp/with-bridge.sh` exercised a real
+MCP server, the Go SDK over a Unix socket, grant policy and SQLite.
+The socket fixture simulated both native responses. It verified
+two permitted operations, rejection of a substituted message, prevention
+of replay, independent budget reservations, a digest-checked JPEG and
+a mission still awaiting independent evidence. The ordinary provider
+fingerprint remains unchanged when delegation is disabled.
+
+The pinned Agent Zero UI rejected an unauthenticated empty message
+with 401 and an authenticated empty message with 400 at
+`/api/api_message`. No model was called. A model-backed mixed assignment,
+attachment export, nested delegation controls and independent host
+registration remain unqualified.

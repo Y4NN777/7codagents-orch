@@ -58,7 +58,7 @@ restarts require the same profile and protected state. [Git integration](docs/CL
 combines disjoint worker commits on a dedicated reference with rollback.
 A [delivery channel](docs/CLI.md#result-delivery) can send workflow summaries to another controller over mutual TLS.
 The [optional process provider](docs/CLI.md#optional-process-provider)
-supports [scoped MCP tools](docs/CLI.md#scoped-mcp-tools) through a deterministic fixture. [7orchbridge](https://github.com/Y4NN777/7orchbridge) owns the Agent Zero runtime integration. The [optional bridge build](docs/CLI.md#agent-zero-browser-capture) supports verified local browser captures over MCP. The [local qualification](docs/implementation.md#agent-zero-discovery-boundary) also covers context persistence and grant withdrawal. Authenticated external delegation and
+supports [scoped MCP tools](docs/CLI.md#scoped-mcp-tools) through a deterministic fixture. [7orchbridge](https://github.com/Y4NN777/7orchbridge) owns the Agent Zero runtime integration. The [optional bridge build](docs/CLI.md#agent-zero-browser-capture) supports verified local browser captures over MCP and [opt-in message delegation](docs/CLI.md#agent-zero-message-delegation). The [local qualification](docs/implementation.md#agent-zero-discovery-boundary) also covers context persistence and grant withdrawal. Model-backed delegation and
 automatic delivery to a shared branch remain open.
 
 ## Design and contribution

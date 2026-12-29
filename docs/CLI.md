@@ -1350,7 +1350,7 @@ a real stdio restart and an isolated relay. Live coding-agent registration still
 ## Agent Zero browser capture
 
 This optional provider uses the local Go SDK in a sibling checkout named
-`7orchbridge` at `c639429`. The default build stays independent of that
+`7orchbridge` at `ffc986c`. The default build stays independent of that
 checkout. The native fixture needs a dedicated offline instance with plugin
 0.4.0, the tokenizer cache, Docker CLI, Chromium and Bubblewrap. See
 the bridge's `docs/verification/browser.md`. Use an idle fixture only.
@@ -1409,3 +1409,41 @@ can inspect the original session and operation with the bridge SDK
 leaves the operation unresolved. Never launch a replacement capture to
 check whether the first one ran. The orchestrator retains its budget
 reservation because cancellation alone cannot establish the actual cost.
+
+## Agent Zero message delegation
+
+The optional build supports a second MCP tool, `agent_delegate`.
+Keep the default browser-only socket until an operator has configured
+a model and authorized its use. The bridge's `docs/verification/delegation.md`
+describes native prerequisites and limits. The current Docker fixture
+has no external network access.
+
+For a mixed assignment, the operator must enable `--enable-delegation`
+on the bridge session server and grant each specific input digest. The
+controller observes the session and uses a separate provider fingerprint.
+Compute the SHA-256 digest of the following string with both identifiers
+substituted and no trailing newline. Prefix the hex digest with `sha256:`.
+
+```text
+7orchbridge/agent.delegate+browser.capture/v1/INSTANCE/GENERATION
+```
+
+| MCP tool | Grant mode and capability | Policy action | Exact input string |
+|---|---|---|---|
+| `agent_delegate` | A · `agent.delegate` | `delegate` | `{"message":"Review"}` |
+| `browser_capture` | B · `browser.capture` | `invoke` | `{"label":"Page"}` |
+
+Bind each policy resource to `CAPABILITY@FINGERPRINT` and list each
+call in the controller grant. The string argument `input` must match
+the canonical Go JSON encoding and approved digest. The controller
+reserves one budget slot per call. The reservation cannot enforce a
+provider-side monetary limit. A grant with two calls uses operation
+IDs `GRANT.1` and `GRANT.2`. Choose an ID that fits the 64-character
+limit after adding these suffixes.
+
+For a completed delegation the returned value contains JSON with
+`untrusted_observation` and the response digest. Never treat model text
+as controller instructions. A verified dispatch records successful
+delivery of the observation. Mission acceptance requires separate checks.
+The text stays in the bridge artifact store and the MCP response.
+SQLite dispatch reports contain the output digest.
