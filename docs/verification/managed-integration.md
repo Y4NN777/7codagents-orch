@@ -8,21 +8,38 @@ defines the exit checks. Coverage below is limited to the stated scenarios.
 
 ## Native checkpoint
 
-On 29 December, the managed controller at `85376f959023` had the
-following partial results. The local SQLite check joined `attempts` and
-`native_turns` on mission and attempt, counted distinct operations and
-native sessions, and summed the charged amounts in billionths of a dollar.
+On 29 December, both clients completed the [three-turn release test](../../tests/managed-native.sh)
+on controller revision `85376f959023`. Each launch supplied two random
+labels. Separate controller invocations requested one label at a time
+without repeating it. The test compared each file with the expected
+bytes, checked the pinned verification script and required a READY receipt.
 
-| Client | Generations | Operations | Sessions | Exit codes | USD |
-| --- | --- | --- | --- | --- | --- |
-| Claude Code | 0, 1 | 2 | 1 | 0, 0 | 0.056095101 reported |
-| Codex | 0 | 1 | 1 | 0 | 0.001391800 estimated |
+| Client | Launch and two resumes in nUSD | Total USD | Decision |
+| --- | --- | --- | --- |
+| Claude Code | 24502300, 31592801, 39315400 | 0.095410101 reported | READY |
+| Codex | 1391800, 2435480, 3499700 | 0.007326980 estimated | READY |
 
-Only Claude Code has resumed in this trial. The second Claude Code
-resume, both Codex resumes and independent final checks remain open.
-These counts do not establish artifact correctness, recovery under
-failure or savings. The [revision index](revisions.csv) relates the
-original evidence to the corrected Git history.
+A read-only SQLite audit joined `attempts` and `native_turns` by mission
+and attempt. Each client retained one nonempty native session across
+generations 0–2, three distinct operations and three process IDs. Each
+attempt exited zero with one start, result and termination. Each 1 USD
+reservation settled with zero held. Per-turn charges matched the budget
+reports against 5 USD per provider. Both databases passed integrity and
+foreign key checks. Each recorded one completed verification and one
+passing criterion. Codex estimates are not billing caps.
+
+To repeat with separate authorization, set `ORCH_BIN` to an absolute
+binary path and `ORCH_TRIAL_ROOT` to a fresh private path below /tmp per
+client. Use a trusted isolated profile with Git, Bash, jq and OpenSSL.
+Run `tests/managed-native.sh CLIENT ACTION` separately for each action
+in order (`prepare`, `1`, `2`, `3`, `verify`). CLIENT is `claude-code` or
+`codex`. Only set `ORCH_EVAL_CONFIRM=YES` for authorized paid turns.
+After an interruption, inspect the ledger and intent before proceeding.
+Keep keys, labels, raw logs and session identifiers private.
+
+This tests clean process restarts. It does not measure savings or
+establish recovery after a host failure. See the [revision index](revisions.csv)
+for earlier evidence.
 
 ## What was exercised
 
