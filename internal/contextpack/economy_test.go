@@ -122,3 +122,41 @@ func TestFinalBillingBasis(t *testing.T) {
 		t.Fatal("implicit zero estimate")
 	}
 }
+
+func TestEconomyResend(t *testing.T) {
+	m := mission.Mission{ID: "M", Revision: 2, Goal: sample().Goal}
+	notes := []store.Note{{ID: "active", Scope: "project", Body: "must repeat"}, {ID: "past", Scope: "project", Body: "still known"}}
+	h := History{Workload: "release", Basis: "estimated", Focus: []string{"active"}}
+	o := Options{History: &h, Scope: "project", Require: []string{"active"}, Format: "auto", Budget: 8192, Tokens: TokenBudget{Model: "gpt-5.6-luna", Window: 4096}}
+	add := func(mode, format string, cost float64) {
+		for _, suffix := range []string{"a", "b"} {
+			h.Rows = append(h.Rows, Observation{ID: mode + suffix, Workload: h.Workload, Basis: h.Basis, Mode: mode, Model: o.Tokens.Model, Format: format, USD: cost, Verified: true})
+		}
+	}
+	add("full", "markdown", .001)
+	add("focused", "json", .01)
+	first, err := Continue(nil, "", m, notes, o)
+	if err != nil || first.Format != "markdown" || first.Economy == nil || first.Economy.Mode != "full" {
+		t.Fatal(first.Economy, err)
+	}
+	cp, err := first.Confirm("session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(mode, format string, reused int) {
+		t.Helper()
+		next, e := Continue(cp, "session", m, notes, o)
+		if e != nil || next.Economy == nil || next.Economy.Mode != mode || next.Format != format || next.Reused != reused || len(next.Sources) != 2-reused {
+			t.Errorf("wanted %s %s with %d reused, got %+v reused=%d err=%v", mode, format, reused, next.Economy, next.Reused, e)
+		}
+	}
+	check("focused", "json", 1)
+	add("resend", "toon", .0001)
+	check("resend", "toon", 0)
+	again, err := Continue(nil, "", m, notes, o)
+	if err != nil || again.Format != "markdown" {
+		t.Error("resume evidence changed first turn", again.Format, err)
+	}
+	h.Rows = append(h.Rows, Observation{ID: "failure", Workload: h.Workload, Basis: h.Basis, Mode: "resend", Model: o.Tokens.Model, Format: "toon", USD: .001})
+	check("focused", "json", 1)
+}

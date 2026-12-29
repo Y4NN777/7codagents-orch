@@ -164,8 +164,10 @@ func runRestart(root, provider string, turn int, out io.Writer, dispatch dispatc
 		}
 		if cost != nil {
 			kind := "focused"
-			if turn == 1 || s.Sent == records {
+			if turn == 1 {
 				kind = "full"
+			} else if s.Sent == records {
+				kind = "resend"
 			}
 			obs := contextpack.Observation{ID: s.SessionHash + "-" + strconv.Itoa(turn), Workload: "release", Basis: basis, Model: model, Format: s.Format, Mode: kind, USD: *cost, Verified: e == nil}
 			if err := contextpack.Record(path, obs); err != nil {

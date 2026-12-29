@@ -47,7 +47,7 @@ func (h History) validate() error {
 	}
 	ids := map[string]bool{}
 	for _, v := range h.Rows {
-		if v.ID == "" || ids[v.ID] || v.Model == "" || !mission.ValidID(v.Workload) || !validBasis(v.Basis) || !valid(v.Format) || !slices.Contains([]string{"full", "focused", "delta", "summary"}, strings.TrimSuffix(v.Mode, "+reports")) || v.USD < 0 || v.USD == 0 && !store.BilledBasis(v.Basis) || v.USD > 1e6 || math.IsNaN(v.USD) {
+		if v.ID == "" || ids[v.ID] || v.Model == "" || !mission.ValidID(v.Workload) || !validBasis(v.Basis) || !valid(v.Format) || !slices.Contains([]string{"full", "resend", "focused", "delta", "summary"}, strings.TrimSuffix(v.Mode, "+reports")) || v.USD < 0 || v.USD == 0 && !store.BilledBasis(v.Basis) || v.USD > 1e6 || math.IsNaN(v.USD) {
 			return ErrHistory
 		}
 		ids[v.ID] = true

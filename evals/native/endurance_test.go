@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -81,7 +82,11 @@ func TestEnduranceEvidence(t *testing.T) {
 				if i == 1 {
 					mode, kind = "restart-ranked", "full"
 				}
-				turn, name, want, e := fx.render(i-1, model, cp, session, used, mode, format, h)
+				turn, name, want, e := fx.render(i-1, model, cp, session, used, mode, format, historicalPool(h, cp))
+				// The archived estimator used "full" for both populations.
+				if turn.Economy != nil && turn.Economy.Mode == "resend" {
+					turn.Economy.Mode = "full"
+				}
 				if e != nil || r.Arm != mode || r.Format != turn.Format || r.PromptDigest != turn.Digest || r.PromptTokens != turn.Tokens || r.Remaining != turn.TokenLimit || r.Reused != turn.Reused || r.Sent != len(turn.Sources) || !reflect.DeepEqual(r.Estimate, turn.Economy) || h != nil && i > 1 && r.Estimate == nil {
 					t.Fatal("selection", provider, format, i, e)
 				}
@@ -123,4 +128,20 @@ func TestEnduranceEvidence(t *testing.T) {
 	if dec.Decode(new(restartRecord)) != io.EOF {
 		t.Fatal("unexpected data")
 	}
+}
+
+// historicalPool reconstructs the original mixed estimator exclusively for
+// the frozen campaign. Keep the production ledger and its labels untouched.
+func historicalPool(h *contextpack.History, cp *contextpack.Checkpoint) *contextpack.History {
+	if h == nil || cp == nil {
+		return h
+	}
+	copyHistory := *h
+	copyHistory.Rows = slices.Clone(h.Rows)
+	for i, r := range copyHistory.Rows {
+		if r.Mode == "full" {
+			copyHistory.Rows[i].Mode = "resend"
+		}
+	}
+	return &copyHistory
 }
