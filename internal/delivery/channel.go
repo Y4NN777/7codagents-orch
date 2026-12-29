@@ -65,7 +65,7 @@ func Load(path string) (Config, error) {
 	if e != nil || len(raw) > 65536 || policy.DecodeContract(raw, &c) != nil || c.Version != 1 || !mission.ValidID(c.Channel) || !hash.MatchString(c.Contract) || !hash.MatchString(c.Peer) || !time.Now().Before(c.Expires) || len(c.Sessions) == 0 || len(c.Sessions) > 1000 {
 		return Config{}, ErrDenied
 	}
-	if c.Mode != "" && c.Mode != "deliver" && c.Mode != "observe" && c.Mode != "supervise" {
+	if c.Mode != "" && c.Mode != "deliver" && c.Mode != "observe" && c.Mode != "supervise" && c.Mode != "worker" {
 		return Config{}, ErrDenied
 	}
 	for _, id := range c.Sessions {
@@ -182,7 +182,12 @@ func Serve(ctx context.Context, ln net.Listener, path string, db store.Store) er
 			w.WriteHeader(403)
 			return
 		}
-		b, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
+		limit := int64(4096)
+		work := r.Method == http.MethodPost && r.RequestURI == "/v1/work"
+		if work {
+			limit = 65536
+		}
+		b, e := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 		if e != nil {
 			w.WriteHeader(400)
 			return
@@ -190,6 +195,10 @@ func Serve(ctx context.Context, ln net.Listener, path string, db store.Store) er
 		c, e := Load(path)
 		if e != nil || c.CA != initial.CA || c.Cert != initial.Cert || c.Key != initial.Key || c.Endpoint != initial.Endpoint || c.Peer != Digest(r.TLS.PeerCertificates[0].Raw) {
 			w.WriteHeader(403)
+			return
+		}
+		if work {
+			c.handleWork(w, r, db, b)
 			return
 		}
 		if r.Method == http.MethodPost && r.RequestURI == "/v1/control" {

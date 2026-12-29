@@ -59,7 +59,7 @@ func (c Config) handleControl(w http.ResponseWriter, r *http.Request, db store.S
 		return
 	}
 	if q.Action == "cancel" && !stopping(d.State) {
-		if d.State != "scheduled" && d.State != "reserved" {
+		if d.State != "scheduled" && d.State != "reserved" && d.State != "leased" {
 			w.WriteHeader(409)
 			return
 		}

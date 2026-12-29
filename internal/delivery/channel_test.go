@@ -8,10 +8,12 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"github.com/Y4NN777/7codagents-orch/internal/workflow"
 	"math/big"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -161,6 +163,47 @@ func TestChannel(t *testing.T) {
 	}
 	if _, e = control("launch"); e == nil {
 		t.Fatal("unexpected operation")
+	}
+	worker := client
+	worker.Mode = "worker"
+	worker.Sessions = []string{"work"}
+	server.Sessions = worker.Sessions
+	config("server", server)
+	if _, e = db.ScheduleRemote(ctx, "work", client.Contract, 1, 0, 1, 10, 10); e != nil {
+		t.Fatal(e)
+	}
+	attempt := strings.Repeat("a", 32)
+	act := func(action, token string, report *workflow.Report) error {
+		_, err := worker.Work(ctx, config("worker", worker), action, "work", token, report)
+		return err
+	}
+	if act("claim", attempt, nil) == nil {
+		t.Fatal("supervisor issued work")
+	}
+	server.Mode = "worker"
+	config("server", server)
+	if e = act("claim", attempt, nil); e != nil {
+		t.Fatal(e)
+	}
+	if act("claim", attempt, nil) == nil || act("renew", strings.Repeat("b", 32), nil) == nil {
+		t.Fatal("duplicate or foreign worker")
+	}
+	if e = act("renew", attempt, nil); e != nil {
+		t.Fatal(e)
+	}
+	report := workflow.Report{Passed: true, Digest: client.Contract, Steps: []workflow.Result{{Action: "invoke", Tool: "contains", Decision: strings.Repeat("a", 64), Input: client.Contract, Output: "private text"}}}
+	if act("report", attempt, &report) == nil {
+		t.Fatal("unbounded text accepted")
+	}
+	report.Steps[0].Output = client.Contract
+	for range 2 {
+		if e = act("report", attempt, &report); e != nil {
+			t.Fatal(e)
+		}
+	}
+	d, e := db.Dispatch(ctx, "work")
+	if e != nil || d.State != "reported" {
+		t.Fatal(d, e)
 	}
 	server.Mode = ""
 	config("server", server)
