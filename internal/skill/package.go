@@ -246,3 +246,14 @@ func Inspect(path string) (Package, error) {
 	p.Digest = fingerprint(p.Files)
 	return p, nil
 }
+
+// Instructions returns the exact inspected SKILL.md snapshot. No sibling
+// scripts or resources are exposed to the context renderer.
+func (p Package) Instructions() string {
+	for _, f := range p.Files {
+		if f.Path == "SKILL.md" {
+			return string(f.data)
+		}
+	}
+	return ""
+}

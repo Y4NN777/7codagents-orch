@@ -688,6 +688,73 @@ keyed by renderer version, UID, mission, authorized search results and
 options. Every request checks access again. Separate CLI processes do
 not share a cache. See the [long trials](verification/adaptive-context.md).
 
+### Token budgets and local context
+
+The following example assumes an existing Ready mission, an operator-selected
+directory containing `engineer.md` and `project.md`, an active skill catalogue
+and a Go module. Each source group is independently optional.
+
+```bash
+orch --json mission context --id M --scope project --query routing --format auto \
+  --profiles "$profiles" --skills "$active_skills" \
+  --graph-root "$module" --package internal/cli \
+  --model gpt-5.6-luna --window 128000 --used 34000 --reserve 8192 \
+  --max-bytes 65536
+```
+
+Use a clean relative package path such as `internal/cli` or `.` for the
+module root. For native launch repeat the options with a `context-` prefix
+(e.g. `--context-profiles`, `--context-skills`, `--context-graph-root`,
+`--context-package`, `--context-model`, `--context-window`, `--context-used`
+and `--context-reserve`) alongside the reviewed digest and native flags above.
+
+The example allocates 85808 estimated tokens and independently limits bytes.
+The window is your allocation. Subtract previous usage and reserved capacity
+for output, tools and host overhead. Token mode compares candidate token
+counts after coverage. Model labels `gpt-5.6-luna` and
+`claude-haiku-4-5-20251001` default to local `o200k_base`. For other labels
+choose `--tokenizer o200k_base` or `--tokenizer cl100k_base` explicitly.
+These reference counts do not set the host model or predict billing.
+Claude's internal tokenizer may differ. Omitting all token flags keeps
+byte-only ranking.
+
+- Profiles are two nonempty UTF-8 files up to 8192 bytes each. Keep the
+  directory under operator control. No home directory discovery occurs.
+- Skills are ranked by distinct matching words from the goal and query.
+  Names carry weight three, metadata one. The first three positive matches
+  in score then name order supply inspected SKILL.md files up to 16 KiB each.
+  This neither runs scripts nor grants tools. Select an active catalogue
+  with only skills authorized for the host.
+- The static graph follows local Go imports from the selected package
+  and records declarations, imports, filenames and file digests. Bounds
+  are 256 files, 1 MiB per file and 8 MiB total. Tests are excluded.
+  Build tags, replacements and nested module resolution are unsupported.
+  Use a trusted immutable checkout corresponding to the intended source.
+
+These local inputs are pinned as untrusted data in every rendering.
+Missing requested profiles, unreadable graph inputs or insufficient room
+block compilation. Review all data sent to the host. Local files are read
+again during compilation, outside the SQLite transaction. Input digests
+and token metadata appear in the launch manifest.
+
+### Incremental sessions
+
+Embedded controllers can call `contextpack.Continue` with a fresh authorized
+snapshot. Start with a nil checkpoint and empty session, confirm a successful
+verified turn using `Turn.Confirm`, then supply that checkpoint and observed
+session ID on the next turn. Dispatch continuations through the same host's
+`Resume`. Keep a dedicated sequential Codex adapter with `RollingResume`
+enabled and call `ForgetRollout` at teardown. Repeat critical note IDs in
+`Options.Require`. Changed records and mandatory inputs are sent again.
+If a previous record becomes stale, disappears or loses access, start
+a new session. Existing host history cannot be erased by a prompt.
+For long catalogs with a known working set, put the active note IDs in
+`Options.Require` on turn one to rank them first. On later turns keep
+those IDs for focused replay or clear them to send only changes. The
+goal and local inputs remain mandatory in either mode.
+Checkpoints are in memory only. Standalone CLI launches always send a
+self-contained reviewed prompt. See [live resumes](verification/session-context.md).
+
 ## Matched skill evaluation
 
 ```bash

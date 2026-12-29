@@ -3,6 +3,7 @@ package contextpack
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"maps"
 	"os"
 	"slices"
 	"sync"
@@ -36,6 +37,7 @@ func (c *Cache) Compile(m mission.Mission, notes []store.Note, o Options) (Resul
 		c.key, c.value = key, value
 	}
 	result := c.value
+	result.Inputs = maps.Clone(result.Inputs)
 	result.Sources = slices.Clone(result.Sources)
 	result.Choices = slices.Clone(result.Choices)
 	return result, nil

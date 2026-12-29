@@ -40,7 +40,7 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 		}
 		var manifest *store.ContextManifest
 		if compiled.digest != "" {
-			result, err := a.compileCurrent(st, id, compiled.query, compiled.options)
+			result, err := a.compileCurrent(st, id, compiled.query, compiled.options, compiled.extra)
 			if err != nil {
 				return nil, err
 			}
@@ -48,7 +48,7 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 				return nil, &codedError{code: ExitBlocked, kind: "context_changed", err: errors.New("context differs from preview")}
 			}
 			prompt = result.Text
-			manifest = &store.ContextManifest{Version: result.Version, Scope: result.Scope, Revision: result.Revision, Format: result.Format, Digest: result.Digest, Canonical: result.Canonical, Sources: result.Sources}
+			manifest = &store.ContextManifest{Inputs: result.Inputs, Model: result.Model, Tokenizer: result.Encoding, Tokens: result.Tokens, TokenLimit: result.TokenLimit, Version: result.Version, Scope: result.Scope, Revision: result.Revision, Format: result.Format, Digest: result.Digest, Canonical: result.Canonical, Sources: result.Sources}
 		}
 		ws, input, err := prepareWorkspace(st, current, source, dest, hostName, authorization, timeout, hostName == "codex" || hostName == "claude-code", nil, append([]string{assignment, scenario, prompt, digestFile}, argv...)...)
 		if err != nil {

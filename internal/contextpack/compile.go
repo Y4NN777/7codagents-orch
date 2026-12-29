@@ -19,6 +19,8 @@ var (
 )
 
 type Options struct {
+	Inputs                []Input
+	Tokens                TokenBudget
 	Scope, Format, Prefer string
 	Budget                int
 	Require               []string
@@ -27,25 +29,31 @@ type Source = store.ContextSource
 
 // Choice explains an auto decision without copying candidate text.
 type Choice struct {
+	Tokens   int    `json:"tokens,omitempty"`
 	Format   string `json:"format"`
 	Status   string `json:"status"`
 	Bytes    int    `json:"bytes"`
 	Retained int    `json:"retained"`
 }
 type Result struct {
-	Choices   []Choice `json:"choices,omitempty"`
-	Version   string   `json:"renderer_version"`
-	Mission   string   `json:"mission_id"`
-	Revision  int64    `json:"revision"`
-	Scope     string   `json:"scope"`
-	Format    string   `json:"format"`
-	Text      string   `json:"text"`
-	Bytes     int      `json:"bytes"`
-	Digest    string   `json:"digest"`
-	Canonical string   `json:"canonical_digest"`
-	Sources   []Source `json:"sources"`
-	Omitted   int      `json:"omitted"`
-	Reason    string   `json:"reason"`
+	Inputs     map[string]string `json:"inputs,omitempty"`
+	Tokens     int               `json:"tokens,omitempty"`
+	Encoding   string            `json:"tokenizer,omitempty"`
+	Model      string            `json:"model,omitempty"`
+	TokenLimit int               `json:"token_limit,omitempty"`
+	Choices    []Choice          `json:"choices,omitempty"`
+	Version    string            `json:"renderer_version"`
+	Mission    string            `json:"mission_id"`
+	Revision   int64             `json:"revision"`
+	Scope      string            `json:"scope"`
+	Format     string            `json:"format"`
+	Text       string            `json:"text"`
+	Bytes      int               `json:"bytes"`
+	Digest     string            `json:"digest"`
+	Canonical  string            `json:"canonical_digest"`
+	Sources    []Source          `json:"sources"`
+	Omitted    int               `json:"omitted"`
+	Reason     string            `json:"reason"`
 }
 type candidate struct {
 	Result
@@ -107,7 +115,7 @@ func Compile(m mission.Mission, notes []store.Note, o Options) (Result, error) {
 	var trace []Choice
 	for _, f := range []string{"json", "markdown", "toon"} {
 		v, err := fit(m, unique, len(required), o, f)
-		choice := Choice{Format: f, Status: "fits", Bytes: v.Bytes, Retained: len(v.Sources)}
+		choice := Choice{Tokens: v.Tokens, Format: f, Status: "fits", Bytes: v.Bytes, Retained: len(v.Sources)}
 		switch {
 		case err == nil:
 			candidates = append(candidates, v)
@@ -129,7 +137,7 @@ func Compile(m mission.Mission, notes []store.Note, o Options) (Result, error) {
 		if a.coverage != b.coverage {
 			return a.coverage > b.coverage
 		}
-		return a.Bytes < b.Bytes
+		return a.cost() < b.cost()
 	})
 	for i := range candidates {
 		candidates[i].Choices = trace
@@ -144,7 +152,7 @@ func Compile(m mission.Mission, notes []store.Note, o Options) (Result, error) {
 		}
 	}
 	for _, v := range candidates {
-		if v.Format == prefer && v.coverage == best.coverage && v.Bytes*100 <= best.Bytes*115 {
+		if v.Format == prefer && v.coverage == best.coverage && v.cost()*100 <= best.cost()*115 {
 			v.Reason = "preferred representation within 15% of smallest at equal coverage"
 			return v.Result, nil
 		}
@@ -155,21 +163,37 @@ func Compile(m mission.Mission, notes []store.Note, o Options) (Result, error) {
 func fit(m mission.Mission, notes []store.Note, required int, o Options, f string) (candidate, error) {
 	d := Document{Mission: m.ID, Revision: m.Revision, Scope: o.Scope, Goal: m.Goal, Notes: []Row{}}
 	v := candidate{Result: Result{Version: Version, Mission: m.ID, Revision: m.Revision, Scope: o.Scope, Format: f, Sources: []Source{}, Reason: "explicit format"}}
+	if len(o.Inputs) > 0 {
+		v.Inputs = map[string]string{}
+		for _, in := range o.Inputs {
+			if !mission.ValidID(in.ID) || in.Body == "" || v.Inputs[in.ID] != "" {
+				return candidate{}, ErrRequired
+			}
+			v.Inputs[in.ID] = hash(in.Body)
+			d.Notes = append(d.Notes, Row{Mission: "@context", ID: in.ID, Revision: 1, Body: in.Body})
+		}
+	}
 	for _, n := range notes {
 		d.Notes = append(d.Notes, Row{Mission: n.Mission, ID: n.ID, Revision: n.Revision, Body: n.Body})
 	}
+	count, enc, limit, err := o.Tokens.meter()
+	if err != nil {
+		return candidate{}, err
+	}
+	v.Encoding, v.TokenLimit, v.Model = enc, limit, o.Tokens.Model
+	fits := func(s string) bool { return len(s) <= o.Budget && (enc == "" || count(s) <= limit) }
 	full, err := render(d, f)
 	if err != nil {
 		return candidate{}, err
 	}
-	if len(full) <= o.Budget {
+	if fits(full) {
 		v.Text = full
 		v.coverage = strings.Repeat("1", len(notes))
 	} else {
-		rows := d.Notes
-		d.Notes = []Row{}
+		rows := d.Notes[len(o.Inputs):]
+		d.Notes = d.Notes[:len(o.Inputs)]
 		v.Text, err = render(d, f)
-		if err != nil || len(v.Text) > o.Budget {
+		if err != nil || !fits(v.Text) {
 			return candidate{}, ErrBudget
 		}
 		for i, row := range rows {
@@ -178,7 +202,7 @@ func fit(m mission.Mission, notes []store.Note, required int, o Options, f strin
 			if err != nil {
 				return candidate{}, err
 			}
-			if len(text) > o.Budget {
+			if !fits(text) {
 				if i < required {
 					return candidate{}, ErrBudget
 				}
@@ -200,6 +224,7 @@ func fit(m mission.Mission, notes []store.Note, required int, o Options, f strin
 	if err != nil {
 		return candidate{}, err
 	}
+	v.Tokens = count(v.Text)
 	v.Bytes = len(v.Text)
 	v.Digest = hash(v.Text)
 	v.Canonical = hash(canonical)
