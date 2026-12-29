@@ -53,15 +53,15 @@ func TestIntegrate(t *testing.T) {
 	write("scratch", "keep")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	p := Plan{Repo: dir, ID: "demo", Base: base, Check: "check.sh", Changes: []Change{{"left", left, []string{"a"}}, {"right", bad, []string{"a"}}}}
+	p := Plan{Repo: dir, ID: "demo", Base: base, Check: "check.sh", Changes: []Change{{Task: "left", Commit: left, Paths: []string{"a"}}, {Task: "right", Commit: bad, Paths: []string{"a"}}}}
 	if _, e := Preview(ctx, p); e == nil {
 		t.Fatal("overlap")
 	}
-	p.Changes[1] = Change{"right", nested, []string{"a/b"}}
+	p.Changes[1] = Change{Task: "right", Commit: nested, Paths: []string{"a/b"}}
 	if _, e := Preview(ctx, p); e == nil {
 		t.Fatal("prefix collision")
 	}
-	p.Changes[1] = Change{"right", right, []string{"wrong"}}
+	p.Changes[1] = Change{Task: "right", Commit: right, Paths: []string{"wrong"}}
 	if _, e := Preview(ctx, p); e == nil {
 		t.Fatal("outside scope")
 	}
@@ -76,7 +76,7 @@ func TestIntegrate(t *testing.T) {
 	}
 	draft := p
 	draft.Batch = &Batch{Mission: "M", Receipt: "R", Artifact: "digest"}
-	draft.Changes = []Change{{"left", "", []string{"a"}}, {"right", "", []string{"b"}}}
+	draft.Changes = []Change{{Task: "left", Commit: "", Paths: []string{"a"}}, {Task: "right", Commit: "", Paths: []string{"b"}}}
 	prepared, err := Prepare(ctx, draft, map[string][]byte{"left": []byte("A"), "right": []byte("B")})
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestIntegrate(t *testing.T) {
 	}
 	t.Run("bundle", func(t *testing.T) {
 		p := draft
-		p.Changes = []Change{{"left", "", []string{"a", "pkg/z"}}, {"right", "", []string{"b"}}}
+		p.Changes = []Change{{Task: "left", Commit: "", Paths: []string{"a", "pkg/z"}}, {Task: "right", Commit: "", Paths: []string{"b"}}}
 		wire := `{"version":1,"files":[{"path":"a","data":"QQ=="},{"path":"pkg/z","data":"AP8="}]}`
 		data := map[string][]byte{"left": []byte(wire), "right": []byte("B")}
 		ready, err := Prepare(ctx, p, data)
@@ -118,6 +118,74 @@ func TestIntegrate(t *testing.T) {
 			if _, err := Prepare(ctx, p, data); err == nil {
 				t.Fatal("accepted invalid bundle", bad)
 			}
+		}
+	})
+	t.Run("edits", func(t *testing.T) {
+		p := draft
+		p.Base = left
+		p.Changes = []Change{{Task: "left", Paths: []string{"a"}, Format: "bundle-v2"}, {Task: "right", Paths: []string{"b"}}}
+		old := git("rev-parse", left+":a")
+		wire := `{"version":2,"files":[{"path":"a","before":"100644:` + old + `","mode":"delete","data":null}]}`
+		data := map[string][]byte{"left": []byte(wire), "right": []byte("B")}
+		hashes := map[string]string{"left": fmt.Sprintf("%x", sha256.Sum256(data["left"])), "right": outputs["right"]}
+		ready, err := Prepare(ctx, p, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if git("ls-tree", ready.Changes[0].Commit, "a") != "" || MatchOutputs(ctx, ready, hashes) != nil {
+			t.Fatal("missing deletion")
+		}
+		review, err := Preview(ctx, ready)
+		if err != nil || len(review.Edits) != 1 || review.Edits[0].After != "absent" || review.Edits[0].Before != "100644:"+old {
+			t.Fatal("review", review, err)
+		}
+		ready.Changes[0].Format = ""
+		if MatchOutputs(ctx, ready, hashes) == nil {
+			t.Fatal("unmarked deletion")
+		}
+		mode := strings.Replace(strings.Replace(wire, "delete", "100755", 1), "null", `"QQ=="`, 1)
+		data["left"] = []byte(mode)
+		executable, err := Prepare(ctx, p, data)
+		if err != nil || !strings.HasPrefix(git("ls-tree", executable.Changes[0].Commit, "a"), "100755 blob "+old) {
+			t.Fatal("mode change", err)
+		}
+		if MatchOutputs(ctx, executable, hashes) == nil {
+			t.Fatal("substituted mode for deletion")
+		}
+		hashes["left"] = fmt.Sprintf("%x", sha256.Sum256(data["left"]))
+		if err := MatchOutputs(ctx, executable, hashes); err != nil {
+			t.Fatal(err)
+		}
+		// A supplied commit must obey the same legacy mode restriction as prepare.
+		legacy := ready
+		legacy.Base = executable.Changes[0].Commit
+		legacy.Changes = append([]Change(nil), ready.Changes...)
+		legacy.Changes[0].Commit = git("commit-tree", left+"^{tree}", "-p", legacy.Base, "-m", "drop execute bit")
+		sibling, err := (repo{ctx, dir}).prepareOne(filepath.Join(t.TempDir(), "index"), legacy.Base, "right", []editFile{{Path: "b", Mode: "100644", Data: []byte("B")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacy.Changes[1].Commit = sibling
+
+		legacy.Changes[0].Format = ""
+		if _, err := Preview(ctx, legacy); err != nil {
+			t.Fatal("invalid test plan", err)
+		}
+		raw := map[string]string{"left": fmt.Sprintf("%x", sha256.Sum256([]byte("A"))), "right": outputs["right"]}
+		if MatchOutputs(ctx, legacy, raw) == nil {
+			t.Fatal("unapproved executable demotion")
+		}
+		executable.Base = bad
+		if MatchOutputs(ctx, executable, hashes) == nil {
+			t.Fatal("different base content")
+		}
+		data["left"] = []byte(strings.Replace(mode, "100755", "100644", 1))
+		if _, err = Prepare(ctx, p, data); err == nil {
+			t.Fatal("unchanged path")
+		}
+		p.Changes[0].Format = "bundle-v9"
+		if _, err = Prepare(ctx, p, data); err == nil {
+			t.Fatal("unrecognized format")
 		}
 	})
 	draft.Changes[1].Paths = []string{"a"}

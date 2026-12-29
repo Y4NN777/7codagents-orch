@@ -24,25 +24,32 @@ func Prepare(ctx context.Context, p Plan, outputs map[string][]byte) (Plan, erro
 		return Plan{}, ErrConflict
 	}
 	tasks, paths := map[string]bool{}, map[string]bool{}
-	bundles := map[string][]batchFile{}
+	bundles := map[string][]editFile{}
 	for _, c := range p.Changes {
 		data, ok := outputs[c.Task]
 		if !ok || !mission.ValidID(c.Task) || tasks[c.Task] || c.Commit != "" {
 			return Plan{}, ErrConflict
 		}
-		files, err := decodeOutput(c.Paths, data)
+		files, err := taskEdits(c, data, base)
 		if err != nil {
 			return Plan{}, err
 		}
 		for _, file := range files {
 			path := file.Path
-			if !validPath(path) || path == p.Check || paths[path] || strings.HasPrefix(base[path], "100755 ") {
+			if !validPath(path) || path == p.Check || paths[path] {
 				return Plan{}, ErrConflict
 			}
 			paths[path] = true
 		}
 		tasks[c.Task] = true
 		bundles[c.Task] = files
+	}
+	for name := range base {
+		for parent := filepath.Dir(name); parent != "."; parent = filepath.Dir(parent) {
+			if paths[parent] {
+				return Plan{}, ErrConflict
+			}
+		}
 	}
 	for path := range paths {
 		for dir := filepath.Dir(path); dir != "."; dir = filepath.Dir(dir) {
@@ -83,15 +90,19 @@ func Prepare(ctx context.Context, p Plan, outputs map[string][]byte) (Plan, erro
 	return p, nil
 }
 
-func (r repo) prepareOne(index, base, task string, files []batchFile) (string, error) {
+func (r repo) prepareOne(index, base, task string, files []editFile) (string, error) {
 	var edits strings.Builder
 	for _, file := range files {
+		if file.Mode == "delete" {
+			fmt.Fprintf(&edits, "0 %s\t%s\x00", strings.Repeat("0", 40), file.Path)
+			continue
+		}
 		raw, err := r.git(string(file.Data), "hash-object", "-w", "--stdin")
 		blob := strings.TrimSpace(raw)
 		if err != nil || !oid.MatchString(blob) {
 			return "", ErrConflict
 		}
-		fmt.Fprintf(&edits, "100644 %s\t%s\x00", blob, file.Path)
+		fmt.Fprintf(&edits, "%s %s\t%s\x00", file.Mode, blob, file.Path)
 	}
 	if _, err := r.index(index, "", "read-tree", base); err != nil {
 		return "", err

@@ -66,3 +66,74 @@ func decodeEdits(paths []string, data []byte, base map[string]string) ([]editFil
 	}
 	return bundle.Files, nil
 }
+
+// FileReview shows the exact Git identity on both sides without copying contents.
+type FileReview struct {
+	Task, Path, Before, After string
+}
+
+func reviewEdit(task, path string, base, files map[string]string) (FileReview, error) {
+	before, err := beforeFile(base[path])
+	if err != nil {
+		return FileReview{}, err
+	}
+	after, err := beforeFile(files[path])
+	if err != nil || before == after {
+		return FileReview{}, ErrConflict
+	}
+	return FileReview{task, path, before, after}, nil
+}
+
+func taskEdits(c Change, data []byte, base map[string]string) ([]editFile, error) {
+	switch c.Format {
+	case editFormat:
+		return decodeEdits(c.Paths, data, base)
+	case "":
+		files, err := decodeOutput(c.Paths, data)
+		if err != nil {
+			return nil, err
+		}
+		edits := make([]editFile, 0, len(files))
+		for _, f := range files {
+			if strings.HasPrefix(base[f.Path], "100755 ") {
+				return nil, ErrConflict
+			}
+			edits = append(edits, editFile{Path: f.Path, Mode: "100644", Data: f.Data})
+		}
+		return edits, nil
+	default:
+		return nil, ErrConflict
+	}
+}
+
+// Reconstruct from immutable trees, including deleted paths, rather than
+// trusting any mode or prior blob supplied by the plan.
+func (r repo) editOutput(c Change, base, files map[string]string) ([]byte, error) {
+	var parts []editFile
+	size := 0
+	for _, path := range c.Paths {
+		review, err := reviewEdit(c.Task, path, base, files)
+		if err != nil {
+			return nil, err
+		}
+		edit := editFile{Path: path, Before: review.Before, Mode: "delete"}
+		if review.After != "absent" {
+			mode, blob, _ := strings.Cut(review.After, ":")
+			raw, err := r.git("", "cat-file", "blob", blob)
+			size += len(raw)
+			if err != nil || size > maxBatchOutput {
+				return nil, ErrConflict
+			}
+			edit.Mode, edit.Data = mode, []byte(raw)
+		}
+		parts = append(parts, edit)
+	}
+	data, err := encodeEdits(parts)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = decodeEdits(c.Paths, data, base); err != nil {
+		return nil, err
+	}
+	return data, nil
+}

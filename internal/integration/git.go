@@ -26,6 +26,7 @@ import (
 type Change struct {
 	Task, Commit string
 	Paths        []string
+	Format       string `json:"format,omitempty"`
 }
 type Batch struct {
 	Mission  string `json:"mission"`
@@ -41,6 +42,7 @@ type Plan struct {
 type Review struct {
 	Tree, Token string
 	Files       []string
+	Edits       []FileReview `json:",omitempty"`
 }
 type Result struct{ Commit, Tree, Ref string }
 
@@ -130,6 +132,9 @@ func Preview(ctx context.Context, p Plan) (Review, error) {
 	tasks := map[string]bool{}
 	expected := maps.Clone(base)
 	for _, c := range p.Changes {
+		if c.Format != "" && (p.Batch == nil || c.Format != editFormat || len(c.Paths) > maxBatchPaths) {
+			return v, ErrConflict
+		}
 		if !mission.ValidID(c.Task) || tasks[c.Task] || !oid.MatchString(c.Commit) || len(c.Paths) == 0 || len(c.Paths) > 4096 {
 			return v, ErrConflict
 		}
@@ -182,6 +187,15 @@ func Preview(ctx context.Context, p Plan) (Review, error) {
 		files, e := r.files(c.Commit)
 		if e != nil {
 			return v, e
+		}
+		if c.Format == editFormat {
+			for _, path := range c.Paths {
+				item, err := reviewEdit(c.Task, path, base, files)
+				if err != nil {
+					return v, err
+				}
+				v.Edits = append(v.Edits, item)
+			}
 		}
 		for _, path := range v.Files {
 			if owners[path] != c.Task {
@@ -485,13 +499,20 @@ func Status(ctx context.Context, p Plan) (Observation, error) {
 func rollbackMessage(p Plan) string { return "Rollback " + p.ID + " to " + p.Base }
 
 // MatchOutputs binds each verified batch output to all the
-// non-executable Git blobs it owns. Preview separately checks the full diff.
+// Git entries it owns. Preview separately checks the full diff.
 func MatchOutputs(ctx context.Context, p Plan, outputs map[string]string) error {
 	if !filepath.IsAbs(p.Repo) || len(outputs) != len(p.Changes) || len(outputs) < 2 || len(outputs) > 32 {
 		return ErrConflict
 	}
 	r := repo{ctx, p.Repo}
 	seen := map[string]bool{}
+	if !oid.MatchString(p.Base) {
+		return ErrConflict
+	}
+	base, err := r.files(p.Base)
+	if err != nil {
+		return err
+	}
 	for _, change := range p.Changes {
 		if seen[change.Task] || outputs[change.Task] == "" || !oid.MatchString(change.Commit) || len(change.Paths) == 0 || len(change.Paths) > maxBatchPaths {
 			return ErrConflict
@@ -501,11 +522,21 @@ func MatchOutputs(ctx context.Context, p Plan, outputs map[string]string) error 
 		if err != nil {
 			return err
 		}
+		if change.Format != "" {
+			if p.Batch == nil || change.Format != editFormat {
+				return ErrConflict
+			}
+			data, err := r.editOutput(change, base, files)
+			if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != outputs[change.Task] {
+				return ErrConflict
+			}
+			continue
+		}
 		var parts []batchFile
 		size := 0
 		for _, path := range change.Paths {
 			blob, ok := strings.CutPrefix(files[path], "100644 blob ")
-			if !validPath(path) || !ok || !oid.MatchString(blob) {
+			if !validPath(path) || !ok || !oid.MatchString(blob) || strings.HasPrefix(base[path], "100755 ") {
 				return ErrConflict
 			}
 			raw, err := r.git("", "cat-file", "blob", blob)
