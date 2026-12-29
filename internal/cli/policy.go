@@ -47,14 +47,14 @@ func bindPolicy(path string, constraints []string) ([]string, error) {
 
 // Evaluate before copying anything. SQLite rechecks the actual input,
 // revision and attempt number before opening the attempt.
-func prepareWorkspace(st store.Store, m mission.Mission, src, dest, resource, authorization string, timeout time.Duration, isolated bool, details ...string) (workspace.Workspace, store.HostWorkspace, error) {
+func prepareWorkspace(st store.Store, m mission.Mission, src, dest, resource, authorization string, timeout time.Duration, isolated bool, batch *batchScope, details ...string) (workspace.Workspace, store.HostWorkspace, error) {
 	var ws workspace.Workspace
 	var input store.HostWorkspace
 	p, err := policy.Load(m.Goal.Constraints)
 	if err != nil {
 		return ws, input, storeError(err)
 	}
-	if p == nil && (authorization != "" || resource == "mixed") {
+	if p == nil && (authorization != "" || resource == "mixed" || batch != nil) {
 		return ws, input, storeError(policy.ErrDenied)
 	}
 	if p != nil {
@@ -79,6 +79,9 @@ func prepareWorkspace(st store.Store, m mission.Mission, src, dest, resource, au
 			return ws, input, workspaceError(err)
 		}
 		r := policy.Request{Actor: policy.Operator, Action: policy.Launch, Resource: resource, Mission: m.ID, Revision: m.Revision, Workspace: dest, Input: digest, Subject: fmt.Sprintf("%x", sha256.Sum256(data)), Attempt: len(attempts) + 1, Timeout: timeout, Isolated: isolated, Authorization: authorization}
+		if batch != nil {
+			r.Graph, r.Parallel = batch.graph, batch.parallel
+		}
 		d := p.Decide(r)
 		switch d.Effect {
 		case policy.Approve:
