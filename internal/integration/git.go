@@ -27,7 +27,14 @@ type Change struct {
 	Task, Commit string
 	Paths        []string
 }
+type Batch struct {
+	Mission  string `json:"mission"`
+	Receipt  string `json:"receipt"`
+	Artifact string `json:"artifact"`
+}
+
 type Plan struct {
+	Batch                 *Batch `json:"batch,omitempty"`
 	Repo, ID, Base, Check string
 	Changes               []Change
 }
@@ -264,6 +271,22 @@ func (r repo) verify(tree, check string) error {
 }
 
 func Apply(ctx context.Context, p Plan, approval string) (Result, error) {
+	if p.Batch != nil {
+		return Result{}, ErrConflict
+	}
+	return apply(ctx, p, approval, nil)
+}
+
+// ApplyBatch rechecks the approved evidence after isolated acceptance,
+// immediately before publishing the immutable candidate.
+func ApplyBatch(ctx context.Context, p Plan, approval string, check func() error) (Result, error) {
+	if p.Batch == nil || check == nil {
+		return Result{}, ErrConflict
+	}
+	return apply(ctx, p, approval, check)
+}
+
+func apply(ctx context.Context, p Plan, approval string, check func() error) (Result, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		return Result{}, ErrConflict
 	}
@@ -288,6 +311,11 @@ func Apply(ctx context.Context, p Plan, approval string) (Result, error) {
 		return Result{}, e
 	}
 	name := ref(p.ID)
+	if check != nil {
+		if e := check(); e != nil {
+			return Result{}, e
+		}
+	}
 	if _, e = r.git("", "update-ref", "--no-deref", "--create-reflog", name, commit, strings.Repeat("0", 40)); e != nil {
 		return Result{}, ErrConflict
 	}

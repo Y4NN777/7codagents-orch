@@ -83,6 +83,19 @@ func TestIntegrate(t *testing.T) {
 	if os.Getenv("ORCH_VERIFY_ISOLATION") != "1" {
 		return
 	}
+	bound := p
+	bound.Batch = &Batch{Mission: "M", Receipt: "R", Artifact: "digest"}
+	batchReview, err := Preview(ctx, bound)
+	if err != nil || batchReview.Token == review.Token {
+		t.Fatal("unbound batch", err)
+	}
+	if _, err = Apply(ctx, bound, batchReview.Token); err == nil {
+		t.Fatal("missing evidence check")
+	}
+	rechecked := false
+	if _, err = ApplyBatch(ctx, bound, batchReview.Token, func() error { rechecked = true; return ErrConflict }); err == nil || !rechecked {
+		t.Fatal("stale batch published")
+	}
 	result, e := Apply(ctx, p, review.Token)
 	if e != nil {
 		t.Fatal(e)

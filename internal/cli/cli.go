@@ -203,7 +203,7 @@ func (a *App) dispatch(args []string) (any, error) {
 	case "skill":
 		return skillCommand(args[1:])
 	case "integration":
-		return integrationCommand(args[1:])
+		return integrationCommand(a.openStore, args[1:])
 	case "workflow":
 		return a.workflowCommand(args[1:])
 	case "knowledge":

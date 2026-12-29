@@ -6,18 +6,21 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/Y4NN777/7codagents-orch/internal/integration"
+	"github.com/Y4NN777/7codagents-orch/internal/mission"
+	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
-func integrationCommand(args []string) (any, error) {
+func integrationCommand(open storeOpener, args []string) (any, error) {
 	if len(args) == 0 {
 		return nil, usagef("integration requires status, preview, apply, verify or rollback")
 	}
 	action := args[0]
 	fs := newFlagSet("integration " + action)
-	path := fs.String("plan", "", "version 1 integration plan")
+	path := fs.String("plan", "", "version 1 or 2 integration plan")
 	var token, current string
 	switch action {
 	case "preview", "status":
@@ -49,11 +52,17 @@ func integrationCommand(args []string) (any, error) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&p) != nil || dec.Decode(new(any)) != io.EOF || p.Version != 1 {
+	if dec.Decode(&p) != nil || dec.Decode(new(any)) != io.EOF || !((p.Version == 1 && p.Batch == nil) || (p.Version == 2 && p.Batch != nil)) {
 		return nil, usagef("invalid integration plan")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	check := func() error { return batchEvidence(ctx, open, p.Plan) }
+	if p.Batch != nil && action != "rollback" && action != "status" {
+		if err := check(); err != nil {
+			return nil, &codedError{code: ExitBlocked, kind: "integration", err: err}
+		}
+	}
 	var out any
 	switch action {
 	case "preview":
@@ -61,9 +70,16 @@ func integrationCommand(args []string) (any, error) {
 	case "status":
 		out, e = integration.Status(ctx, p.Plan)
 	case "apply":
-		out, e = integration.Apply(ctx, p.Plan, token)
+		if p.Batch != nil {
+			out, e = integration.ApplyBatch(ctx, p.Plan, token, check)
+		} else {
+			out, e = integration.Apply(ctx, p.Plan, token)
+		}
 	case "verify":
 		out, e = integration.Verify(ctx, p.Plan, current)
+		if e == nil && p.Batch != nil {
+			e = check()
+		}
 	case "rollback":
 		var id string
 		id, e = integration.Rollback(ctx, p.Plan, current)
@@ -73,4 +89,50 @@ func integrationCommand(args []string) (any, error) {
 		return nil, &codedError{code: ExitBlocked, kind: "integration", err: e}
 	}
 	return out, nil
+}
+
+// The terminal approval identifies an immutable controller receipt. Bind
+// all assignment digests from that same run, never from a previous retry.
+func batchEvidence(ctx context.Context, open storeOpener, p integration.Plan) error {
+	b := p.Batch
+	if !mission.ValidID(b.Mission) || b.Receipt == "" || b.Artifact == "" {
+		return integration.ErrConflict
+	}
+	_, err := withStore(open, func(st store.Store) (any, error) {
+		trace, err := traceData(st, &b.Mission)
+		if err != nil {
+			return nil, err
+		}
+		m := trace["mission"].(mission.Mission)
+		if m.State != mission.Succeeded || m.Reason != "approved receipt "+b.Receipt {
+			return nil, integration.ErrConflict
+		}
+		run := ""
+		for _, r := range trace["receipts"].([]map[string]any) {
+			if r["receipt_id"] == b.Receipt && r["content"] == "matching" && r["decision"] == "READY" && r["artifact"].(map[string]any)["digest"] == b.Artifact {
+				run = r["run_id"].(string)
+			}
+		}
+		if run == "" {
+			return nil, integration.ErrConflict
+		}
+		outputs := map[string]string{}
+		for _, a := range trace["assignments"].([]map[string]any) {
+			if a["run_id"] != run {
+				continue
+			}
+			task, _ := a["task_id"].(string)
+			raw, _ := a["digest"].(string)
+			digest, ok := strings.CutPrefix(raw, "sha256:")
+			if !ok || task == "" || digest == "" || outputs[task] != "" {
+				return nil, integration.ErrConflict
+			}
+			outputs[task] = digest
+		}
+		if len(outputs) != len(trace["tasks"].([]mission.Task)) {
+			return nil, integration.ErrConflict
+		}
+		return nil, integration.MatchOutputs(ctx, p, outputs)
+	})
+	return err
 }

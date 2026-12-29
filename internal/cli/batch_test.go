@@ -2,8 +2,10 @@ package cli
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -77,8 +79,84 @@ func TestBatchMission(t *testing.T) {
 		}
 	}
 	trace("matching")
+	evidence := call("trace", "--id", "M-001")["receipts"].([]any)[0].(map[string]any)
+	afterEdit := batchIntegration(t, db, r["receipt_id"].(string), evidence["artifact"].(map[string]any)["digest"].(string))
 	if err := os.WriteFile(filepath.Join(root, "ws", "results", "both"), []byte("changed"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	trace("stale")
+	afterEdit()
+}
+
+func batchIntegration(t *testing.T, db, receipt, digest string) func() {
+	t.Helper()
+	repo := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		c := exec.Command("git", args...)
+		c.Dir = repo
+		out, e := c.CombinedOutput()
+		if e != nil {
+			t.Fatal(args, e, string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if e := os.WriteFile(filepath.Join(repo, name), []byte(text), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("config", "user.name", "Test")
+	git("config", "user.email", "test@example.org")
+	write("test.sh", "test \"$(cat a b)\" = \"$(cat c)\"\n")
+	git("add", "test.sh")
+	git("commit", "-qm", "base")
+	base := git("rev-parse", "HEAD")
+	changes := []map[string]any{}
+	for i, data := range []string{"A", "B", "AB"} {
+		path := string("abc"[i])
+		git("switch", "-qc", "task-"+path, base)
+		write(path, data)
+		git("add", path)
+		git("commit", "-qm", path)
+		changes = append(changes, map[string]any{"task": strings.ToUpper(path), "paths": []string{path}, "commit": git("rev-parse", "HEAD")})
+	}
+	git("switch", "-q", "main")
+	batch := map[string]string{"mission": "M-001", "receipt": receipt, "artifact": digest}
+	plan := map[string]any{"version": 2, "repo": repo, "id": "batch", "base": base, "check": "test.sh", "changes": changes, "batch": batch}
+	run := func(want int, action string, args ...string) map[string]any {
+		t.Helper()
+		raw, e := json.Marshal(plan)
+		if e != nil {
+			t.Fatal(e)
+		}
+		write("plan", string(raw))
+		code, env := runDB(t, db, append([]string{"integration", action, "--plan", filepath.Join(repo, "plan")}, args...)...)
+		if code != want {
+			t.Fatal(action, code, env.Error)
+		}
+		if code != 0 {
+			return nil
+		}
+		return resultMap(t, env)
+	}
+	token := run(0, "preview")["Token"].(string)
+	batch["receipt"] = "M-001-000001"
+	run(ExitBlocked, "preview")
+	batch["receipt"] = receipt
+	changes[0]["task"], changes[1]["task"] = "B", "A"
+	run(ExitBlocked, "preview")
+	changes[0]["task"], changes[1]["task"] = "A", "B"
+	merged := run(0, "apply", "--approve", token)["Commit"].(string)
+	run(0, "verify", "--expect", merged)
+	return func() {
+		run(ExitBlocked, "verify", "--expect", merged)
+		run(ExitBlocked, "preview")
+		run(0, "rollback", "--expect", merged)
+		if run(0, "status")["state"] != "rolled_back" {
+			t.Fatal("lost rollback")
+		}
+	}
 }
