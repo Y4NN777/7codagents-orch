@@ -30,3 +30,6 @@ orch:contains a rdf:Property .
 orch:status a rdf:Property .
 orch:revision a rdf:Property .
 orch:digest a rdf:Property .
+orch:Session a rdfs:Class .
+orch:inSession rdfs:domain orch:Run ; rdfs:range orch:Session .
+orch:resumes rdfs:domain orch:Run ; rdfs:range orch:Run .

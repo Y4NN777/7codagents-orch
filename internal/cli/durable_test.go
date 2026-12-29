@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -71,6 +72,11 @@ func TestDurableNativeCLI(t *testing.T) {
 	code, env := runDB(t, db, "mission", "budget", "--id", "M")
 	if code != 0 || resultMap(t, env)["reported_nusd"] != float64(200000000) || resultMap(t, env)["remaining_nusd"] != float64(0) {
 		t.Fatal(code, env)
+	}
+	code, env = runDB(t, db, "mission", "graph", "--id", "M", "--project", "P", "--from", "Session:M-run-1", "--depth", "1")
+	raw, _ := json.Marshal(env.Result)
+	if code != 0 || bytes.Contains(raw, []byte("sess1")) || !bytes.Contains(raw, []byte("Run:M-run-2")) || !bytes.Contains(raw, []byte("resumes")) {
+		t.Fatal(code, string(raw))
 	}
 	if calls != 2 || resumed != 1 {
 		t.Fatal(calls, resumed)

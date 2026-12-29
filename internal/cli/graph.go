@@ -65,6 +65,19 @@ func projectGraph(st store.Store, id, project string, notes []store.Note) (graph
 	if e != nil {
 		return empty, storeError(e)
 	}
+	turns, e := st.NativeTurns(context.Background(), id)
+	if e != nil {
+		return empty, storeError(e)
+	}
+	byRun := map[string]int{}
+	for i, r := range turns {
+		if r.Generation != i {
+			return empty, graph.ErrGraph
+		}
+		if r.Session != "" && r.Session == turns[0].Session {
+			byRun[r.RunID] = i
+		}
+	}
 	var runs []graph.Run
 	for _, event := range events {
 		if event.Sequence > trace["sequence"].(int64) {
@@ -74,6 +87,12 @@ func projectGraph(st store.Store, id, project string, notes []store.Note) (graph
 			continue
 		}
 		r := graph.Run{ID: event.RunID}
+		if i, ok := byRun[r.ID]; ok {
+			r.Session = turns[0].RunID
+			if i > 0 {
+				r.Previous = turns[i-1].RunID
+			}
+		}
 		r.Revision, _ = event.Payload["base_revision"].(string)
 		if c, ok := event.Payload["context"]; ok {
 			raw, _ := json.Marshal(c)

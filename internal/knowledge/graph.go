@@ -29,6 +29,7 @@ type Graph struct {
 	Edges            []Edge
 }
 type Run struct {
+	Session, Previous  string
 	ID, Task, Revision string
 	Skills             map[string]string
 }
@@ -81,6 +82,12 @@ func Project(project string, m mission.Mission, tasks []mission.Task, deps []mis
 	}
 	for _, r := range runs {
 		run := add("Run", r.ID, "", "")
+		if r.Session != "" {
+			link(run, "inSession", add("Session", r.Session, "", ""))
+			if r.Previous != "" {
+				link(run, "resumes", "Run:"+r.Previous)
+			}
+		}
 		if r.Task != "" {
 			link("Task:"+r.Task, "executedBy", run)
 		} else {
@@ -91,7 +98,7 @@ func Project(project string, m mission.Mission, tasks []mission.Task, deps []mis
 		}
 		for id, digest := range r.Skills {
 			if strings.HasPrefix(id, "skill-") && digest != "" {
-				link(run, "uses", add("SkillVersion", id+"@"+digest, digest, ""))
+				link(run, "uses", add("SkillVersion", id+"@"+digest, digest, "selected"))
 			}
 		}
 	}
