@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
+	"github.com/Y4NN777/7codagents-orch/internal/host"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,5 +34,37 @@ func TestEnrichedContext(t *testing.T) {
 	}
 	if code, _ := runDB(t, db, append(args, "--used", "920")...); code != ExitBlocked {
 		t.Fatal(code)
+	}
+
+	app := newTestApp(&bytes.Buffer{}, &bytes.Buffer{})
+	app.DBPath = db
+	calls := 0
+	app.Codex = scriptedHost{name: "codex", events: func(spec host.LaunchSpec) []host.Event {
+		calls++
+		if spec.Prompt != m["text"] {
+			t.Fatal("different message")
+		}
+		return []host.Event{
+			scriptEvent(spec, 1, "one", "run.started", map[string]any{"session_id": "session"}),
+			scriptEvent(spec, 2, "two", "run.terminated", map[string]any{"outcome": "exited", "exit_code": 0, "session_id": "session"}),
+		}
+	}}
+	launch := []string{"mission", "run", "--id", "M", "--host", "codex", "--source", newSource(t), "--workspace", filepath.Join(t.TempDir(), "ws"), "--timeout", "15s", "--native-opt-in", "--context-digest", m["digest"].(string)}
+	for i := 4; i < len(args); i += 2 {
+		launch = append(launch, "--context-"+strings.TrimPrefix(args[i], "--"), args[i+1])
+	}
+	for _, body := range []string{"Changed", "Regions"} {
+		if err := os.WriteFile(filepath.Join(root, "project.md"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		c, env := runApp(t, app, launch...)
+		if body == "Changed" && (c != ExitBlocked || calls != 0) || body == "Regions" && (c != 0 || calls != 1) {
+			t.Fatal(c, calls, env.Error)
+		}
+	}
+	_, events := runDB(t, db, "mission", "events", "--id", "M")
+	raw, _ := json.Marshal(events)
+	if !bytes.Contains(raw, []byte("go-graph")) || !bytes.Contains(raw, []byte("o200k_base")) || bytes.Contains(raw, []byte("Concise")) || bytes.Contains(raw, []byte("Check regions")) {
+		t.Fatal("manifest provenance or privacy")
 	}
 }
