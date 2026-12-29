@@ -1113,6 +1113,24 @@ occurrences. Times are offsets from the first UTC instant. A 24h interval
 always means 86400 seconds. Each occurrence has its own single-use ID.
 The entire schedule rolls back if any ID already exists.
 
+To set an allowance, add both `--budget-nusd 1000000000` and
+`--reserve-nusd 400000000` to the schedule command. This example admits
+two occurrences and leaves 0.20 USD available. Both one-time and recurring
+schedules support these flags. Omitting both retains the unbudgeted mode.
+Schema v11 links the scheduled IDs to one allowance. A claim checks the
+remaining balance inside its SQLite write transaction, including when
+invoked via `workflow run` for a due ID. A rejected occurrence remains
+scheduled. Inspect `workflow status` or `workflow history` for amounts.
+
+The workflow protocol has no trusted price receipt. Every claimed run
+therefore holds its full reservation, including after success, interruption
+or an uncertain outcome. Cancellation before a claim costs no reservation.
+These amounts control admission only. They cannot enforce provider invoices.
+The waiter compares the profile bytes while waiting, before reserving,
+periodically during execution and before publishing a result. Removing or
+changing the file invalidates this invocation even for a formatting edit.
+An active cancellation remains subject to the termination limits above.
+
 ```bash
 orch --json workflow schedule --session daily --at 2027-01-01T12:00:00Z --every 24h --count 3 --profile policy.json --spec workflow.json
 orch --json workflow cancel --session daily.2

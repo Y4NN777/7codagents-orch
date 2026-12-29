@@ -23,7 +23,9 @@ injected-host coverage. Recheck live provider behavior independently.
 summaries over mutual TLS to a SQLite inbox. The [loopback check](../tests/delivery-smoke.sh)
 covers a recurring schedule, cancellation, receiver restart, duplicate
 delivery and grant withdrawal. Scheduling still needs a foreground waiter.
-Distributed worker leases and recurring budget enforcement remain open.
+[Schedule allowances](CLI.md#recurring-local-workflows) cover local
+concurrent admission and retain uncertain spend. Distributed worker
+leases and settlement against provider charges remain open.
 
 ## Where the design holds
 
