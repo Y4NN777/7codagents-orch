@@ -290,29 +290,44 @@ func Apply(ctx context.Context, p Plan, approval string) (Result, error) {
 
 // Rollback restores only the exact first parent tree, retaining the
 // integration and its worker commits in the ancestry.
-func Rollback(ctx context.Context, dir, id, current, base string) (string, error) {
-	if !mission.ValidID(id) || !oid.MatchString(current) || !oid.MatchString(base) || !filepath.IsAbs(dir) {
+func Rollback(ctx context.Context, p Plan, current string) (string, error) {
+	if _, ok := ctx.Deadline(); !ok || !oid.MatchString(current) {
 		return "", ErrConflict
 	}
-	r := repo{ctx, dir}
-	if parent, e := r.id("rev-parse", current+"^1"); e != nil || parent != base {
-		return "", ErrConflict
-	}
-	if _, e := r.id("rev-parse", current+"^3"); e != nil {
-		return "", ErrConflict
-	}
-	tree, e := r.id("rev-parse", base+"^{tree}")
+	v, e := Preview(ctx, p)
 	if e != nil {
 		return "", e
 	}
-	restored, e := r.id("commit-tree", tree, "-p", current, "-m", "Rollback "+id+" to "+base)
+	r := repo{ctx, p.Repo}
+	// A broken acceptance check must not prevent restoring the reviewed base.
+	if e = r.matchIntegration(p, v, current); e != nil {
+		return "", e
+	}
+	tree, e := r.id("rev-parse", p.Base+"^{tree}")
 	if e != nil {
 		return "", e
 	}
-	if _, e = r.git("", "update-ref", "--no-deref", ref(id), restored, current); e != nil {
+	restored, e := r.id("commit-tree", tree, "-p", current, "-m", "Rollback "+p.ID+" to "+p.Base)
+	if e != nil {
+		return "", e
+	}
+	if _, e = r.git("", "update-ref", "--no-deref", ref(p.ID), restored, current); e != nil {
 		return "", ErrConflict
 	}
 	return restored, nil
+}
+
+func (r repo) matchIntegration(p Plan, v Review, expected string) error {
+	parents := []string{p.Base}
+	for _, c := range p.Changes {
+		parents = append(parents, c.Commit)
+	}
+	metadata, e := r.git("", "show", "-s", "--format=%T%n%P%n%B", expected)
+	want := v.Tree + "\n" + strings.Join(parents, " ") + "\n" + integrationMessage(p.ID, v.Token)
+	if e != nil || strings.TrimRight(metadata, "\n") != want {
+		return ErrConflict
+	}
+	return nil
 }
 
 // Receipt attests to the combined tree at the time of the isolated check.
@@ -339,14 +354,8 @@ func Verify(ctx context.Context, p Plan, expected string) (Receipt, error) {
 	if !current() {
 		return Receipt{}, ErrConflict
 	}
-	parents := []string{p.Base}
-	for _, c := range p.Changes {
-		parents = append(parents, c.Commit)
-	}
-	metadata, e := r.git("", "show", "-s", "--format=%T%n%P%n%B", expected)
-	want := v.Tree + "\n" + strings.Join(parents, " ") + "\n" + integrationMessage(p.ID, v.Token)
-	if e != nil || strings.TrimRight(metadata, "\n") != want {
-		return Receipt{}, ErrConflict
+	if e = r.matchIntegration(p, v, expected); e != nil {
+		return Receipt{}, e
 	}
 	if e = r.verify(v.Tree, p.Check); e != nil {
 		return Receipt{}, e

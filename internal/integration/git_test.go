@@ -99,7 +99,10 @@ func TestIntegrate(t *testing.T) {
 	if _, e := Verify(ctx, changed, result.Commit); e == nil {
 		t.Fatal("different plan with identical tree")
 	}
-	restored, e := Rollback(ctx, dir, p.ID, result.Commit, base)
+	if _, e := Rollback(ctx, changed, result.Commit); e == nil {
+		t.Fatal("rollback accepted different tasks for same tree")
+	}
+	restored, e := Rollback(ctx, p, result.Commit)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -110,7 +113,7 @@ func TestIntegrate(t *testing.T) {
 	if _, e := Verify(ctx, p, result.Commit); e == nil {
 		t.Fatal("stale integration receipt after rollback")
 	}
-	if _, e = Rollback(ctx, dir, p.ID, result.Commit, base); e == nil {
+	if _, e = Rollback(ctx, p, result.Commit); e == nil {
 		t.Fatal("stale rollback")
 	}
 }

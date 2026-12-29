@@ -64,7 +64,7 @@ func integrationCommand(args []string) (any, error) {
 		out, e = integration.Verify(ctx, p.Plan, current)
 	case "rollback":
 		var id string
-		id, e = integration.Rollback(ctx, p.Repo, p.ID, current, p.Base)
+		id, e = integration.Rollback(ctx, p.Plan, current)
 		out = map[string]any{"commit": id}
 	}
 	if e != nil {
