@@ -65,6 +65,17 @@ func runStub() int {
 		return 2
 	}
 	scenario := os.Getenv("ORCH_CODEX_STUB_SCENARIO")
+	if scenario == "local-resume" {
+		path := filepath.Join(os.Getenv("CODEX_HOME"), "sessions", "2026", "12", "29", "rollout-stub-thread-stub-1.jsonl")
+		if args[1] == "resume" {
+			if data, err := os.ReadFile(path); err != nil || string(data) != "session" {
+				return 1
+			}
+		} else if os.MkdirAll(filepath.Dir(path), 0700) != nil || os.WriteFile(path, []byte("session"), 0600) != nil {
+			return 2
+		}
+		scenario = "success"
+	}
 	if scenario == "state-check" {
 		codexHome := os.Getenv("CODEX_HOME")
 		home := os.Getenv("HOME")
@@ -232,6 +243,7 @@ func stubHost(t *testing.T, scenario string, extraEnv ...string) *codex.Host {
 	fixed := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	return codex.New(codex.Options{
 		Path:          os.Args[0],
+		SingleResume:  scenario == "local-resume",
 		Env:           env,
 		ProbeEnv:      []string{"ORCH_CODEX_STUB=1"},
 		IsolationPath: stubIsolation(t),
@@ -1198,4 +1210,38 @@ func processAliveOrZombie(pid int) bool {
 	}
 	state := text[idx+2]
 	return state != 'Z' && state != 'X'
+}
+
+func TestLocalSessionResume(t *testing.T) {
+	h := stubHost(t, "local-resume")
+	launch := stubSpec(t)
+	launch.RunID = "first"
+	_, stream, err := h.Start(launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := hosttest.Collect(t, stream)
+	if events[len(events)-1].Payload["result"] != "success" {
+		t.Fatal("launch failed")
+	}
+	resume := stubResumeSpec(t)
+	resume.Workspace = launch.Workspace
+	resume.RunID = "second"
+	wrong := resume
+	wrong.MissionID = "other"
+	if _, _, err := h.Resume(wrong); err == nil {
+		t.Fatal("accepted cross-mission resume")
+	}
+	_, stream, err = h.Resume(resume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events = hosttest.Collect(t, stream)
+	if events[len(events)-1].Payload["result"] != "success" {
+		t.Fatal("resume lost local session")
+	}
+	resume.RunID = "third"
+	if _, _, err := h.Resume(resume); err == nil {
+		t.Fatal("replayed consumed rollout")
+	}
 }
