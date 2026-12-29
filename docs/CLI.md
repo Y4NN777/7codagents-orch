@@ -1150,8 +1150,8 @@ coordinates local processes on trusted storage. Cross-host worker leases remain 
 Use a dedicated controller on each side. The receiving controller stores
 a summary in its own SQLite inbox (schema v10). The sender reads completed
 reports from its own local database. Keep both databases and all TLS
-material outside worker access. The network listener exposes only
-`PUT /v1/results`. It offers no remote command execution.
+material outside worker access. The default delivery mode accepts only `PUT /v1/results`.
+[Remote supervision](#remote-supervision) requires a separate grant mode.
 
 After scheduling, copy the exact session IDs and contract digest from
 the schedule response. Prepare one private grant file per side using
@@ -1208,6 +1208,34 @@ Run `ORCH_VERIFY_DELIVERY=1 scripts/check.sh` with Bash, OpenSSL and jq
 to exercise two local processes with temporary certificates. This checks
 loopback transport and receiver restart. Multi-host deployment and
 worker supervision require separate qualification.
+
+## Remote supervision
+
+Use the same TLS prerequisites and grant format as [result delivery](#result-delivery).
+Set `mode` on both sides according to the approved authority. Use
+`observe` to read status and `supervise` to read status and request
+cancellation. Both modes disable result writes. Missing mode or
+`deliver` permits only the original delivery protocol.
+
+On the controller holding the scheduled sessions, run the receiver with
+its scheduler database and a control grant. Configure the peer endpoint,
+channel, exact session list, contract digest, expiry and certificate pins
+on the operator side. Use separate identities for unrelated peers.
+
+```bash
+orch --json --db scheduler.db workflow receive --channel controller.json --listen 127.0.0.1:9443
+# On the operator side
+orch --json workflow status --remote operator.json --session daily.1
+orch --json workflow cancel --remote operator.json --session daily.1
+```
+
+The listener reloads grants on each `POST /v1/control`. The operator
+requires a matching remote session and contract in the response. It never
+falls back to the local database when the endpoint fails. A pending timer
+can become `cancelled`. For active work, `stop_requested` records intent
+and prevents late publication. Query status after an uncertain response.
+Repeating cancellation returns the existing stop state. The endpoint
+cannot launch commands, read raw inputs or transfer worker leases.
 
 ## Concurrent Git integration
 

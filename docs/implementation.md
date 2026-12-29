@@ -26,6 +26,9 @@ delivery and grant withdrawal. Scheduling still needs a foreground waiter.
 [Schedule allowances](CLI.md#recurring-local-workflows) cover local
 concurrent admission and retain uncertain spend. Distributed worker
 leases and settlement against provider charges remain open.
+[Remote supervision](CLI.md#remote-supervision) adds scoped status and
+cancellation to the TLS listener. The two-process test uses loopback,
+with distinct SQLite files and the same session name on both sides.
 
 ## Where the design holds
 
