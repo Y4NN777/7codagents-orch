@@ -34,7 +34,7 @@ authenticated Claude behavior, USD cost, general provider compatibility,
 persistent Codex state or cross-process resume;
 default/automatic wiring of Claude Code or Codex
 into `mission run`; native host output verification; dependency-aware task
-dispatch, approval policy, independent verifier receipts, ontology,
+dispatch, general approval policy, verification of native work, ontology,
 evaluations, external agent delegation or direct capabilities. Local fixture
 execution is advisory in effect even when the CLI does not use a separate
 consent flag; it does not establish a completed feature mission.
@@ -123,6 +123,6 @@ capability/profile tradeoff; `check.sh`, `verify-isolation.sh` and free
 [Codex live verification](verification/P0.4-codex-live.md) on another host
 passed one launch and one resume with a bounded opt-in in-memory rollout.
 Claude still requires a signed-in live check. Keep native execution opt-in.
-P0.5 enforces policy and independent verification;
+The [first P0.5 slice](verification/P0.5-local.md) enforces independent checks and explicit approval for trusted local fixtures.
 P0.6 exercises the first mixed-mode mission. Retain the full capability vision
 and claim only observed guarantees.
