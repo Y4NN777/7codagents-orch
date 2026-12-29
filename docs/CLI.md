@@ -748,6 +748,10 @@ enabled and call `ForgetRollout` at teardown. Repeat critical note IDs in
 `Options.Require`. Changed records and mandatory inputs are sent again.
 If a previous record becomes stale, disappears or loses access, start
 a new session. Existing host history cannot be erased by a prompt.
+For long catalogs with a known working set, put the active note IDs in
+`Options.Require` on turn one to rank them first. On later turns keep
+those IDs for focused replay or clear them to send only changes. The
+goal and local inputs remain mandatory in either mode.
 Checkpoints are in memory only. Standalone CLI launches always send a
 self-contained reviewed prompt. See [live resumes](verification/session-context.md).
 
