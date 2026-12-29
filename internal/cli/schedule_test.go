@@ -33,6 +33,15 @@ func TestScheduleCLI(t *testing.T) {
 		}
 		return e
 	}
+	call(0, "schedule", "daily", "--at", "2025-01-01T00:00:00Z", "--every", "24h", "--count", "3")
+	call(0, "wait", "daily.1")
+	call(ExitInconsistent, "wait", "daily.1")
+	call(0, "cancel", "daily.2")
+	call(ExitInconsistent, "wait", "daily.2")
+	call(0, "wait", "daily.3")
+	call(0, "schedule", "collision.2", "--at", "2025-01-01T00:00:00Z")
+	call(ExitInconsistent, "schedule", "collision", "--at", "2025-01-01T00:00:00Z", "--every", "1h", "--count", "3")
+	call(0, "schedule", "collision.1", "--at", "2025-01-01T00:00:00Z")
 	call(0, "schedule", "later", "--at", time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 	call(ExitInconsistent, "run", "later")
 	call(0, "cancel", "later")

@@ -18,6 +18,7 @@ type Store interface {
 	NativeTurns(context.Context, string) ([]NativeTurn, error)
 	DispatchHistory(context.Context, int) ([]Dispatch, error)
 	Schedule(context.Context, string, string, int64) error
+	ScheduleSeries(context.Context, string, string, int64, int64, int) ([]Dispatch, error)
 	CancelDispatch(context.Context, string) error
 	Reserve(context.Context, string, string) error
 	FinishDispatch(context.Context, string, string, bool) error

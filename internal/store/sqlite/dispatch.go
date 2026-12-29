@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
@@ -66,4 +67,33 @@ func (s *DB) DispatchHistory(ctx context.Context, limit int) ([]store.Dispatch, 
 		out = append(out, d)
 	}
 	return out, rows.Err()
+}
+
+// ScheduleSeries reserves all occurrence identities in one transaction.
+// Each occurrence has its own due time, cancellation and single-use claim.
+func (s *DB) ScheduleSeries(ctx context.Context, id, contract string, first, interval int64, count int) ([]store.Dispatch, error) {
+	const lastSecond int64 = 253402300799
+	if !mission.ValidID(id) || contract == "" || count < 2 || count > 1000 || interval < 1 || first < 1 || first > lastSecond || interval > (lastSecond-first)/int64(count-1) {
+		return nil, store.ErrInvalidRun
+	}
+	updated := formatTime(time.Now())
+	var occurrences []store.Dispatch
+	e := inTx(ctx, s.db, func(tx *sql.Tx) error {
+		for i := 0; i < count; i++ {
+			name := fmt.Sprintf("%s.%d", id, i+1)
+			if !mission.ValidID(name) {
+				return store.ErrInvalidRun
+			}
+			due := first + int64(i)*interval
+			if e := changed(tx.ExecContext(ctx, `INSERT INTO dispatches(session,contract,state,updated,due) VALUES(?,?,'scheduled',?,?) ON CONFLICT DO NOTHING`, name, contract, updated, due)); e != nil {
+				return e
+			}
+			occurrences = append(occurrences, store.Dispatch{Session: name, Contract: contract, State: "scheduled", Updated: updated, Due: due})
+		}
+		return nil
+	})
+	if e != nil {
+		return nil, e
+	}
+	return occurrences, nil
 }

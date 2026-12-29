@@ -78,7 +78,11 @@ func (a *App) workflowCommand(args []string) (any, error) {
 	op := args[0]
 	fs := newFlagSet("workflow " + op)
 	var at string
+	var every time.Duration
+	count := 1
 	if op == "schedule" {
+		fs.DurationVar(&every, "every", 0, "interval between scheduled runs")
+		fs.IntVar(&count, "count", 1, "number of scheduled occurrences")
 		fs.StringVar(&at, "at", "", "RFC3339 due time")
 	}
 	session := fs.String("session", "", "single-use dispatch identifier")
@@ -144,6 +148,16 @@ func (a *App) workflowCommand(args []string) (any, error) {
 				report, err := preflight(p, w, adapter)
 				if err != nil {
 					return workflowResult(report, err)
+				}
+				if count != 1 || every != 0 {
+					if count < 2 || count > 1000 || every < time.Second || every%time.Second != 0 || !mission.ValidID(fmt.Sprintf("%s.%d", *session, count)) {
+						return nil, usagef("use --count 2..1000 and --every in whole seconds with a bounded session ID")
+					}
+					occurrences, e := st.ScheduleSeries(ctx, *session, contract, due.Unix(), int64(every/time.Second), count)
+					if e != nil {
+						return nil, storeError(e)
+					}
+					return map[string]any{"occurrences": occurrences}, nil
 				}
 				if err := st.Schedule(ctx, *session, contract, due.Unix()); err != nil {
 					return nil, storeError(err)
