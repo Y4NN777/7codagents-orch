@@ -36,6 +36,7 @@ type record struct {
 	Previous                   Snapshot
 }
 type Lease struct {
+	prepared  bool
 	Recovered bool
 	Previous  Snapshot
 	file      *os.File
@@ -58,7 +59,36 @@ func private(f *os.File, dir bool) bool {
 	return ok && int(st.Uid) == os.Getuid() && info.Mode().Perm()&0077 == 0 && ((dir && info.IsDir()) || (!dir && info.Mode().IsRegular() && st.Nlink == 1))
 }
 func Begin(dir string, k Key, generation int, artifact string) (*Lease, error) {
+	l, e := Prepare(dir, k, generation, artifact)
+	if e != nil {
+		return nil, e
+	}
+	if e = l.Reserve(); e != nil {
+		l.Close()
+		return nil, e
+	}
+	return l, nil
+}
+
+// Prepare locks and validates the previous turn without publishing a new
+// dispatch. A rejected SQLite transaction can close it without consuming it.
+func Prepare(dir string, k Key, generation int, artifact string) (*Lease, error) {
 	return acquire(dir, k, generation, artifact, nil)
+}
+
+// Reserve must succeed after the SQLite attempt opens and before host I/O.
+func (l *Lease) Reserve() error {
+	if l.file == nil || !l.prepared {
+		return ErrState
+	}
+	l.prepared = false
+	r := l.state
+	r.Pending = true
+	if e := l.save(r); e != nil {
+		return e
+	}
+	l.state = r
+	return nil
 }
 
 // Receipt is supplied only by a trusted independent supervisor after checking
@@ -167,11 +197,7 @@ func acquire(dir string, k Key, generation int, artifact string, receipt *Receip
 	state.Before = artifact
 	recovered := state.Staged
 	state.Staged = false
-	state.Pending = true
-	l := &Lease{Recovered: recovered, box: box, state: state, file: d, Previous: state.Previous}
-	if e = l.save(state); e != nil {
-		return nil, e
-	}
+	l := &Lease{prepared: true, Recovered: recovered, box: box, state: state, file: d, Previous: state.Previous}
 	ok = true
 	return l, nil
 }

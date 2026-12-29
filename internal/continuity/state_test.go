@@ -223,3 +223,32 @@ func TestInterruptedEffect(t *testing.T) {
 		t.Fatal("attempt identity")
 	}
 }
+
+func TestPrepareWithoutDispatch(t *testing.T) {
+	setupRestartKey(t)
+	d := t.TempDir()
+	os.Chmod(d, 0700)
+	k := Key{"claude-code", "M", "task", "model", t.TempDir()}
+	a, e := Prepare(d, k, 0, "before")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if a.Stage(Snapshot{Session: "one", Artifact: "after", Context: []byte("x")}) == nil {
+		t.Fatal("unreserved stage")
+	}
+	a.Close()
+	b, e := Prepare(d, k, 0, "before")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = b.Reserve(); e != nil {
+		t.Fatal(e)
+	}
+	if b.Reserve() == nil {
+		t.Fatal("second reservation")
+	}
+	b.Close()
+	if _, e = Prepare(d, k, 0, "before"); e == nil {
+		t.Fatal("blind replay")
+	}
+}
