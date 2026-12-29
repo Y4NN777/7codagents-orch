@@ -17,6 +17,7 @@ type Lease struct{ Session, Contract, Peer, Channel, Attempt string }
 // Store is the controller's durable state port. A transition and its event
 // are committed atomically, with an optimistic revision check.
 type Store interface {
+	SettleDispatch(context.Context, Charge) error
 	ScheduleRemote(context.Context, string, string, int64, int64, int, int64, int64) ([]Dispatch, error)
 	Claim(context.Context, Lease, int64) error
 	Renew(context.Context, Lease, int64) error
@@ -108,6 +109,7 @@ type Note struct {
 
 // Dispatch is a durable single-use reservation, including uncertain outcomes.
 type Dispatch struct {
+	Charge     *Charge         `json:"charge,omitempty"`
 	Remote     bool            `json:"remote,omitempty"`
 	LeaseUntil int64           `json:"lease_until,omitempty"`
 	Budget     *DispatchBudget `json:"budget,omitempty"`
@@ -143,11 +145,21 @@ type ContextManifest struct {
 	Sources    []ContextSource   `json:"sources"`
 }
 
-// DispatchBudget counts held reservations, never inferred provider charges.
+// Charge is an operator-reconciled final billing line. No raw invoice is stored.
+type Charge struct {
+	Session  string `json:"session"`
+	Contract string `json:"contract_digest"`
+	Report   string `json:"report_digest"`
+	Source   string `json:"source_digest"`
+	Amount   int64  `json:"charged_nusd"`
+}
+
+// DispatchBudget counts held reservations and confirmed charges separately.
 type DispatchBudget struct {
 	Series    string `json:"series"`
 	Ceiling   int64  `json:"budget_nusd"`
 	Reserve   int64  `json:"reserve_nusd"`
 	Held      int64  `json:"held_nusd"`
+	Charged   int64  `json:"charged_nusd"`
 	Remaining int64  `json:"remaining_nusd"`
 }

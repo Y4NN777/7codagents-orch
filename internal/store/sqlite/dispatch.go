@@ -25,13 +25,16 @@ func (s *DB) Reserve(ctx context.Context, id, contract string) error {
 	})
 }
 
+const pendingClaims = `(SELECT count(*) FROM dispatches x LEFT JOIN dispatch_charges c ON c.dispatch_id=x.session WHERE x.series=b.series AND x.state NOT IN ('scheduled','cancelled') AND c.dispatch_id IS NULL)`
+const billed = `(SELECT coalesce(sum(c.amount),0) FROM dispatches x JOIN dispatch_charges c ON c.dispatch_id=x.session WHERE x.series=b.series)`
+
 func checkAllowance(ctx context.Context, tx *sql.Tx, id string) error {
 	// Include the new claim in the count. Roll the state transition back on
 	// exhaustion. Division avoids overflow at the maximum integer ceiling.
 	var exceeded bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM dispatch_budgets b JOIN dispatches d ON d.series=b.series
- WHERE d.session=? AND (SELECT count(*) FROM dispatches x WHERE x.series=b.series AND x.state NOT IN ('scheduled','cancelled'))>b.ceiling/b.reserve
+ WHERE d.session=? AND (`+billed+`>b.ceiling OR `+pendingClaims+`>(b.ceiling-`+billed+`)/b.reserve)
  )`, id).Scan(&exceeded)
 	if err != nil {
 		return err
@@ -50,20 +53,26 @@ func (s *DB) FinishDispatch(ctx context.Context, id, contract string, pass bool)
 }
 
 const dispatchQuery = `SELECT session,contract,state,updated,due,remote,coalesce((SELECT expires FROM dispatch_leases l WHERE l.session=d.session),0),coalesce(d.series,''),coalesce(ceiling,0),coalesce(reserve,0),
- CASE WHEN d.series IS NULL THEN 0 ELSE (SELECT count(*) FROM dispatches x WHERE x.series=d.series AND x.state NOT IN ('scheduled','cancelled')) END
- FROM dispatches d LEFT JOIN dispatch_budgets b ON b.series=d.series`
+ ` + pendingClaims + `,` + billed + `,coalesce(c.report_digest,''),coalesce(c.source_digest,''),coalesce(c.amount,0)
+ FROM dispatches d LEFT JOIN dispatch_budgets b ON b.series=d.series LEFT JOIN dispatch_charges c ON c.dispatch_id=d.session`
 
 func scanDispatch(row interface{ Scan(...any) error }) (store.Dispatch, error) {
 	var d store.Dispatch
 	var b store.DispatchBudget
 	var n int64
-	err := row.Scan(&d.Session, &d.Contract, &d.State, &d.Updated, &d.Due, &d.Remote, &d.LeaseUntil, &b.Series, &b.Ceiling, &b.Reserve, &n)
+	var charge store.Charge
+	err := row.Scan(&d.Session, &d.Contract, &d.State, &d.Updated, &d.Due, &d.Remote, &d.LeaseUntil, &b.Series, &b.Ceiling, &b.Reserve, &n, &b.Charged, &charge.Report, &charge.Source, &charge.Amount)
 	if d.State == "leased" && d.LeaseUntil <= time.Now().Unix() {
 		d.State = "unknown"
 	}
 	if err == nil && b.Series != "" {
 		b.Held = n * b.Reserve
-		b.Remaining = b.Ceiling - b.Held
+		b.Remaining = b.Ceiling - b.Held - b.Charged
+		if charge.Source != "" {
+			charge.Session = d.Session
+			charge.Contract = d.Contract
+			d.Charge = &charge
+		}
 		d.Budget = &b
 	}
 	return d, err
