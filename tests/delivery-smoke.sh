@@ -20,7 +20,7 @@ cleanup() {
   fi
   stop_receiver
   rm -f -- "$work"/{ca.key,ca.pem,ca.srl,extensions,policy,spec,server.log,first,second,receipt}
-  rm -f -- "$work"/{receiver,sender}.{key,csr,crt,json,db,db-wal,db-shm,db-journal}
+  rm -f -- "$work"/{receiver,sender}.{key,csr,crt,json,tmp,db,db-wal,db-shm,db-journal}
   rmdir "$work"
 }
 trap cleanup EXIT
@@ -71,6 +71,21 @@ cmp first second
 jq -e '.result.state=="verified" and (.result|length)==7' receipt >/dev/null
 if grep -q 'private text' receipt; then exit 1; fi
 if "$bin" --json --db receiver.db workflow inbox --channel team --session daily.2 >/dev/null; then exit 1; fi
+# The remote controller has its own schedule. A delivery grant confers no control.
+"$bin" --json --db receiver.db workflow schedule "${args[@]}" --every 1s --at 2025-01-01T00:00:00Z >/dev/null
+set_mode() {
+  jq --arg mode "$2" '.mode=$mode' "$1.json" >"$1.tmp"
+  mv "$1.tmp" "$1.json"
+}
+set_mode sender supervise
+if sender cancel --remote sender.json --session daily.1 >/dev/null; then exit 1; fi
+set_mode receiver observe
+sender status --remote sender.json --session daily.1 | jq -e '.result.state=="scheduled"' >/dev/null
+if sender cancel --remote sender.json --session daily.1 >/dev/null; then exit 1; fi
+set_mode receiver supervise
+sender cancel --remote sender.json --session daily.1 | jq -e '.result.state=="cancelled"' >/dev/null
+sender status --session daily.1 | jq -e '.result.state=="verified"' >/dev/null
+set_mode sender deliver
 rm receiver.json
 if sender deliver --channel sender.json >/dev/null; then exit 1; fi
 echo "delivery smoke: PASSED"

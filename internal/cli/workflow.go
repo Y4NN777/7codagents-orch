@@ -11,6 +11,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/Y4NN777/7codagents-orch/internal/delivery"
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
 	"github.com/Y4NN777/7codagents-orch/internal/policy"
 	"github.com/Y4NN777/7codagents-orch/internal/provider"
@@ -57,11 +58,32 @@ func (a *App) workflowCommand(args []string) (any, error) {
 	if len(args) > 0 && (args[0] == "result" || args[0] == "status" || args[0] == "cancel") {
 		fs := newFlagSet("workflow " + args[0])
 		session := fs.String("session", "", "dispatch identifier")
+		var remote string
+		if args[0] != "result" {
+			fs.Func("remote", "remote supervision grant", func(path string) error {
+				if path == "" || remote != "" {
+					return errors.New("specify one nonempty grant path")
+				}
+				remote = path
+				return nil
+			})
+		}
 		if err := parseFlags(fs, args[1:]); err != nil {
 			return nil, err
 		}
 		if !mission.ValidID(*session) {
 			return nil, usagef("workflow %s requires --session", args[0])
+		}
+		if remote != "" {
+			grant, e := delivery.Load(remote)
+			if e != nil {
+				return nil, deliveryError(e)
+			}
+			d, e := grant.Control(context.Background(), remote, args[0], *session)
+			if e != nil {
+				return nil, deliveryError(e)
+			}
+			return d, nil
 		}
 		return withStore(a.openStore, func(st store.Store) (any, error) {
 			if args[0] == "cancel" {
