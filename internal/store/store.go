@@ -41,6 +41,7 @@ type Store interface {
 	Dispatch(context.Context, string) (Dispatch, error)
 	PutNote(context.Context, Note, int64) (Note, error)
 	ChangeNote(context.Context, string, string, int64, string, string) error
+	SummarizeNative(context.Context, string, string, string) (SessionSummary, error)
 	SummarizeSessions(context.Context, string, string, string) (SessionSummary, error)
 	SearchSessions(context.Context, string, string, string) ([]SessionMatch, error)
 	SearchNotes(context.Context, string, string) ([]Note, error)

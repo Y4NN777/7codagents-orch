@@ -129,7 +129,7 @@ func matchesNote(terms []string, id, mission, body string) bool {
 // visibility. Sharing a note later cannot publish private launch history.
 func (s *DB) SearchSessions(ctx context.Context, scope, query, missionID string) ([]store.SessionMatch, error) {
 	out := []store.SessionMatch{}
-	err := s.visitSessions(ctx, scope, query, missionID, func(v store.SessionMatch, _ string) bool {
+	err := s.visitSessions(ctx, scope, query, missionID, false, func(v store.SessionMatch, _ string) bool {
 		out = append(out, v)
 		return len(out) < 100
 	})
@@ -142,6 +142,16 @@ func (s *DB) SearchSessions(ctx context.Context, scope, query, missionID string)
 // Scan all matching attempts in one snapshot, independently of search pagination.
 // Consecutive rows belong to the same run until the run ID changes.
 func (s *DB) SummarizeSessions(ctx context.Context, scope, query, missionID string) (store.SessionSummary, error) {
+	return s.summarize(ctx, scope, query, missionID, false)
+}
+
+// SummarizeNative excludes independent runs. The resume transaction checks
+// every original source of every managed generation again before admission.
+func (s *DB) SummarizeNative(ctx context.Context, scope, query, missionID string) (store.SessionSummary, error) {
+	return s.summarize(ctx, scope, query, missionID, true)
+}
+
+func (s *DB) summarize(ctx context.Context, scope, query, missionID string, nativeOnly bool) (store.SessionSummary, error) {
 	if !mission.ValidID(missionID) {
 		return store.SessionSummary{}, store.ErrInvalidRun
 	}
@@ -149,7 +159,7 @@ func (s *DB) SummarizeSessions(ctx context.Context, scope, query, missionID stri
 	terms := strings.Fields(strings.ToLower(query))
 	last := ""
 	seen := map[string]bool{}
-	err := s.visitSessions(ctx, scope, query, missionID, func(v store.SessionMatch, body string) bool {
+	err := s.visitSessions(ctx, scope, query, missionID, nativeOnly, func(v store.SessionMatch, body string) bool {
 		summary.MatchedPairs++
 		if last != v.Run {
 			if last == "" {
@@ -174,7 +184,7 @@ func (s *DB) SummarizeSessions(ctx context.Context, scope, query, missionID stri
 	return summary, nil
 }
 
-func (s *DB) visitSessions(ctx context.Context, scope, query, missionID string, visit func(store.SessionMatch, string) bool) error {
+func (s *DB) visitSessions(ctx context.Context, scope, query, missionID string, nativeOnly bool, visit func(store.SessionMatch, string) bool) error {
 	terms := strings.Fields(strings.ToLower(query))
 	if len(terms) == 0 || (scope != "project" && scope != "private" && scope != "shared") {
 		return store.ErrInvalidRun
@@ -187,8 +197,9 @@ func (s *DB) visitSessions(ctx context.Context, scope, query, missionID string, 
  JOIN json_each(e.payload_json,'$.context.sources') src ON src.type='object'
  WHERE e.type='run.started' AND e.source='controller' AND e.host_event_id='' AND a.ended_at<>''
  AND json_extract(e.payload_json,'$.context.scope')=? AND (?='' OR a.mission_id=?)
+ AND (NOT ? OR n.generation IS NOT NULL)
  AND `+currentMemory+`
- ORDER BY a.ended_at DESC,a.run_id,src.key`, owner("private"), scope, missionID, missionID, owner("private"))
+ ORDER BY a.ended_at DESC,a.run_id,src.key`, owner("private"), scope, missionID, missionID, nativeOnly, owner("private"))
 	if err != nil {
 		return err
 	}

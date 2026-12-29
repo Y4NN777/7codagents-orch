@@ -165,9 +165,17 @@ func TestResumeRejectsRevokedMemory(t *testing.T) {
 			}
 		}
 		if i == 2 {
+			summary, err := db.SummarizeNative(ctx, "project", "version", "M")
+			if err != nil || summary.Runs != 1 || summary.LatestRun != "M-run-1" || summary.Excerpts[0].Text != "version one" {
+				t.Fatal(summary, err)
+			}
 			checkSamples(1)
 			if e = db.ChangeNote(ctx, "project", "config", 1, "delete", ""); e != nil {
 				t.Fatal(e)
+			}
+			summary, err = db.SummarizeNative(ctx, "project", "version", "M")
+			if err != nil || summary.Runs != 0 {
+				t.Fatal(summary, err)
 			}
 			checkSamples(0)
 			w.Context = nil
@@ -234,6 +242,10 @@ func TestSessionSearchCorrection(t *testing.T) {
 	check("private", "RÉSUMÉ routing", "Origin", 0)
 	check("private", "RÉSUMÉ routing", "M", 1)
 	check("private", "RÉSUMÉ", "", 2)
+	summary, err := db.SummarizeNative(ctx, "private", "résumé", "M")
+	if err != nil || summary.Runs != 0 {
+		t.Fatal("included independent attempt", summary, err)
+	}
 	note.Body = "corrected limits"
 	if _, err = db.PutNote(ctx, note, note.Revision); err != nil {
 		t.Fatal(err)
