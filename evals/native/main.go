@@ -233,6 +233,20 @@ func (t *trial) run() error {
 	return t.managed(app, root, src, dst, g)
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--example-contexts" {
+		if err := examples(os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--audit-chain" {
+		if err := audit(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--summary" {
 		if err := summarize(os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)

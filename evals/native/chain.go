@@ -18,7 +18,7 @@ func (c *chain) prepare(name, src, path, previous string, g *mission.Goal) error
 	}
 	want := "MANGO HELLO, ADA"
 	c.Row = "R05"
-	g.Statement = "Edit only greet.sh. Implement --shout using Bash parameter expansion to uppercase the entire greeting, then prepend the selected prefix value and one space."
+
 	if name == "codex" {
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() || info.Size() > 65536 {
@@ -34,11 +34,11 @@ func (c *chain) prepare(name, src, path, previous string, g *mission.Goal) error
 		c.Parent = previous
 		c.Row = "R10"
 		want += " LIME"
-		g.Statement = "Edit only greet.sh. Preserve the existing --shout prefix and uppercase greeting, and append one space followed by the selected suffix value to --shout output."
+
 	} else if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		return errors.New("handoff path occupied")
 	}
-	g.Statement += " Preserve normal greetings and errors. Change the file directly. Do not run tests, commit or modify any other file. Work only in this directory. Reply briefly."
+	g.Statement = statement(c.Row)
 	file := filepath.Join(src, "tests", "acceptance.sh")
 	original, err := os.ReadFile(file)
 	if err != nil {
@@ -82,4 +82,12 @@ func publish(path string, data []byte) error {
 	}
 	_, err = f.Write(data)
 	return errors.Join(err, f.Close())
+}
+
+func statement(row string) string {
+	text := "Edit only greet.sh. Implement --shout using Bash parameter expansion to uppercase the entire greeting, then prepend the selected prefix value and one space."
+	if row == "R10" {
+		text = "Edit only greet.sh. Preserve the existing --shout prefix and uppercase greeting, and append one space followed by the selected suffix value to --shout output."
+	}
+	return text + " Preserve normal greetings and errors. Change the file directly. Do not run tests, commit or modify any other file. Work only in this directory. Reply briefly."
 }
