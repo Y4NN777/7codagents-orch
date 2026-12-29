@@ -475,3 +475,52 @@ func TestMixedSessionOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBatchAuthorization(t *testing.T) {
+	db, _ := openTemp(t)
+	ctx := context.Background()
+	readyMission(t, db, "M")
+	p, err := policy.Parse([]byte(`{"version":1,"workspace_root":"/tmp","timeout_seconds":10,"max_attempts":1,"require_isolation":true,"no_network":true,"rules":[{"actor":"operator","action":"launch","resource":"batch","effect":"allow"},{"actor":"controller","action":"delegate","resource":"isolated-bash","effect":"allow"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(id string) {
+		if _, err := db.AddTask(ctx, "M", mission.Task{ID: id}, nil, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("first")
+	begin := func(graph string, limit string) error {
+		r := policy.Request{Graph: graph, Parallel: 2, Actor: policy.Operator, Action: policy.Launch, Resource: "batch", Mission: "M", Revision: 2, Workspace: "/tmp/ws", Input: "digest", Subject: "script", Timeout: time.Second, Attempt: 1, Isolated: true}
+		_, _, _, err := db.BeginHostRun(ctx, "M", 2, store.HostWorkspace{Root: r.Workspace, Digest: r.Input, Revision: "base", Request: &r}, []string{graph, limit}, "batch", at)
+		return err
+	}
+	if err := begin("stale", "2"); !errors.Is(err, policy.ErrDenied) {
+		t.Fatalf("unprofiled batch: %v", err)
+	}
+	if _, err := db.db.Exec(`UPDATE missions SET goal_json=json_set(goal_json,'$.constraints',json_array(?)) WHERE mission_id='M'`, p.Bind()); err != nil {
+		t.Fatal(err)
+	}
+	if err := begin("stale", "2"); !errors.Is(err, store.ErrStaleRevision) {
+		t.Fatal(err)
+	}
+
+	graph := func() string {
+		tasks, deps, err := db.Tasks(ctx, "M")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mission.GraphDigest(tasks, deps)
+	}
+	old := graph()
+	add("second")
+	if err := begin(old, "2"); !errors.Is(err, store.ErrStaleRevision) {
+		t.Fatal("stale graph", err)
+	}
+	if err := begin(graph(), "3"); !errors.Is(err, policy.ErrDenied) {
+		t.Fatal("changed parallelism", err)
+	}
+	if err := begin(graph(), "2"); err != nil {
+		t.Fatal(err)
+	}
+}

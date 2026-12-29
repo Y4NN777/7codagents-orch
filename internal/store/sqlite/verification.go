@@ -75,13 +75,13 @@ func verificationProfile(ctx context.Context, tx *sql.Tx, a store.Attempt, m mis
 			return verification.Profile{}, nil
 		}
 		fallthrough
-	case "codex", "claude-code":
+	case "codex", "claude-code", "batch":
 		var base workspace.Artifact
 		err := tx.QueryRowContext(ctx, `SELECT coalesce(json_extract(payload_json,'$.base_revision'),''),coalesce(json_extract(payload_json,'$.base_digest'),'')
  FROM events WHERE mission_id=? AND run_id=? AND attempt=? AND type='run.started'
  AND host_event_id='' AND source='controller'`, a.MissionID, a.RunID, a.Attempt).Scan(&base.Revision, &base.Digest)
 		if err != nil || base.Revision == "" || base.Digest == "" {
-			return verification.Profile{}, fmt.Errorf("%w: missing native input baseline", store.ErrVerification)
+			return verification.Profile{}, fmt.Errorf("%w: missing isolated input baseline", store.ErrVerification)
 		}
 		return verification.Native(base), nil
 	default:
