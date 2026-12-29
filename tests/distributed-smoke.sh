@@ -82,6 +82,8 @@ review=$(jq -er '.result.report_digest' first)
 expected="sha256:$(printf 'private text' | sha256sum | cut -d' ' -f1)"
 owner review "${task[@]}" --report-digest "$review" --output-digest "$expected" | jq -e '.result.state=="verified"' >/dev/null
 channel observe
+worker events --remote grant --session remote --after 1 |
+  jq -e '.result.cursor==4 and [.result.events[].state]==["leased","reported","verified"]' >/dev/null
 worker status --remote grant --session remote | jq -e '.result.state=="verified"' >/dev/null
 daily=(--session daily "${common[@]}" --count 2)
 owner schedule "${daily[@]}" --every 1s "${at[@]}" >/dev/null

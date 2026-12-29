@@ -46,6 +46,8 @@ grant() {
 grant receiver sender
 grant sender receiver
 start_receiver() {
+  # Finish database migrations before timing socket readiness.
+  "$bin" --json --db "${1:-receiver.db}" workflow history --limit 1 >/dev/null
   "$bin" --json --db "${1:-receiver.db}" workflow receive --listen "$address" --channel receiver.json >server.log &
   pid=$!
   for _ in {1..100}; do
@@ -88,8 +90,32 @@ if sender cancel --remote sender.json --session daily.1 >/dev/null; then exit 1;
 set_mode receiver observe
 sender status --remote sender.json --session daily.1 | jq -e '.result.state=="scheduled"' >/dev/null
 if sender cancel --remote sender.json --session daily.1 >/dev/null; then exit 1; fi
+# Observe transitions live, with a bounded wait and no worker content.
+watch_session() {
+  : >second
+  timeout 12 "$bin" --json --db sender.db workflow events --remote sender.json --session "$1" --follow >first 2>second &
+  sender_pid=$!
+  for _ in {1..80}; do
+    if [[ -s second ]]; then break; fi
+    sleep 0.05
+  done
+  jq -se 'length==1 and .[0].state=="scheduled" and .[0].sequence==1' second >/dev/null
+}
+watch_session daily.2
+set_mode receiver deliver
+if wait "$sender_pid"; then exit 1; fi
+sender_pid=
+jq -e '.error.kind=="delivery_refused"' first >/dev/null
+set_mode receiver observe
+watch_session daily.1
 set_mode receiver supervise
 sender cancel --remote sender.json --session daily.1 | jq -e '.result.state=="cancelled"' >/dev/null
+wait "$sender_pid"
+sender_pid=
+jq -se 'map(.state)==["scheduled","cancelled"] and map(.sequence)==[1,2]' second >/dev/null
+jq -e '.result.cursor==2 and .result.state=="cancelled"' first >/dev/null
+sender events --remote sender.json --session daily.1 --after 1 |
+  jq -e '.result.cursor==2 and [.result.events[].state]==["cancelled"]' >/dev/null
 sender status --session daily.1 | jq -e '.result.state=="verified"' >/dev/null
 # A worker receives only the reviewed contract and never a remote command.
 worker_args=(--session remote --profile policy --spec spec)
