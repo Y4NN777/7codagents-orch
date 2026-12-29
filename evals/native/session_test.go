@@ -1,0 +1,42 @@
+package main
+
+import (
+	"github.com/Y4NN777/7codagents-orch/internal/contextpack"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestSessionFixture(t *testing.T) {
+	for _, arm := range []string{"full", "delta"} {
+		f, e := newRelease(t.TempDir())
+		if e != nil {
+			t.Fatal(e)
+		}
+		var cp *contextpack.Checkpoint
+		for i := 0; i < 5; i++ {
+			turn, name, want, e := f.compile(i, "gpt-5.6-luna", cp, "sample", i*10000)
+			if e != nil || len(turn.Sources)+turn.Reused != 80 || len(turn.Inputs) < 4 || turn.Tokens <= 0 {
+				t.Fatal(i, e, turn.Tokens)
+			}
+			if i > 0 && arm == "delta" && turn.Reused < 79 {
+				t.Fatal(turn.Reused)
+			}
+			if f.verify(name, want) == nil {
+				t.Fatal("unchanged workspace accepted")
+			}
+			if e = os.WriteFile(filepath.Join(f.work, name), []byte(want), 0644); e != nil {
+				t.Fatal(e)
+			}
+			if e = f.verify(name, want); e != nil {
+				t.Fatal(e)
+			}
+			if arm == "delta" {
+				cp, e = turn.Confirm("sample")
+				if e != nil {
+					t.Fatal(e)
+				}
+			}
+		}
+	}
+}
