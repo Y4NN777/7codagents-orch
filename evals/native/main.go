@@ -100,16 +100,20 @@ func (t *trial) direct(h host.Host, src, dst string, g mission.Goal) error {
 	t.Decision = report.Decision
 	return err
 }
-func (t *trial) managed(app *cli.App, root, src, dst string, g mission.Goal) error {
-	app.DBPath = filepath.Join(root, "state.db")
-	call := func(args ...string) (map[string]any, error) {
-		return invoke(app, append([]string{"mission"}, args...)...)
-	}
+func (t *trial) profile(root string) policy.Profile {
 	p := policy.Profile{Version: 1, MaxAttempts: 1, TimeoutSeconds: int(limit.Seconds()), WorkspaceRoot: root, AllowUnknownCost: true, RequireIsolation: true}
 	for _, action := range []string{policy.Launch, policy.Verify, policy.Review} {
 		p.Rules = append(p.Rules, policy.Rule{Actor: policy.Operator, Action: action, Resource: t.Provider, Effect: policy.Allow})
 	}
 	p.Rules = append(p.Rules, policy.Rule{Actor: policy.Controller, Action: policy.Delegate, Resource: t.Provider, Effect: policy.Allow}, policy.Rule{Actor: policy.Controller, Action: policy.Invoke, Resource: "file.digest", Effect: policy.Allow})
+	return p
+}
+func (t *trial) managed(app *cli.App, root, src, dst string, g mission.Goal) error {
+	app.DBPath = filepath.Join(root, "state.db")
+	call := func(args ...string) (map[string]any, error) {
+		return invoke(app, append([]string{"mission"}, args...)...)
+	}
+	p := t.profile(root)
 	data, err := json.Marshal(p)
 	if err != nil {
 		return err
@@ -265,6 +269,13 @@ func (t *trial) run() error {
 	return t.managed(app, root, src, dst, g)
 }
 func main() {
+	if len(os.Args) == 4 && os.Args[1] == "--example-long" {
+		if err := examplesLong(os.Args[2], os.Args[3], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 4 && os.Args[1] == "--live-long" {
 		if err := runLong(os.Args[2], os.Args[3], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
