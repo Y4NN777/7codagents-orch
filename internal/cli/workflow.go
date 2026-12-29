@@ -109,8 +109,8 @@ func (a *App) workflowCommand(args []string) (any, error) {
 			return d, nil
 		})
 	}
-	if len(args) == 0 || (args[0] != "run" && args[0] != "schedule" && args[0] != "wait" && args[0] != "capabilities") {
-		return nil, usagef("workflow requires capabilities, run, schedule, wait, cancel, history or status")
+	if len(args) == 0 || (args[0] != "run" && args[0] != "schedule" && args[0] != "wait" && args[0] != "tick" && args[0] != "capabilities") {
+		return nil, usagef("workflow requires capabilities, run, schedule, wait, tick, cancel, history or status")
 	}
 	op := args[0]
 	fs := newFlagSet("workflow " + op)
@@ -119,7 +119,7 @@ func (a *App) workflowCommand(args []string) (any, error) {
 	var budget, reserve int64
 	budgeted := false
 	count := 1
-	if op == "wait" {
+	if op == "wait" || op == "tick" {
 		fs.IntVar(&count, "count", 1, "number of scheduled occurrences")
 	}
 	if op == "schedule" {
@@ -232,6 +232,8 @@ func (a *App) workflowCommand(args []string) (any, error) {
 					return nil, storeError(err)
 				}
 				return st.Dispatch(ctx, *session)
+			case "tick":
+				return tickSchedule(ctx, st, *session, contract, count, p, w, adapter, authorized)
 			case "wait":
 				if count != 1 {
 					return waitSeries(ctx, st, *session, contract, count, p, w, adapter, authorized)
@@ -433,4 +435,48 @@ func waitSeries(ctx context.Context, st store.Store, prefix, contract string, co
 		series[i] = finished
 	}
 	return map[string]any{"occurrences": series}, nil
+}
+
+// tickSchedule lets an external timer resume a reviewed schedule without
+// holding a foreground process. Execute at most one occurrence per tick.
+// The actual claim still races through the same atomic budget reservation.
+func tickSchedule(ctx context.Context, st store.Store, prefix, contract string, count int, p policy.Profile, w workflow.Spec, adapter *provider.Adapter, authorized func() bool) (any, error) {
+	if count < 1 || count > 1000 || count > 1 && !mission.ValidID(fmt.Sprintf("%s.%d", prefix, count)) {
+		return nil, usagef("tick requires 1 to 1000 occurrences with bounded identifiers")
+	}
+	var pending []store.Dispatch
+	for i := 1; i <= count; i++ {
+		id := prefix
+		if count > 1 {
+			id = fmt.Sprintf("%s.%d", prefix, i)
+		}
+		d, e := st.Dispatch(ctx, id)
+		if e != nil {
+			return nil, storeError(e)
+		}
+		if d.Contract != contract || d.Due < 1 {
+			return nil, storeError(store.ErrStaleRevision)
+		}
+		switch d.State {
+		case "verified", "cancelled":
+		case "scheduled":
+			pending = append(pending, d)
+		default:
+			return nil, storeError(store.ErrStaleRevision)
+		}
+	}
+	executed := ""
+	if len(pending) > 0 && pending[0].Due <= time.Now().Unix() {
+		id := pending[0].Session
+		if result, e := executeClaim(ctx, st, id, contract, p, w, adapter, authorized); e != nil {
+			return result, e
+		}
+		executed = id
+		pending = pending[1:]
+	}
+	next := store.Dispatch{}
+	if len(pending) > 0 {
+		next = pending[0]
+	}
+	return map[string]any{"executed": executed, "next": next.Session, "next_due_unix": next.Due}, nil
 }

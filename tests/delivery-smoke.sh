@@ -59,6 +59,9 @@ start_receiver
 sender cancel --session daily.2 >/dev/null
 "$bin" --json --db sender.db workflow deliver --follow --channel sender.json >first &
 sender_pid=$!
+sender tick "${args[@]}" | jq -e '.result.executed=="daily.1" and .result.next==""' >/dev/null
+# A new timer process and a restarted waiter must both skip the settled work.
+sender tick "${args[@]}" | jq -e '.result.executed=="" and .result.next==""' >/dev/null
 sender wait "${args[@]}" >/dev/null
 wait "$sender_pid"
 sender_pid=

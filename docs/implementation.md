@@ -22,7 +22,7 @@ injected-host coverage. Recheck live provider behavior independently.
 [Result delivery](CLI.md#result-delivery) now transfers terminal workflow
 summaries over mutual TLS to a SQLite inbox. The [loopback check](../tests/delivery-smoke.sh)
 covers a recurring schedule, cancellation, receiver restart, duplicate
-delivery and grant withdrawal. Scheduling still needs a foreground waiter.
+delivery and grant withdrawal. An external timer can now invoke `workflow tick` without a long-running waiter.
 [Schedule allowances](CLI.md#recurring-local-workflows) cover local
 concurrent admission and retain uncertain spend. Distributed worker
 leases and settlement against provider charges remain open.
@@ -138,7 +138,7 @@ registration with live hosts and a combined A+B mission remain open.
 | --- | --- | --- |
 | FR21 | [Typed profiles](../internal/policy/policy.go) and workload-specific format selection | Model fallback and role configuration. |
 | FR22 | [Scoped notes](../internal/store/sqlite/notes.go) and session fingerprints | Searchable prior transcripts, summaries and deletion propagation. |
-| FR23 | [One-time scheduling](CLI.md#one-time-scheduling-and-supervision) | Recurrence, budget reservation and delivery. |
+| FR23 | [Recurring workflows and timer ticks](CLI.md#recurring-local-workflows), allowances and mTLS delivery | Cross-host leases and provider settlement. |
 | FR24 | [CLI workflow status](../internal/cli/workflow.go), history and interruption | Interactive redirection and authorized remote controls. |
 | FR25 | [Local execution](../internal/execution) | Container and SSH backend conformance. A development container is a separate concern. |
 | FR26 | [Local tools](../internal/workflow) with explicit grants | MCP discovery and plugin configuration. |

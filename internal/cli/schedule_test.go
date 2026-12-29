@@ -145,3 +145,48 @@ func interruptProvider(t *testing.T, revoke bool) {
 		}
 	}
 }
+
+func TestTimerTick(t *testing.T) {
+	root, db := t.TempDir(), dbPath(t)
+	profile, spec := filepath.Join(root, "policy"), filepath.Join(root, "spec")
+	if e := os.WriteFile(profile, []byte(fmt.Sprintf(`{"version":1,"workspace_root":%q,"timeout_seconds":5,"max_attempts":1,"rules":[{"actor":"controller","action":"invoke","resource":"contains","effect":"allow"}]}`, root)), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(spec, []byte(`{"version":1,"id":"W","input":"ok","steps":[{"tool":"contains","match":"ok"}]}`), 0600); e != nil {
+		t.Fatal(e)
+	}
+	run := func(op, id string, extra ...string) map[string]any {
+		t.Helper()
+		args := []string{"workflow", op, "--session", id, "--profile", profile, "--spec", spec}
+		code, r := runDB(t, db, append(args, extra...)...)
+		if code != 0 {
+			t.Fatal(op, code, r.Error)
+		}
+		return resultMap(t, r)
+	}
+	past := "2025-01-01T00:00:00Z"
+	run("schedule", "later", "--at", time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+	if r := run("tick", "later"); r["executed"] != "" || r["next"] != "later" {
+		t.Fatal(r)
+	}
+	run("schedule", "once", "--at", past)
+	if r := run("tick", "once"); r["executed"] != "once" || r["next"] != "" {
+		t.Fatal(r)
+	}
+	if r := run("tick", "once"); r["executed"] != "" {
+		t.Fatal("replay", r)
+	}
+	run("schedule", "series", "--at", past, "--every", "1s", "--count", "3", "--budget-nusd", "10", "--reserve-nusd", "5")
+	if code, _ := runDB(t, db, "workflow", "cancel", "--session", "series.2"); code != 0 {
+		t.Fatal(code)
+	}
+	if r := run("tick", "series", "--count", "3"); r["executed"] != "series.1" || r["next"] != "series.3" {
+		t.Fatal(r)
+	}
+	if r := run("tick", "series", "--count", "3"); r["executed"] != "series.3" || r["next"] != "" {
+		t.Fatal(r)
+	}
+	if r := run("tick", "series", "--count", "3"); r["executed"] != "" || r["next"] != "" {
+		t.Fatal(r)
+	}
+}

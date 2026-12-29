@@ -1142,7 +1142,20 @@ Restart the waiter with the same arguments. It skips previously verified
 and cancelled occurrences. It stops on unresolved or failed work. A late
 waiter can execute several overdue occurrences in order. A running waiter
 can stop when another process cancels the occurrence it is waiting for.
-The schedule runs only while a foreground waiter is present. SQLite here
+For a periodic timer, use a separate invocation on each tick with the
+same database, profile, specification and provider as the schedule.
+
+```bash
+orch --json workflow tick --session daily --count 3 --profile policy.json --spec workflow.json
+```
+
+A tick runs at most one due occurrence and exits immediately if none
+is due. Omit `--count` for one-time work. The result identifies the
+executed session and the next pending session with its Unix due time.
+Empty identifiers mean there was no such occurrence. The next due time
+is a snapshot. A concurrent trigger can win the reservation. Unknown,
+failed and active claims block advancement until reconciled. Neither
+scheduling nor ticking installs a background service. SQLite here
 coordinates local processes on trusted storage. Cross-host worker leases remain open.
 
 ## Result delivery
