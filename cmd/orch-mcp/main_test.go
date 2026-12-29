@@ -61,3 +61,28 @@ func TestMCP(t *testing.T) {
 		t.Fatal("stale discovery", list, e)
 	}
 }
+
+type browserFixture struct{ fixture }
+
+func (f *browserFixture) Tools(context.Context) []string { return []string{"browser.capture"} }
+func TestBrowserDiscovery(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	server := newServer(&browserFixture{})
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	a, b := mcp.NewInMemoryTransports()
+	ss, e := server.Connect(ctx, a, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer ss.Close()
+	cs, e := client.Connect(ctx, b, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer cs.Close()
+	list, e := cs.ListTools(ctx, nil)
+	if e != nil || len(list.Tools) != 1 || list.Tools[0].Name != "browser_capture" {
+		t.Fatal(list, e)
+	}
+}

@@ -29,7 +29,7 @@ type service interface {
 
 func newServer(s service) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "orch", Version: "1.0.0"}, nil)
-	names := map[string]string{"direct_sha256": provider.Digest, "delegate_uppercase": provider.Upper}
+	names := map[string]string{"browser_capture": "browser.capture", "direct_sha256": provider.Digest, "delegate_uppercase": provider.Upper}
 	for name, tool := range names {
 		schema := map[string]any{"type": "object", "properties": map[string]any{"input": map[string]any{"type": "string", "maxLength": 65536}}, "required": []string{"input"}, "additionalProperties": false}
 		server.AddTool(&mcp.Tool{Name: name, Description: "Run the approved " + tool + " operation for this assignment.", InputSchema: schema}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -90,7 +90,7 @@ func read(path string) ([]byte, error) {
 func run(ctx context.Context) error {
 	grant := flag.String("grant", "", "absolute grant file")
 	path := flag.String("db", "", "absolute controller database")
-	script := flag.String("provider", "", "absolute reference adapter path")
+	script := flag.String("provider", "", "absolute adapter script or native bridge descriptor")
 	listen := flag.String("listen", "", "private controller socket")
 	connect := flag.String("connect", "", "relay stdio to the controller socket")
 	flag.Parse()
@@ -112,7 +112,15 @@ func run(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
-	a, e := provider.New(b)
+	var a mediation.Adapter
+	if len(b) > 0 && b[0] == '{' {
+		if *listen == "" || connectBridge == nil {
+			return mediation.ErrDenied
+		}
+		a, e = connectBridge(ctx, b)
+	} else {
+		a, e = provider.New(b)
+	}
 	if e != nil {
 		return e
 	}
@@ -148,3 +156,6 @@ func main() {
 		os.Exit(1)
 	}
 }
+
+// Populated only by the optional Agent Zero build.
+var connectBridge func(context.Context, []byte) (mediation.Adapter, error)
