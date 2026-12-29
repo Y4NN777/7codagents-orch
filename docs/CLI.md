@@ -1280,3 +1280,70 @@ or authorize publication, and the commit message provides no signature.
 Limits include 2–32 assignments, regular files only, at most 4096 files
 per tree, 8 MiB per blob, 64 MiB total and a two-minute command deadline.
 Use a fresh ID for another integration. Keep the plan and review record.
+
+## Scoped MCP tools
+
+The separate [orch-mcp module](../cmd/orch-mcp) uses Go 1.25+ and the
+Model Context Protocol Go SDK. The main CLI retains its Go 1.22 floor.
+Build from the repository root and exercise local clients with Bubblewrap.
+
+```bash
+(cd cmd/orch-mcp && go build -o ../../var/bin/orch-mcp .)
+ORCH_VERIFY_MCP=1 ORCH_VERIFY_ISOLATION=1 scripts/check.sh
+```
+
+Use a controller-owned database with a mission created using `--policy`.
+Permit controller action `delegate` on `delegate.uppercase@sha256:HEX`
+and action `invoke` on `direct.sha256@sha256:HEX`. Replace HEX with
+the SHA-256 of the exact reference script bytes. Use a dedicated
+workspace root. No model or network is needed for this reference adapter.
+The MCP names are `delegate_uppercase` and `direct_sha256`. Each accepts
+only a JSON object with a string field named `input`.
+
+The operator supplies an absolute grant path. Replace placeholders with
+the mission's actual revision, provider fingerprint, input digests and a
+short expiry. Hash UTF-8 bytes without an extra newline. Each listed pair
+of tool and input digest is independently usable once, in any order.
+
+```json
+{
+  "version":1, "id":"review-17", "mission":"M", "revision":2,
+  "assignment":"review", "host":"codex",
+  "provider_digest":"sha256:HEX", "expires":"2027-01-01T00:00:00Z",
+  "budget_nusd":2000000, "reserve_nusd":1000000,
+  "calls":[
+    {"tool":"delegate.uppercase","input_digest":"sha256:FIRST"},
+    {"tool":"direct.sha256","input_digest":"sha256:SECOND"}
+  ]
+}
+```
+
+For an embedded agent omit `run` and use a Ready mission. For managed
+work include `run` with the active run ID, use its Running revision and
+wait for native session binding. The assignment and host must match the
+latest durable turn. The host is `claude-code` or `codex`. Grant identity
+is bound to the operator-provided channel. An embedded client name alone
+does not authenticate the process.
+
+```bash
+channel=$(mktemp -d /tmp/orch-mcp.XXXXXXXX)
+var/bin/orch-mcp --db "$db" --grant "$grant" --provider "$PWD/providers/reference.sh" --listen "$channel/service.sock"
+```
+
+Run the listener under the trusted controller account. Give the assigned
+worker access only to the executable and this dedicated socket directory,
+mounted read-only at /channel. Keep the grant, database, rest of the
+controller filesystem and provider outside its sandbox. Configure its
+stdio tool command as `/orch-mcp --connect /channel/service.sock`.
+The listener accepts one connection. Start a new listener after disconnect.
+Omit `--listen` only when a trusted local client can safely launch the
+controller itself. A socket does not isolate processes sharing the same
+host account and filesystem.
+
+Inspect `workflow status` and `workflow result` using the grant ID for
+one call or ID.1, ID.2 and so on for multiple calls. An unresolved
+operation consumes its slot. The grant allowance is independent of
+the parent native budget. A changed grant or script invalidates the
+running service. The [SDK test](../cmd/orch-mcp/stdio_test.go) exercises
+a real stdio restart and an isolated relay. Live agent registration and
+Agent Zero operations still need separate qualification.

@@ -30,6 +30,11 @@ leases and settlement against provider charges remain open.
 cancellation to the TLS listener. The two-process test uses loopback,
 with distinct SQLite files and the same session name on both sides.
 
+The [MCP service](CLI.md#scoped-mcp-tools) binds discovery and calls to
+the mission policy and a finite grant. The SDK client exercises an isolated
+stdio relay. Managed tests use bound SQLite attempts for both host types.
+Live client registration and native Agent Zero conformance remain open.
+
 ## Where the design holds
 
 - The [entry point](../cmd/orch/main.go) constructs the [CLI](../internal/cli/cli.go).
