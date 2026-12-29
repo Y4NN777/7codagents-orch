@@ -14,6 +14,9 @@ import (
 // Store is the controller's durable state port. A transition and its event
 // are committed atomically, with an optimistic revision check.
 type Store interface {
+	PutNote(context.Context, Note, int64) (Note, error)
+	ChangeNote(context.Context, string, string, int64, string, string) error
+	SearchNotes(context.Context, string, string) ([]Note, error)
 	Verify(context.Context, string, int64) (mission.Event, error)
 	Readiness(context.Context, string, int64, string) (map[string]any, error)
 	Approve(context.Context, string, int64, string) (mission.Mission, mission.Event, error)
@@ -64,4 +67,17 @@ type HostWorkspace struct {
 	Root     string
 	Revision string
 	Digest   string
+}
+
+// Note is an operator-authored recollection, never a controller instruction.
+type Note struct {
+	Scope          string `json:"scope"`
+	ID             string `json:"id"`
+	Revision       int64  `json:"revision"`
+	Mission        string `json:"mission_id"`
+	SourceRevision int64  `json:"source_revision"`
+	Body           string `json:"body"`
+	Digest         string `json:"digest"`
+	Updated        string `json:"updated"`
+	Stale          bool   `json:"stale"`
 }
