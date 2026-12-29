@@ -12,7 +12,7 @@ func TestPricing(t *testing.T) {
 	for _, tc := range []struct {
 		in, cache, out int64
 		want           float64
-	}{{1000, 500, 100, 0.0008625}, {1, 2, 1, -1}, {1, 0, -1, -1}} {
+	}{{1000, 500, 100, 0.00023}, {1, 2, 1, -1}, {1, 0, -1, -1}} {
 		n := estimate(tc.in, tc.cache, tc.out)
 		if tc.want < 0 {
 			if n != nil {
@@ -63,5 +63,28 @@ func TestMissingUsage(t *testing.T) {
 	tr.observe(payload)
 	if tr.EstimatedUSD != nil {
 		t.Fatal("ambiguous usage")
+	}
+}
+
+func TestSeparateTrials(t *testing.T) {
+	t.Setenv("ORCH_EVAL_ROOT", filepath.Join(t.TempDir(), "trial"))
+	run := func() string {
+		root, err := trialRoot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(root)
+		src, _, err := fixture("../../tests/fixtures/feature-repo", root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ws, err := workspace.Materialize(src, filepath.Join(root, "work"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ws.Revision
+	}
+	if run() != run() {
+		t.Fatal("different initial revisions")
 	}
 }

@@ -171,7 +171,7 @@ func (t *trial) managed(app *cli.App, root, src, dst string, g mission.Goal) err
 	return err
 }
 func (t *trial) run() error {
-	root, err := os.MkdirTemp("", "orch-eval-")
+	root, err := trialRoot()
 	if err != nil {
 		return err
 	}
@@ -182,6 +182,12 @@ func (t *trial) run() error {
 	}
 	if err := preflight(src, g, root); err != nil {
 		return err
+	}
+	if t.Provider == "codex" {
+		cfg, err := os.ReadFile(filepath.Join(os.Getenv("ORCH_CODEX_HOME"), "config.toml"))
+		if err != nil || string(cfg) != "model = \"gpt-5.6-luna\"\nmodel_reasoning_effort = \"low\"\n" {
+			return errors.New("expected pinned Codex trial profile")
+		}
 	}
 	app := cli.New(io.Discard, io.Discard)
 	app.Claude = claude.New(claude.Options{PermissionMode: "acceptEdits", IsolationPath: os.Getenv("ORCH_ISOLATION")})
@@ -216,4 +222,17 @@ func main() {
 	if err := json.NewEncoder(os.Stdout).Encode(t); err != nil || t.Status != "passed" {
 		os.Exit(1)
 	}
+}
+
+// The tracked workspace marker includes the source path. Reuse the
+// path, never its contents. Concurrent runs must not share a trial root.
+func trialRoot() (string, error) {
+	root := os.Getenv("ORCH_EVAL_ROOT")
+	if !filepath.IsAbs(root) || filepath.Clean(root) != root {
+		return "", errors.New("set ORCH_EVAL_ROOT to an unused absolute path below a private directory")
+	}
+	if err := os.Mkdir(root, 0700); err != nil {
+		return "", err
+	}
+	return root, nil
 }
