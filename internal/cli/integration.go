@@ -13,14 +13,14 @@ import (
 
 func integrationCommand(args []string) (any, error) {
 	if len(args) == 0 {
-		return nil, usagef("integration requires preview, apply, verify or rollback")
+		return nil, usagef("integration requires status, preview, apply, verify or rollback")
 	}
 	action := args[0]
 	fs := newFlagSet("integration " + action)
 	path := fs.String("plan", "", "version 1 integration plan")
 	var token, current string
 	switch action {
-	case "preview":
+	case "preview", "status":
 	case "apply":
 		fs.StringVar(&token, "approve", "", "reviewed plan digest")
 	case "verify", "rollback":
@@ -58,6 +58,8 @@ func integrationCommand(args []string) (any, error) {
 	switch action {
 	case "preview":
 		out, e = integration.Preview(ctx, p.Plan)
+	case "status":
+		out, e = integration.Status(ctx, p.Plan)
 	case "apply":
 		out, e = integration.Apply(ctx, p.Plan, token)
 	case "verify":

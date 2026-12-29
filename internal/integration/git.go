@@ -109,6 +109,9 @@ func Preview(ctx context.Context, p Plan) (Review, error) {
 		return v, ErrConflict
 	}
 	r := repo{ctx, p.Repo}
+	if _, e := r.git("", "check-ref-format", ref(p.ID)); e != nil {
+		return v, ErrConflict
+	}
 	if typ, e := r.git("", "cat-file", "-t", p.Base); e != nil || typ != "commit\n" {
 		return v, ErrConflict
 	}
@@ -269,6 +272,9 @@ func Apply(ctx context.Context, p Plan, approval string) (Result, error) {
 		return Result{}, ErrConflict
 	}
 	r := repo{ctx, p.Repo}
+	if tip, err := r.readTip(ref(p.ID)); err != nil || tip != "" {
+		return Result{}, ErrConflict
+	}
 	if e = r.verify(v.Tree, p.Check); e != nil {
 		return Result{}, e
 	}
@@ -299,6 +305,9 @@ func Rollback(ctx context.Context, p Plan, current string) (string, error) {
 		return "", e
 	}
 	r := repo{ctx, p.Repo}
+	if tip, err := r.readTip(ref(p.ID)); err != nil || tip != current {
+		return "", ErrConflict
+	}
 	// A broken acceptance check must not prevent restoring the reviewed base.
 	if e = r.matchIntegration(p, v, current); e != nil {
 		return "", e
@@ -307,7 +316,7 @@ func Rollback(ctx context.Context, p Plan, current string) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	restored, e := r.id("commit-tree", tree, "-p", current, "-m", "Rollback "+p.ID+" to "+p.Base)
+	restored, e := r.id("commit-tree", tree, "-p", current, "-m", rollbackMessage(p))
 	if e != nil {
 		return "", e
 	}
@@ -348,7 +357,7 @@ func Verify(ctx context.Context, p Plan, expected string) (Receipt, error) {
 	r := repo{ctx, p.Repo}
 	name := ref(p.ID)
 	current := func() bool {
-		tip, e := r.id("rev-parse", "--verify", name)
+		tip, e := r.readTip(name)
 		return e == nil && tip == expected
 	}
 	if !current() {
@@ -369,3 +378,80 @@ func Verify(ctx context.Context, p Plan, expected string) (Receipt, error) {
 func integrationMessage(id, token string) string {
 	return "Integrate " + id + "\n\nApproved plan " + token
 }
+
+// Observation is a snapshot of publication, never an acceptance receipt.
+type Observation struct {
+	State       string `json:"state"`
+	Ref         string `json:"ref"`
+	Tip         string `json:"tip"`
+	Integration string `json:"integration"`
+	Plan        string `json:"plan"`
+}
+
+func (r repo) readTip(name string) (string, error) {
+	raw, err := r.git("", "for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", name)
+	if err != nil {
+		return "", err
+	}
+	if raw == "" {
+		// for-each-ref omits dangling symbolic references.
+		_, err := r.git("", "symbolic-ref", "-q", name)
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			return "", ErrConflict
+		}
+		return "", nil
+	}
+	parts := strings.Split(strings.TrimSuffix(raw, "\n"), "\x00")
+	if len(parts) != 3 || parts[0] != name || !oid.MatchString(parts[1]) || parts[2] != "" {
+		return "", ErrConflict
+	}
+	return parts[1], nil
+}
+
+// Status reconciles a lost CLI response using the durable integration ref.
+// It neither replays acceptance nor advances a ref.
+func Status(ctx context.Context, p Plan) (Observation, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		return Observation{}, ErrConflict
+	}
+	v, err := Preview(ctx, p)
+	if err != nil {
+		return Observation{}, err
+	}
+	r := repo{ctx, p.Repo}
+	name := ref(p.ID)
+	tip, err := r.readTip(name)
+	if err != nil {
+		return Observation{}, err
+	}
+	out := Observation{State: "unpublished", Ref: name, Plan: v.Token, Tip: tip}
+	if tip == "" {
+		return out, nil
+	}
+	if r.matchIntegration(p, v, tip) == nil {
+		out.State = "applied"
+		out.Integration = tip
+	} else {
+		parent, err := r.id("rev-parse", tip+"^1")
+		if err != nil || r.matchIntegration(p, v, parent) != nil {
+			return Observation{}, ErrConflict
+		}
+		tree, err := r.id("rev-parse", p.Base+"^{tree}")
+		if err != nil {
+			return Observation{}, err
+		}
+		metadata, err := r.git("", "show", "-s", "--format=%T%n%P%n%B", tip)
+		if err != nil || strings.TrimRight(metadata, "\n") != tree+"\n"+parent+"\n"+rollbackMessage(p) {
+			return Observation{}, ErrConflict
+		}
+		out.State = "rolled_back"
+		out.Integration = parent
+	}
+	if latest, err := r.readTip(name); err != nil || latest != tip {
+		return Observation{}, ErrConflict
+	}
+	return out, nil
+}
+
+func rollbackMessage(p Plan) string { return "Rollback " + p.ID + " to " + p.Base }
