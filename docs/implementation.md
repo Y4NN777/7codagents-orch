@@ -44,7 +44,15 @@ The runtime reported Git revision `2b0b3a416d80638379dc575798a4174ab4d3e1d9`.
 The dedicated container had no external network or published ports.
 The same generation and volume passed the private handshake after restart.
 The bridge rejected missing and incorrect keys and protocol 2.
-Protocol 1, extension 0.1.0, advertises **zero operations**.
+Protocol 1, extension 0.1.0, advertised **zero operations**.
+
+Local bridge revision `9ef9307` subsequently qualified the 0.2.0 plugin
+on the same image. An authenticated blank AgentContext persisted across
+a restart. A different agent, duplicate creation and revoked access were
+refused. Offline creation required the verified cl100k vocabulary cache.
+The private Unix socket SDK test used a separate bridge process and a
+fixed administrator-selected assignment. It exercised no model, browser
+or orchestrator provider. The native operation catalogue is still empty.
 
 Keep Docker administration and native credentials outside worker scope.
 The orchestrator still needs a scoped SDK adapter, a delegated session
