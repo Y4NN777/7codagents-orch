@@ -1714,3 +1714,7 @@ func managedArgs(argv []string, model string, ceiling int64) ([]string, error) {
 	}
 	return argv, nil
 }
+
+// RegistersBeforeExec guarantees that a supplied callback must succeed
+// before the native launcher can execute, for both Start and Resume.
+func (*Host) RegistersBeforeExec() bool { return true }

@@ -27,6 +27,15 @@ func (a interruptedAdapter) Start(spec host.LaunchSpec) (host.RunHandle, <-chan 
 	if err != nil {
 		return host.RunHandle{}, nil, err
 	}
+	if os.Getenv("ORCH_TEST_CRASH_STAGE") == "before" {
+		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+	}
+	if spec.RegisterProcess == nil {
+		return host.RunHandle{}, nil, host.ErrInvalidSpec
+	}
+	if err := spec.RegisterProcess(a.pid, identity); err != nil {
+		return host.RunHandle{}, nil, err
+	}
 	ch := make(chan host.Event)
 	go func() {
 		ch <- scriptEvent(spec, 1, "started", "run.started", nil)
@@ -52,55 +61,62 @@ func TestManagedControllerCrash(t *testing.T) {
 		t.Fatal("controller returned unexpectedly", code, e.Error)
 	}
 	for _, name := range []string{"claude-code", "codex"} {
-		t.Run(name, func(t *testing.T) {
-			db, dir := dbPath(t), t.TempDir()
-			readyCLI(t, db, "M")
-			if err := os.Mkdir(filepath.Join(dir, "state"), 0700); err != nil {
-				t.Fatal(err)
-			}
-			key := filepath.Join(dir, "key")
-			if err := os.WriteFile(key, make([]byte, 32), 0600); err != nil {
-				t.Fatal(err)
-			}
-			worker := exec.Command("sleep", "90")
-			if err := worker.Start(); err != nil {
-				t.Fatal(err)
-			}
-			defer func() {
-				if worker.ProcessState == nil {
-					_ = worker.Process.Kill()
-					_ = worker.Wait()
+		for _, stage := range []string{"before", "after"} {
+			t.Run(name+"/"+stage, func(t *testing.T) {
+				db, dir := dbPath(t), t.TempDir()
+				readyCLI(t, db, "M")
+				if err := os.Mkdir(filepath.Join(dir, "state"), 0700); err != nil {
+					t.Fatal(err)
 				}
-			}()
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestManagedControllerCrash$")
-			child.Env = append(os.Environ(), "ORCH_TEST_CONTROLLER_WORKER="+strconv.Itoa(worker.Process.Pid), "ORCH_TEST_DB="+db, "ORCH_TEST_ADAPTER="+name, "ORCH_TEST_PRIVATE="+dir, "ORCH_TEST_SOURCE="+newSource(t), "ORCH_RESTART_KEY="+key)
-			out, err := child.CombinedOutput()
-			if ctx.Err() != nil || err == nil || child.ProcessState == nil || child.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
-				t.Fatalf("child %v %s", err, out)
-			}
-			reconcile := func(kind string) {
-				t.Helper()
-				_, e := runDB(t, db, "mission", "reconcile", "--id", "M", "--attempt", "1", "--force")
-				if e.Error == nil || e.Error.Kind != kind {
-					t.Fatalf("want %s got %+v", kind, e.Error)
+				key := filepath.Join(dir, "key")
+				if err := os.WriteFile(key, make([]byte, 32), 0600); err != nil {
+					t.Fatal(err)
 				}
-			}
-			reconcile("attempt_alive")
-			if err := worker.Process.Kill(); err != nil {
-				t.Fatal(err)
-			}
-			_ = worker.Wait()
-			reconcile("attempt_lost")
-			code, e := runDB(t, db, "mission", "budget", "--id", "M")
-			if code != 0 {
-				t.Fatal(e.Error)
-			}
-			b := resultMap(t, e)
-			if b["turns"] != float64(1) || b["held_nusd"] != float64(150000000) || b["remaining_nusd"] != float64(50000000) {
-				t.Fatal(b)
-			}
-		})
+				worker := exec.Command("sleep", "90")
+				if err := worker.Start(); err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					if worker.ProcessState == nil {
+						_ = worker.Process.Kill()
+						_ = worker.Wait()
+					}
+				}()
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestManagedControllerCrash$")
+				child.Env = append(os.Environ(), "ORCH_TEST_CRASH_STAGE="+stage, "ORCH_TEST_CONTROLLER_WORKER="+strconv.Itoa(worker.Process.Pid), "ORCH_TEST_DB="+db, "ORCH_TEST_ADAPTER="+name, "ORCH_TEST_PRIVATE="+dir, "ORCH_TEST_SOURCE="+newSource(t), "ORCH_RESTART_KEY="+key)
+				out, err := child.CombinedOutput()
+				if ctx.Err() != nil || err == nil || child.ProcessState == nil || child.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+					t.Fatalf("child %v %s", err, out)
+				}
+				reconcile := func(kind string) {
+					t.Helper()
+					_, e := runDB(t, db, "mission", "reconcile", "--id", "M", "--attempt", "1", "--force")
+					if e.Error == nil || e.Error.Kind != kind {
+						t.Fatalf("want %s got %+v", kind, e.Error)
+					}
+				}
+				held := float64(150000000)
+				if stage == "before" {
+					held = 0
+				} else {
+					reconcile("attempt_alive")
+				}
+				if err := worker.Process.Kill(); err != nil {
+					t.Fatal(err)
+				}
+				_ = worker.Wait()
+				reconcile("attempt_lost")
+				code, e := runDB(t, db, "mission", "budget", "--id", "M")
+				if code != 0 {
+					t.Fatal(e.Error)
+				}
+				b := resultMap(t, e)
+				if b["turns"] != float64(1) || b["held_nusd"] != held || b["remaining_nusd"] != 200000000-held {
+					t.Fatal(b)
+				}
+			})
+		}
 	}
 }

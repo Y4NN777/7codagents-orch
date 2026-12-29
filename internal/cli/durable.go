@@ -132,7 +132,7 @@ func (d *durableRun) launch(h host.Host, s host.LaunchSpec) (host.RunHandle, <-c
 			return host.RunHandle{}, nil, e
 		}
 		if d.from != "" {
-			return h.Resume(host.ResumeSpec{Model: s.Model, MaxCostNUSD: s.MaxCostNUSD, RunID: s.RunID, Attempt: s.Attempt, MissionID: s.MissionID, AssignmentID: s.AssignmentID, Workspace: s.Workspace, Prompt: s.Prompt, Deadline: s.Deadline, NativeSessionID: d.lease.Previous.Session})
+			return h.Resume(host.ResumeSpec{RegisterProcess: s.RegisterProcess, Model: s.Model, MaxCostNUSD: s.MaxCostNUSD, RunID: s.RunID, Attempt: s.Attempt, MissionID: s.MissionID, AssignmentID: s.AssignmentID, Workspace: s.Workspace, Prompt: s.Prompt, Deadline: s.Deadline, NativeSessionID: d.lease.Previous.Session})
 		}
 	}
 	return h.Start(s)

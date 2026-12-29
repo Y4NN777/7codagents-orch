@@ -20,10 +20,17 @@ func (s resumeStub) Probe() host.Capabilities {
 	c.Resume = host.Enforced
 	return c
 }
+func (s resumeStub) RegistersBeforeExec() bool { return true }
 func (s resumeStub) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, error) {
 	h, ch, err := s.scriptedHost.Start(spec)
 	h.PID = 4100 + spec.Attempt
 	h.ProcessIdentity = "test-boot:123"
+	if spec.RegisterProcess == nil {
+		return host.RunHandle{}, nil, host.ErrInvalidSpec
+	}
+	if e := spec.RegisterProcess(h.PID, h.ProcessIdentity); e != nil {
+		return host.RunHandle{}, nil, e
+	}
 	return h, ch, err
 }
 func (s resumeStub) Resume(r host.ResumeSpec) (host.RunHandle, <-chan host.Event, error) {
@@ -31,7 +38,7 @@ func (s resumeStub) Resume(r host.ResumeSpec) (host.RunHandle, <-chan host.Event
 		return host.RunHandle{}, nil, host.ErrInvalidSpec
 	}
 	*s.resumed++
-	return s.Start(host.LaunchSpec{MissionID: r.MissionID, RunID: r.RunID, Attempt: r.Attempt, Workspace: r.Workspace})
+	return s.Start(host.LaunchSpec{RegisterProcess: r.RegisterProcess, MissionID: r.MissionID, RunID: r.RunID, Attempt: r.Attempt, Workspace: r.Workspace})
 }
 
 func TestDurableNativeCLI(t *testing.T) {

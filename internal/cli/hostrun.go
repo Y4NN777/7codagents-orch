@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Y4NN777/7codagents-orch/internal/execution"
 	"github.com/Y4NN777/7codagents-orch/internal/host"
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
@@ -103,6 +104,18 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 			return nil, &codedError{code: ExitBlocked, kind: "worker_cancelled", err: errors.New("run cancelled before start")}
 		}
 
+		gate, ok := adapter.(interface{ RegistersBeforeExec() bool })
+		gated := input.Native != nil && ok && gate.RegistersBeforeExec()
+		if gated {
+			pid := os.Getpid()
+			identity, e := execution.ProcessIdentity(pid)
+			if e != nil {
+				discardWorkspace()
+				return nil, blockedTurn()
+			}
+			input.Native.GatePID = pid
+			input.Native.GateIdentity = identity
+		}
 		m, attempt, _, err := st.BeginHostRun(ctx, id, current.Revision, input, argv, hostName, time.Now())
 		if err != nil {
 			discardWorkspace()
@@ -124,6 +137,20 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 		}
 		if timeout > 0 {
 			spec.Deadline = time.Now().Add(timeout)
+		}
+		var registeredPID int
+		var registeredID string
+		if gated {
+			spec.RegisterProcess = func(pid int, identity string) error {
+				if registeredPID != 0 {
+					return host.ErrInvalidSpec
+				}
+				if err := st.RecordProcess(runCtx, id, attempt.RunID, pid, identity); err != nil {
+					return err
+				}
+				registeredPID, registeredID = pid, identity
+				return runCtx.Err()
+			}
 		}
 		var handle host.RunHandle
 		var stream <-chan host.Event
@@ -159,12 +186,14 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 		case handle.RunID != attempt.RunID || handle.Attempt != attempt.Attempt || handle.Host != hostName:
 			protocolErr = fmt.Errorf("host returned handle %s/%d/%s, want %s/%d/%s",
 				handle.Host, handle.Attempt, handle.RunID, hostName, attempt.Attempt, attempt.RunID)
+		case gated && (registeredPID <= 0 || registeredPID != handle.PID || registeredID != handle.ProcessIdentity):
+			protocolErr = errors.New("adapter returned an unregistered process")
 		case stream == nil:
 			protocolErr = errors.New("host returned a nil event stream")
 		default:
 			// Trust the adapter handle, never process fields in worker output.
 			// In-process adapters may omit both fields.
-			if handle.PID != 0 || handle.ProcessIdentity != "" {
+			if !gated && (handle.PID != 0 || handle.ProcessIdentity != "") {
 				obsErr = st.RecordProcess(ctx, id, attempt.RunID, handle.PID, handle.ProcessIdentity)
 			}
 			if obsErr == nil {
