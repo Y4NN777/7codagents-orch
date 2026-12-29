@@ -28,7 +28,7 @@ func skillCommand(args []string) (any, error) {
 	var query, name, previous string
 	fs.Var(&roots, "root", "scope=directory (repeatable)")
 	switch action {
-	case "install", "update", "restore", "remove", "history":
+	case "install", "update", "restore", "remove", "history", "pin", "unpin", "lock", "unlock", "disable", "enable":
 		return profileCommand(action, args[1:])
 	case "list":
 		fs.StringVar(&query, "query", "", "search metadata")

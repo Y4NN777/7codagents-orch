@@ -519,3 +519,13 @@ do not give workers write access. Concurrent controller operations use a
 profile lock. Unexpected drift blocks replacement. If activation is
 interrupted, inspect the active tree and retained .pending- directory before
 retrying. Local archive history consumes disk even after removal.
+
+Use the same preview and approval protocol for profile controls. Pin keeps
+the current digest until unpin. Disable removes the active copy from discovery.
+Enable restores the archived bytes even if the original source changed.
+Enable before updating or removing a disabled package. Lock blocks every
+managed change except an approved unlock. These controls belong to the
+profile and the original operator UID. An approval digest identifies a
+change, not a secret. Use OS isolation to deny worker writes to both profile
+directories. A process running with full operator access can edit storage
+outside the managed interface.

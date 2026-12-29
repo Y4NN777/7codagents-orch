@@ -17,7 +17,14 @@ var ErrConflict = errors.New("skill profile conflict")
 type Request struct {
 	Profile, Name, Action, Source, Version, Approval string
 }
+type Controls struct {
+	Locked   bool   `json:"locked"`
+	Pin      string `json:"pin,omitempty"`
+	Disabled string `json:"disabled,omitempty"`
+}
+
 type Record struct {
+	Controls
 	Sequence int       `json:"sequence"`
 	Action   string    `json:"action"`
 	Name     string    `json:"name"`
@@ -177,24 +184,72 @@ func Change(r Request) (Preview, error) {
 	if err != nil {
 		return v, err
 	}
-	expected := ""
+	var last Record
 	if len(history) > 0 {
-		expected = history[len(history)-1].After
+		last = history[len(history)-1]
 	}
-	if current != expected {
+	if current != last.After {
 		return v, fmt.Errorf("%w: unowned, edited or deleted skill", ErrConflict)
 	}
-	if r.Action == "install" && current != "" || (r.Action == "update" || r.Action == "remove") && current == "" {
-		return v, ErrConflict
+	if len(history) > 0 && last.Actor != os.Geteuid() {
+		return v, fmt.Errorf("%w: different profile owner", ErrConflict)
 	}
-	pkg, origin, err := p.candidate(r, history)
-	if err != nil {
-		return v, err
+	v.Record = Record{Controls: last.Controls, Sequence: len(history) + 1, Name: p.name, Action: r.Action, Actor: os.Geteuid(), Before: current, After: current, Origin: last.Origin}
+	if v.Locked && r.Action != "unlock" {
+		return v, fmt.Errorf("%w: skill locked", ErrConflict)
 	}
-	if current == pkg.Digest {
-		return v, fmt.Errorf("%w: unchanged skill", ErrConflict)
+	if r.Action != "restore" && r.Version != "" || r.Action != "install" && r.Action != "update" && r.Source != "" {
+		return v, ErrInvalid
 	}
-	v.Record = Record{Sequence: len(history) + 1, Name: p.name, Action: r.Action, Actor: os.Geteuid(), Before: current, After: pkg.Digest, Origin: origin}
+	var pkg Package
+	switch r.Action {
+	case "lock", "unlock":
+		if (current == "" && v.Disabled == "") || v.Locked == (r.Action == "lock") {
+			return v, ErrConflict
+		}
+		v.Locked = !v.Locked
+	case "pin":
+		if current == "" || v.Pin != "" {
+			return v, ErrConflict
+		}
+		v.Pin = current
+	case "unpin":
+		if v.Pin == "" {
+			return v, ErrConflict
+		}
+		v.Pin = ""
+	case "disable":
+		if current == "" {
+			return v, ErrConflict
+		}
+		v.Disabled = current
+		v.After = ""
+	default:
+		if v.Disabled != "" && r.Action != "enable" {
+			return v, fmt.Errorf("%w: enable the archived version first", ErrConflict)
+		}
+		if r.Action == "enable" {
+			if v.Disabled == "" {
+				return v, ErrConflict
+			}
+			r.Action, r.Version = "restore", v.Disabled
+			v.Disabled = ""
+		}
+		if r.Action == "install" && current != "" || (r.Action == "update" || r.Action == "remove") && current == "" {
+			return v, ErrConflict
+		}
+		pkg, v.Origin, err = p.candidate(r, history)
+		if err != nil {
+			return v, err
+		}
+		if current == pkg.Digest {
+			return v, fmt.Errorf("%w: unchanged skill", ErrConflict)
+		}
+		if v.Pin != "" && v.Pin != pkg.Digest {
+			return v, fmt.Errorf("%w: pinned version", ErrConflict)
+		}
+		v.After = pkg.Digest
+	}
 	v.Files = pkg.Files
 	b, err := json.Marshal([]any{p.root, v.Record})
 	if err != nil {
@@ -266,7 +321,7 @@ func (p profile) activate(r Record, pkg Package) error {
 	if err := os.Mkdir(filepath.Dir(staged), 0700); err != nil {
 		return err
 	}
-	if r.After != "" {
+	if r.After != "" && r.After != r.Before {
 		if err := materialize(filepath.Join(tmp, "snapshot", p.name), pkg); err != nil {
 			return err
 		}
@@ -283,6 +338,9 @@ func (p profile) activate(r Record, pkg Package) error {
 	}
 	if now, err := activeDigest(p.active); err != nil || now != r.Before {
 		return ErrConflict
+	}
+	if r.After == r.Before {
+		return rename(tmp, p.revision(r.Sequence), unix.RENAME_NOREPLACE)
 	}
 	switch {
 	case r.After == "":
