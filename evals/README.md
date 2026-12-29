@@ -73,6 +73,8 @@ protocols. Replay historical records from the repository root.
 ```bash
 go run ./evals/native --audit-restarts < evals/results/restarts.jsonl
 go run ./evals/native --holdout-long < evals/results/long.jsonl
+cat evals/results/chain.jsonl evals/results/chain-controls.jsonl evals/results/long.jsonl |
+  go run ./evals/native --holdout-workload
 go run ./evals/native --learn catalog < evals/results/long.jsonl
 go run ./evals/native --learn catalog-session < evals/results/sessions.jsonl
 ```
