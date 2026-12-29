@@ -72,6 +72,9 @@ type Options struct {
 	// retained between runs, so Codex native session resume cannot rely on
 	// local state kept here.
 	StateRoot string
+	// SingleResume retains one bounded rollout in memory until consumed by a
+	// matching resume. Use only for a short-lived, single-mission adapter.
+	SingleResume bool
 	// Grace is the delay between SIGTERM and SIGKILL when stopping a run.
 	Grace time.Duration
 	// Clock supplies event timestamps; nil uses time.Now in UTC.
@@ -100,6 +103,8 @@ type Host struct {
 	isolationPath string
 	stateSource   string
 	stateRoot     string
+	singleResume  bool
+	pending       *rollout
 	payload       host.PayloadPolicy
 	delivery      host.DeliveryPolicy
 	configErr     error
@@ -121,6 +126,7 @@ func New(opts Options) *Host {
 		clock:         opts.Clock,
 		isolationPath: opts.IsolationPath,
 		stateSource:   opts.StateSource,
+		singleResume:  opts.SingleResume,
 		runs:          make(map[string]*run),
 		completed:     make(map[string]completedRun),
 	}
@@ -700,6 +706,11 @@ func (h *Host) startRun(req runRequest) (host.RunHandle, <-chan host.Event, erro
 			_ = cleanupStateDir(stateDir)
 		}
 	}()
+	if h.singleResume && req.resumedSessionID != "" {
+		if err := h.restoreRollout(req, stateDir); err != nil {
+			return host.RunHandle{}, nil, err
+		}
+	}
 	wrapped := append([]string{h.path}, argv...)
 	cmd := exec.Command(boundary, isolation.ArgsWithWritable(workspace, []string{stateDir}, wrapped...)...)
 	cmd.Dir = workspace
@@ -1295,6 +1306,9 @@ loop:
 	// The child is reaped and its stream readers have finished; the
 	// disposable Codex home is no longer needed by this run. Remove it before
 	// sealing the terminal event so a completed run leaves no copied state.
+	if r.h.singleResume && r.handle.NativeSessionID == "" && waitErr == nil && reapErr == nil && !cancelled && !timedOut && r.resultStatus() == "success" {
+		r.rememberRollout()
+	}
 	if r.stateDir != "" {
 		_ = cleanupStateDir(r.stateDir)
 		r.stateDir = ""
