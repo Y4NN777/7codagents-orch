@@ -244,6 +244,12 @@ func migrateSteps(db *sql.DB) error {
 			tx.Rollback()
 			return fmt.Errorf("read schema version: %w", err)
 		}
+		if version == 2 {
+			if err := prepareV2(tx); err != nil {
+				tx.Rollback()
+				return err
+			}
+		}
 		if version > schemaVersion {
 			tx.Rollback()
 			return fmt.Errorf("state schema version %d is newer than supported %d", version, schemaVersion)
