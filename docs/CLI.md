@@ -938,6 +938,35 @@ These are local empirical rankings. Correlated turns, cumulative native
 counters and model changes can bias them. The algorithm grants no budget
 authority, never changes the configured provider and makes no paid probes.
 
+## Mission skill feedback
+
+At creation, pair a pinned acceptance check for criterion `C` with the
+additional constraint `--constraint skill:skill-greet:C`. Use the exact
+input ID from context compilation. Each skill may have one binding.
+Run with the reviewed compiled context, then verify the artifact.
+
+```bash
+orch --json mission feedback --id M
+orch --json mission improve --id M --receipt "$failed_receipt" --profile "$profile" --name greet --source new/greet --suite cases.json
+```
+
+Feedback joins each run's instruction digests with its latest verification.
+`not_selected` means a declared input was absent. `loaded` records inclusion
+in the prompt. `passed` means the bound check passed while another gate
+remains open. `verified` requires that check and a READY receipt with a
+matching workspace. These observations cannot establish whether a model
+relied on specific instructions.
+
+A failed check suggests review. Supply a candidate that changes SKILL.md
+and passes the [matched suite](#matched-skill-evaluation). Inspect the
+preview, then repeat the same command with `--approve "$approval"`.
+The controller rechecks the latest receipt and workspace at request time.
+The active instructions must match the failed run. Keep the workspace
+stable while approving. The profile records the receipt ID, instruction
+digest and suite digest. To roll back, preview `skill restore` with the
+profile, name and `--digest` set to the promotion's `before` value,
+then confirm with the restore preview's own approval.
+
 ## Matched skill evaluation
 
 ```bash
