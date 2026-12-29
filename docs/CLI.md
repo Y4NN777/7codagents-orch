@@ -752,8 +752,98 @@ For long catalogs with a known working set, put the active note IDs in
 `Options.Require` on turn one to rank them first. On later turns keep
 those IDs for focused replay or clear them to send only changes. The
 goal and local inputs remain mandatory in either mode.
-Checkpoints are in memory only. Standalone CLI launches always send a
+Checkpoints stay in memory by default. Standalone CLI launches always send a
 self-contained reviewed prompt. See [live resumes](verification/session-context.md).
+
+### Durable controller restart
+
+Use `internal/continuity` from a dedicated controller to opt in to persistent
+turns. A fresh controller must independently authorize the same mission,
+host and assignment. Keep the local profiles and checkout stable. The
+embedded API is separate from standalone `mission run`.
+
+1. Create an operator-owned directory with mode 0700 outside the worker
+   workspace and sandbox mounts. Call `continuity.Begin` with the provider,
+   mission, assignment, model, canonical workspace path, expected number
+   of committed turns and current artifact digest. Defer `Lease.Close`.
+   The durable pending record must precede dispatch.
+2. For the first turn start a new host. Otherwise restore the previous
+   confirmed context with `contextpack.Restore`, reload fresh authorized
+   sources and compile with `Continue`. Restore the previous Codex rollout
+   into a fresh rolling adapter with `LoadRollout`. Claude Code needs its
+   original private host profile and workspace. Use `Resume` with the
+   recorded session identity. Never silently replace an unavailable session.
+3. Verify completion, identity, usage, scope and artifact before calling
+   `Confirm` and `Checkpoint.Encode`. For Codex move the bounded transcript
+   using `TakeRollout`. Commit a snapshot containing those bytes, the
+   native session ID, new artifact digest and used tokens. Close the
+   controller before a later process attempts the next generation.
+
+The checkpoint stores source fingerprints. The private state file also
+contains the native session ID and, on Codex, a transcript up to 1 MiB
+that can contain sensitive data. Storage is plaintext with local access
+controls, atomic rename and fsync. Use an encrypted volume where required.
+The checksum detects corruption, not malicious changes by the owner.
+Prevent the worker from accessing the state directory. Erase the dedicated
+state and disposable profiles when retention ends. A lock prevents two
+writers. A crashed pending turn blocks automatic replay. Reconcile effects
+independently before starting over. There is no automatic recovery of an
+unconfirmed mid-turn action or of a missing provider profile.
+
+### Mission knowledge graph
+
+```bash
+orch --json mission graph --project P --id M --from Task:A --depth 2
+orch --json mission graph --project P --id M --scope project --query routing --format turtle
+orch --json mission context --id M --scope project --query routing --format auto --knowledge-project P
+```
+
+The graph is derived from the mission journal, task dependencies,
+launch manifests and verification receipts. Skill versions are represented
+by instruction digests. Content status is recomputed against the current
+workspace. Edges are traversed in either direction up to eight hops.
+The project label namespaces the export. It grants no permissions. Note
+search requires both scope and query and includes only current authorized
+records for this mission. Bodies, prompts and native session IDs are
+excluded. The compiler includes the graph as an untrusted input and handles
+notes separately through normal source and budget checks. Use
+`--context-knowledge-project` at launch. See the [vocabulary and validation
+shapes](../ontology/README.md).
+
+### Cost-aware selection
+
+From the repository root, derive an operator-reviewed history from archived
+measurements without starting a provider.
+
+```bash
+go run ./evals/native --learn catalog < evals/results/long.jsonl > catalog.jsonl
+go run ./evals/native --learn catalog-session < evals/results/sessions.jsonl > session.jsonl
+orch --json mission context --id M --scope project --query routing --format auto \
+  --model gpt-5.6-luna --window 64000 --history catalog.jsonl \
+  --workload catalog --cost-basis estimated
+```
+
+Use `--context-history`, `--context-workload` and `--context-cost-basis` for
+reviewed dispatch. Each JSONL record contains a unique id, model, workload,
+basis (reported or estimated), format, mode (full, focused or delta),
+positive usd and a verified boolean. Keep failures in the data. Trust only
+independently audited histories from comparable missions. The reader bounds
+files at 4 MiB and 10000 observations. It rejects duplicates. It does not
+authenticate external data.
+
+For a given model, workload and basis, each format and mode needs at least
+two verified successes and an observed success rate of at least 80%.
+Among eligible renderings with the best ranked source coverage, choose
+the lowest total observed USD divided by verified successes. The numerator
+includes failures. Explicit formats and preferences take precedence.
+Insufficient observations fall back to the existing size and coverage
+rules. The selected estimate is visible in `economy`. Standalone prompts
+use full mode. On a confirmed resume, an embedded controller can supply
+`Options.History` and `History.Focus` to compare full, focused and delta
+at identical source coverage. Never omit IDs in `Options.Require`.
+These are local empirical rankings. Correlated turns, cumulative native
+counters and model changes can bias them. The algorithm grants no budget
+authority, never changes the configured provider and makes no paid probes.
 
 ## Matched skill evaluation
 

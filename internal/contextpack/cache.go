@@ -37,6 +37,10 @@ func (c *Cache) Compile(m mission.Mission, notes []store.Note, o Options) (Resul
 		c.key, c.value = key, value
 	}
 	result := c.value
+	if result.Economy != nil {
+		value := *result.Economy
+		result.Economy = &value
+	}
 	result.Inputs = maps.Clone(result.Inputs)
 	result.Sources = slices.Clone(result.Sources)
 	result.Choices = slices.Clone(result.Choices)
