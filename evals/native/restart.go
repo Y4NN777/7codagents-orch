@@ -93,13 +93,13 @@ func runRestart(root, provider string, turn int, out io.Writer, dispatch dispatc
 	defer lease.Close()
 	prev := lease.Previous
 	var cp *contextpack.Checkpoint
-	mode := "ranked"
+	mode := "restart-ranked"
 	if turn > 1 {
 		cp, e = contextpack.Restore(prev.Context, prev.Session)
 		if e != nil {
 			return e
 		}
-		mode = "focused"
+		mode = "restart-focused"
 	}
 	t, name, want, e := f.compile(turn-1, model, cp, prev.Session, prev.Used, mode)
 	if e != nil {

@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -16,6 +17,9 @@ func TestRestartRelease(t *testing.T) {
 	for i := 1; i <= 5; i++ {
 		index := i
 		e := runRestart(root, "claude-code", i, io.Discard, func(s *sessionRecord, dir, text string, prior []byte) ([]byte, error) {
+			if !strings.Contains(text, "NEVER write the literal word REGION") {
+				t.Fatal("ambiguous key placeholder")
+			}
 			if index > 1 && s.id != "native" {
 				t.Fatal("lost session")
 			}
