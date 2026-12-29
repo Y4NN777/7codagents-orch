@@ -23,6 +23,10 @@ func TestChainContext(t *testing.T) {
 		}
 		c := chain{Format: format}
 		text, err := c.context(app, root, "R05")
+		table, renderErr := renderRules(format, rules())
+		if renderErr != nil || statement("R05")+"\n"+text != examplePrompt("R05", table) {
+			t.Fatal("prompt replay mismatch", err, renderErr)
+		}
 		if err != nil || !strings.Contains(text, "Apply only row R05") || !strings.Contains(text, "MANGO") || c.Tasks != 3 || c.Skill == "" || c.TableBytes == 0 {
 			t.Fatal(c, text, err)
 		}
