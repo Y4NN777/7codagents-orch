@@ -25,7 +25,7 @@ import (
 
 const (
 	stubPrompt        = "do the thing"
-	resultSuccessLine = `{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"sess-stub-1","total_cost_usd":0}`
+	resultSuccessLine = `{"type":"result","subtype":"success","is_error":false,"result":"done","session_id":"sess-stub-1","total_cost_usd":0,"usage":{"input_tokens":15,"output_tokens":7,"cache_read_input_tokens":2,"cache_creation_input_tokens":3,"private":"omit"}}`
 )
 
 func TestMain(m *testing.M) {
@@ -626,6 +626,10 @@ func TestSuccessStreamNormalization(t *testing.T) {
 	}
 	if events[3].Payload["text"] != "done" || events[3].Payload["is_error"] != false {
 		t.Errorf("run.result payload = %v", events[3].Payload)
+	}
+	usage, _ := json.Marshal(events[3].Payload["usage"])
+	if string(usage) != `{"cache_creation_input_tokens":3,"cache_read_input_tokens":2,"input_tokens":15,"output_tokens":7}` {
+		t.Errorf("unexpected counters %s", usage)
 	}
 	term := events[4].Payload
 	if term["outcome"] != "exited" || term["exit_code"] != 0 || term["cancelled"] != false || term["timed_out"] != false || term["session_id"] != "sess-stub-1" {

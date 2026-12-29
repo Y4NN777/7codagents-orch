@@ -155,3 +155,15 @@ func read(path string) ([]byte, error) {
 	}
 	return b, nil
 }
+
+// Digest reads one regular workspace leaf with the fixture's size limit.
+func Digest(root, name string) (string, error) {
+	if !filepath.IsLocal(name) || filepath.Base(name) != name || name == "." || name == ".orch-workspace" {
+		return "", policy.ErrDenied
+	}
+	b, err := read(filepath.Join(root, name))
+	if err != nil {
+		return "", err
+	}
+	return fingerprint(b), nil
+}
