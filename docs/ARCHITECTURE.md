@@ -2,6 +2,9 @@
 
 Revision 0.6 — implementation plan, not a description of completed software.
 
+See the [implementation review](implementation.md) for current boundaries,
+requirement coverage and remaining acceptance checks.
+
 ## Implementation choices
 
 Use a modular Go application, Bash scripts, Git CLI and SQLite for local state. Go handles structured data, scheduling, policy, process supervision, verification and interfaces. Bash handles installation, environment setup, hooks and small operational procedures. Prefer standard-library components; introduce dependencies after checking their benefit and maintenance cost.

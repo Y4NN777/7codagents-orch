@@ -3,6 +3,9 @@
 Revision 0.6. Acceptance checks describe required behavior. Observed coverage
 and remaining limits are recorded under [`verification/`](verification/).
 
+See the [implementation review](implementation.md) for current boundaries,
+requirement coverage and remaining acceptance checks.
+
 ## Core behavior
 
 | ID | Requirement | Acceptance check |

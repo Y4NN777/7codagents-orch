@@ -2,6 +2,9 @@
 
 Revision 0.6
 
+See the [implementation review](implementation.md) for current boundaries,
+requirement coverage and remaining acceptance checks.
+
 ## Responsibilities
 
 ```mermaid
