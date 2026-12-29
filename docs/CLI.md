@@ -423,3 +423,30 @@ Use [a versioned JSON policy](../policies/README.md) with `mission create
 `approval_required` response identifies the exact launch to review and repeat
 with `mission run ... --authorize DIGEST`. A `policy_denied` response cannot
 be overridden with a digest. Both return the blocked exit code.
+
+### Mixed fixture
+
+Create a [profile](../policies/README.md) with operator grants for launch,
+verify and approve on resource `mixed`. Add both of these rules to its array.
+
+```json
+[
+  {"actor":"controller","action":"delegate","resource":"fixture.uppercase","effect":"allow"},
+  {"actor":"controller","action":"invoke","resource":"file.digest","effect":"allow"}
+]
+```
+
+Use a private source containing input.txt and a pinned check for output.txt.
+Leave output.txt absent. The in-process fixture needs no shell command or
+native options. Omit require_isolation because the child has no OS sandbox.
+Set no_network to select an isolated verifier on supported systems.
+
+```bash
+orch mission run --id M --host mixed --assignment child-1 \
+  --source "$src" --workspace "$root/ws" --timeout 5s
+```
+
+The assignment is an exclusive database-local session key of up to 128 bytes.
+Inspect operation.prepared and operation.completed in mission events. Use the
+normal verify and approve commands after the attempt exits. See the
+[reproducible comparison](verification/P0.6-mixed.md).

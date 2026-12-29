@@ -52,11 +52,12 @@ Both modes are intended to keep the engineer in control of important decisions a
 
 ## Development status
 
-**Early development — P0.5 verification and approval.**
+**Early development — P0.6 mixed mission fixture.**
 
 Currently implemented:
 
 - Mission management and task dependency validation.
+- [Scoped mission policies](policies/README.md) and a [first offline mixed mission](docs/verification/P0.6-mixed.md) with a simulated child and a direct file check.
 - [Independent checks and receipt approval](docs/CLI.md#verify-and-approve-a-trusted-local-fixture) for trusted local and simulated missions.
 - [Isolated verification](docs/CLI.md#verify-native-working-files) of native working files on supported Linux hosts.
 - Persistent state and event history using SQLite.
