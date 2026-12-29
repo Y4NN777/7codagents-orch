@@ -91,7 +91,15 @@ func run(ctx context.Context) error {
 	grant := flag.String("grant", "", "absolute grant file")
 	path := flag.String("db", "", "absolute controller database")
 	script := flag.String("provider", "", "absolute reference adapter path")
+	listen := flag.String("listen", "", "private controller socket")
+	connect := flag.String("connect", "", "relay stdio to the controller socket")
 	flag.Parse()
+	if *connect != "" {
+		if flag.NFlag() != 1 || flag.NArg() != 0 {
+			return mediation.ErrDenied
+		}
+		return relay(ctx, *connect)
+	}
 	if flag.NArg() != 0 || !filepath.IsAbs(*grant) || !filepath.IsAbs(*path) || !filepath.IsAbs(*script) {
 		return mediation.ErrDenied
 	}
@@ -125,7 +133,11 @@ func run(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
-	return newServer(s).Run(ctx, &mcp.StdioTransport{})
+	server := newServer(s)
+	if *listen != "" {
+		return broker(ctx, *listen, g.Expires, server)
+	}
+	return server.Run(ctx, &mcp.StdioTransport{})
 }
 
 func main() {

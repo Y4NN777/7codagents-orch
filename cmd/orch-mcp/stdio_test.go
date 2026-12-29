@@ -93,7 +93,35 @@ func TestStdio(t *testing.T) {
 		t.Fatal("delegation")
 	}
 	cs.Close()
-	cs = connect()
+	// Restart as a trusted broker. The isolated stdio client sees only
+	// the executable and a private socket mount, not the controller DB.
+	sockDir, err := os.MkdirTemp("/tmp", "mcp-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(sockDir, "service.sock")
+	defer os.Remove(sockDir)
+	defer os.Remove(socket)
+	broker := exec.CommandContext(ctx, bin, "--db", state, "--grant", path, "--provider", script, "--listen", socket)
+	broker.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + root}
+	if e = broker.Start(); e != nil {
+		t.Fatal(e)
+	}
+	defer func() { broker.Process.Kill(); broker.Wait() }()
+	for i := 0; i < 100; i++ {
+		if _, e = os.Stat(socket); e == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, e = os.Stat(socket); e != nil {
+		t.Fatal("missing broker socket", e)
+	}
+	relay := exec.CommandContext(ctx, "/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--cap-drop", "ALL", "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--ro-bind", bin, "/orch-mcp", "--ro-bind", sockDir, "/channel", "--clearenv", "--", "/orch-mcp", "--connect", "/channel/service.sock")
+	cs, e = client.Connect(ctx, &mcp.CommandTransport{Command: relay}, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
 	defer cs.Close()
 	list, e := cs.ListTools(ctx, nil)
 	if e != nil || len(list.Tools) != 1 || list.Tools[0].Name != "direct_sha256" {
