@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/Y4NN777/7codagents-orch/internal/policy"
+	"github.com/Y4NN777/7codagents-orch/internal/provider"
 	"github.com/Y4NN777/7codagents-orch/internal/workflow"
 )
 
@@ -30,6 +31,7 @@ func workflowCommand(args []string) (any, error) {
 		return nil, usagef("workflow requires run")
 	}
 	fs := newFlagSet("workflow run")
+	script := fs.String("provider", "", "trusted v1 provider file")
 	profile := fs.String("profile", "", "controller policy")
 	spec := fs.String("spec", "", "workflow JSON")
 	if err := parseFlags(fs, args[1:]); err != nil {
@@ -54,10 +56,21 @@ func workflowCommand(args []string) (any, error) {
 	if policy.DecodeContract(raw, &w) != nil {
 		return nil, usagef("invalid workflow")
 	}
-	report, err := workflow.Run(context.Background(), p, w)
+	var adapter *provider.Adapter
+	if *script != "" {
+		data, readErr := contractFile(*script, 65536)
+		a, err := provider.New(data)
+		if readErr != nil || err != nil {
+			return nil, &codedError{code: ExitUnsupported, kind: "provider", err: provider.ErrUnavailable}
+		}
+		adapter = &a
+	}
+	report, err := workflow.RunWithProvider(context.Background(), p, w, adapter)
 	switch {
 	case errors.Is(err, policy.ErrDenied):
 		return report, storeError(err)
+	case errors.Is(err, provider.ErrUnavailable):
+		return report, &codedError{code: ExitUnsupported, kind: "provider", err: err}
 	case errors.Is(err, workflow.ErrBrowser):
 		return report, &codedError{code: ExitUnsupported, kind: "browser", err: err}
 	case err != nil:
