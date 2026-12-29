@@ -101,3 +101,54 @@ func TestLocalChanges(t *testing.T) {
 		})
 	}
 }
+
+func TestProfileControls(t *testing.T) {
+	src, root := sample(t), t.TempDir()
+	initial := apply(t, Request{Profile: root, Name: "greet", Action: "install", Source: src})
+	change := func(action string) Request { return Request{Profile: root, Name: "greet", Action: action} }
+	apply(t, change("pin"))
+	write(t, src, "references/demo.txt", "new")
+	update := change("update")
+	update.Source = src
+	if _, err := Change(update); !errors.Is(err, ErrConflict) {
+		t.Fatal("ignored pin", err)
+	}
+	apply(t, change("disable"))
+	if _, err := os.Stat(filepath.Join(root, "skills", "greet")); !os.IsNotExist(err) {
+		t.Fatal("disabled package was visible")
+	}
+	apply(t, change("lock"))
+	for _, cmd := range []string{"enable", "remove", "unpin", "restore"} {
+		if _, err := Change(change(cmd)); !errors.Is(err, ErrConflict) {
+			t.Fatal(cmd, err)
+		}
+	}
+	apply(t, change("unlock"))
+	if seen := apply(t, change("enable")); seen.After != initial.After {
+		t.Fatal("reloaded changed source")
+	}
+	apply(t, change("unpin"))
+	apply(t, update)
+}
+func TestProfileConflicts(t *testing.T) {
+	root := t.TempDir()
+	req := Request{Profile: root, Name: "greet", Action: "install", Source: sample(t)}
+	_, release, err := lockProfile(root, "greet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Change(req); !errors.Is(err, ErrConflict) {
+		t.Fatal("concurrent mutation accepted", err)
+	}
+	release()
+	first := apply(t, req)
+	req.Source = ""
+	req.Action = "remove"
+	apply(t, req)
+	write(t, root, ".orch-skills/greet/000000001/snapshot/greet/references/demo.txt", "broken")
+	req.Action = "restore"
+	req.Version = first.After
+	if _, err := Change(req); !errors.Is(err, ErrConflict) {
+		t.Fatal("damaged archive accepted", err)
+	}
+}
