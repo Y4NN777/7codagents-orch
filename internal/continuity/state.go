@@ -73,7 +73,7 @@ func Begin(dir string, k Key, generation int, artifact string) (*Lease, error) {
 // Prepare locks and validates the previous turn without publishing a new
 // dispatch. A rejected SQLite transaction can close it without consuming it.
 func Prepare(dir string, k Key, generation int, artifact string) (*Lease, error) {
-	return acquire(dir, k, generation, artifact, nil)
+	return acquire(dir, k, generation, artifact, nil, "")
 }
 
 // Reserve must succeed after the SQLite attempt opens and before host I/O.
@@ -106,7 +106,7 @@ func Reconcile(dir string, k Key, generation int, r Receipt) error {
 	if !r.Terminal || !r.Verified || r.Operation == "" {
 		return ErrState
 	}
-	l, e := acquire(dir, k, generation, r.Before, &r)
+	l, e := acquire(dir, k, generation, r.Before, &r, "")
 	if e != nil {
 		return e
 	}
@@ -118,7 +118,16 @@ func Reconcile(dir string, k Key, generation int, r Receipt) error {
 	return l.Commit(r.Result)
 }
 
-func acquire(dir string, k Key, generation int, artifact string, receipt *Receipt) (*Lease, error) {
+// OpenStaged locks a terminal snapshot without allocating a new operation.
+// The caller must match the controller's records before calling Finish.
+func OpenStaged(dir string, k Key, generation int, artifact, operation string) (*Lease, error) {
+	if operation == "" || generation < 1 {
+		return nil, ErrState
+	}
+	return acquire(dir, k, generation, artifact, nil, operation)
+}
+
+func acquire(dir string, k Key, generation int, artifact string, receipt *Receipt, staged string) (*Lease, error) {
 	if generation < 0 || artifact == "" || k.Mission == "" || k.Assignment == "" || k.Model == "" || !filepath.IsAbs(k.Workspace) || (k.Provider != "codex" && k.Provider != "claude-code") {
 		return nil, ErrState
 	}
@@ -181,6 +190,13 @@ func acquire(dir string, k Key, generation int, artifact string, receipt *Receip
 	}
 	if state.Generation != generation {
 		return nil, ErrState
+	}
+	if staged != "" {
+		if !state.Staged || state.Attempt != staged {
+			return nil, ErrState
+		}
+		ok = true
+		return &Lease{box: box, state: state, file: d, Previous: state.Previous, Recovered: true}, nil
 	}
 	if receipt != nil {
 		if !state.Pending || state.Attempt != receipt.Operation || state.Before != artifact {

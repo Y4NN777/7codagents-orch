@@ -252,3 +252,54 @@ func TestPrepareWithoutDispatch(t *testing.T) {
 		t.Fatal("blind replay")
 	}
 }
+
+func TestOpenStaged(t *testing.T) {
+	setupRestartKey(t)
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	k := Key{"claude-code", "M", "edit", "model", t.TempDir()}
+	l, err := Begin(dir, k, 0, "base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := l.Operation()
+	if err := l.Stage(Snapshot{Session: "one", Artifact: "edited", Context: []byte("run-1")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenStaged(dir, k, 1, "edited", op); err == nil {
+		t.Fatal("concurrent recovery")
+	}
+	l.Close()
+	for _, bad := range []string{"", "wrong"} {
+		if _, err := OpenStaged(dir, k, 1, "edited", bad); err == nil {
+			t.Fatal("wrong operation")
+		}
+	}
+	if _, err := OpenStaged(dir, k, 1, "other", op); err == nil {
+		t.Fatal("drift")
+	}
+	l, err = OpenStaged(dir, k, 1, "edited", op)
+	if err != nil || l.Operation() != op || string(l.Previous.Context) != "run-1" {
+		t.Fatal(err)
+	}
+	if err := l.Reserve(); err == nil {
+		t.Fatal("new dispatch from recovery")
+	}
+	if err := l.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	if _, err := OpenStaged(dir, k, 1, "edited", op); err == nil {
+		t.Fatal("duplicate recovery")
+	}
+	next, err := Prepare(dir, k, 1, "edited")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if next.Operation() == op || next.Recovered {
+		t.Fatal("previous operation reused")
+	}
+}
