@@ -54,3 +54,22 @@ func TestAdaptive(t *testing.T) {
 		t.Fatal("scope leak")
 	}
 }
+
+func TestDecisionTrace(t *testing.T) {
+	m := mission.Mission{ID: "M", Revision: 2, Goal: sample().Goal}
+	notes := []store.Note{{ID: "N", Scope: "project", Mission: "M", SourceRevision: 2, Body: "abc\x00def"}}
+	r, err := Compile(m, notes, Options{Scope: "project", Format: "auto", Budget: 4096})
+	if err != nil || len(r.Choices) != 3 || r.Choices[2].Status != "unsupported" || r.Choices[0].Retained != 1 {
+		t.Fatal(r, err)
+	}
+	for _, v := range r.Choices {
+		if v.Format == r.Format && v.Bytes != r.Bytes {
+			t.Fatal(v)
+		}
+	}
+	notes[0].Body = strings.Repeat("a", 300)
+	r, err = Compile(m, notes, Options{Scope: "project", Format: "auto", Budget: 190})
+	if err != nil || r.Omitted != 1 || r.Choices[0].Status != "over_budget" {
+		t.Fatal(r, err)
+	}
+}

@@ -37,5 +37,6 @@ func (c *Cache) Compile(m mission.Mission, notes []store.Note, o Options) (Resul
 	}
 	result := c.value
 	result.Sources = slices.Clone(result.Sources)
+	result.Choices = slices.Clone(result.Choices)
 	return result, nil
 }
