@@ -77,3 +77,20 @@ func TestLearnOnce(t *testing.T) {
 		t.Fatal("failure ignored")
 	}
 }
+
+func TestFinalBillingBasis(t *testing.T) {
+	h := History{Workload: "edit", Basis: "billed-codex"}
+	for _, id := range []string{"a", "b"} {
+		h.Rows = append(h.Rows, Observation{ID: id, Workload: "edit", Basis: h.Basis, Model: "model", Mode: "full", Format: "toon", USD: 0, Verified: true})
+	}
+	if err := h.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if est := h.estimate("model", "toon", "full"); est == nil || est.Successes != 2 || est.PerSuccess != 0 {
+		t.Fatal(est)
+	}
+	h.Rows[0].Basis = "estimated"
+	if h.validate() == nil {
+		t.Fatal("implicit zero estimate")
+	}
+}

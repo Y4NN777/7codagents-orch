@@ -16,7 +16,7 @@ func TestSettleNative(t *testing.T) {
 	ctx := context.Background()
 	readyMission(t, db, "M")
 	spec := store.NativeReservation{Operation: "first", Assignment: "edit", Model: "model", Limit: 100, Reserve: 70}
-	w := store.HostWorkspace{Root: "/work", Digest: "base", Native: &spec}
+	w := store.HostWorkspace{Root: "/work", Digest: "base", Native: &spec, Context: &store.ContextManifest{Format: "markdown", Revision: 2, Model: "model"}}
 	_, a, _, err := db.BeginHostRun(ctx, "M", 2, w, nil, "codex", at)
 	if err != nil {
 		t.Fatal(err)
@@ -42,6 +42,7 @@ func TestSettleNative(t *testing.T) {
 	binding := turns[0].Binding("M")
 	spec.Generation, spec.Session, spec.Operation, spec.Reserve = 1, "session", "second", 60
 	w.Digest = "after"
+	w.Context.Revision = 4
 	if _, _, _, err := db.BeginHostRun(ctx, "M", 4, w, nil, "codex", at); !errors.Is(err, store.ErrBudget) {
 		t.Fatal(err)
 	}
@@ -87,7 +88,18 @@ func TestSettleNative(t *testing.T) {
 	if err != nil || budget.Billed != 120 || budget.Remaining != -20 || budget.Estimated != 0 {
 		t.Fatal(budget, err)
 	}
+	for _, sample := range []struct {
+		resume bool
+		basis  string
+		cost   int64
+	}{{false, "billed-codex", 30}, {true, "billed-codex", 90}, {true, "estimated", 10}} {
+		rows, err := db.EconomicEvidence(ctx, "edit", "model", sample.basis, sample.resume)
+		if err != nil || len(rows) != 1 || rows[0].Cost != sample.cost {
+			t.Fatal(sample, rows, err)
+		}
+	}
 	spec.Operation, spec.Generation, spec.Reserve = "third", 2, 1
+	w.Context.Revision = 6
 	if _, _, _, err := db.BeginHostRun(ctx, "M", 6, w, nil, "codex", at); !errors.Is(err, store.ErrBudget) {
 		t.Fatal(err)
 	}

@@ -148,7 +148,12 @@ const currentMemory = `NOT EXISTS(
 // supersedes an earlier pass. Charged attempts without proof count as costs
 // only. The provider cannot create controller verification receipts.
 func (s *DB) EconomicEvidence(ctx context.Context, assignment, model, basis string, resume bool) ([]store.EconomicSample, error) {
-	rows, e := s.db.QueryContext(ctx, `SELECT a.run_id,json_extract(start.payload_json,'$.context.format'),n.charged,
+	provider := store.CostProvider(basis)
+	if provider == "" {
+		return nil, store.ErrInvalidRun
+	}
+	billed := store.BilledBasis(basis)
+	rows, e := s.db.QueryContext(ctx, `SELECT a.run_id,json_extract(start.payload_json,'$.context.format'),CASE WHEN ? THEN c.amount ELSE n.charged END,
  a.outcome='exited' AND n.artifact<>'' AND coalesce((
  SELECT json_extract(v.payload_json,'$.receipt.decision')='READY'
  AND json_extract(v.payload_json,'$.receipt.artifact.digest')=n.artifact
@@ -157,14 +162,15 @@ func (s *DB) EconomicEvidence(ctx context.Context, assignment, model, basis stri
  AND v.type='verification.completed' AND v.source='controller' AND v.host_event_id=''
  ORDER BY v.sequence DESC LIMIT 1),0)
  FROM native_turns n JOIN attempts a USING(mission_id,attempt)
+ LEFT JOIN native_charges c ON c.operation=n.operation
  JOIN events start ON start.mission_id=a.mission_id AND start.run_id=a.run_id AND start.attempt=a.attempt
  AND start.type='run.started' AND start.source='controller' AND start.host_event_id=''
- WHERE n.assignment=? AND n.model=? AND (n.generation>0)=? AND n.charged>0 AND a.ended_at<>''
- AND ((?='reported' AND a.host='claude-code') OR (?='estimated' AND a.host='codex'))
+ WHERE n.assignment=? AND n.model=? AND (n.generation>0)=? AND a.ended_at<>''
+ AND a.host=? AND CASE WHEN ? THEN c.amount IS NOT NULL ELSE n.charged>0 END
  AND json_extract(start.payload_json,'$.context.model')=n.model
  AND json_extract(start.payload_json,'$.context.format') IN ('markdown','json','toon')
  AND `+currentMemory+`
- ORDER BY a.ended_at DESC,a.run_id LIMIT 10000`, assignment, model, resume, basis, basis, owner("private"))
+ ORDER BY a.ended_at DESC,a.run_id LIMIT 10000`, billed, assignment, model, resume, provider, billed, owner("private"))
 	if e != nil {
 		return nil, e
 	}

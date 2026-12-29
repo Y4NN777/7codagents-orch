@@ -81,3 +81,17 @@ func ProjectNativeBudget(mission string, turns []NativeTurn, details bool) (Nati
 	b.Remaining = b.Limit - used
 	return b, nil
 }
+
+// CostProvider separates controller estimates, provider reports and
+// operator-attributed invoice lines even when two hosts share a model ID.
+func CostProvider(basis string) string {
+	switch basis {
+	case "estimated", "billed-codex":
+		return "codex"
+	case "reported", "billed-claude-code":
+		return "claude-code"
+	}
+	return ""
+}
+
+func BilledBasis(basis string) bool { return basis == "billed-codex" || basis == "billed-claude-code" }

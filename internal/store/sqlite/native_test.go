@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
+	"strings"
 	"testing"
 )
 
@@ -96,6 +97,13 @@ func TestEconomicEvidence(t *testing.T) {
 			t.Fatal(rows, e)
 		}
 	}
+	turns, err := db.NativeTurns(ctx, "M")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SettleNative(ctx, "M", a.RunID, turns[0].Binding("M"), "sha256:"+strings.Repeat("a", 64), 53); err != nil {
+		t.Fatal(err)
+	}
 	check(false)
 	// Simulate a trusted verification event for a different artifact, then
 	// a matching receipt and finally a failing re-verification.
@@ -113,6 +121,14 @@ func TestEconomicEvidence(t *testing.T) {
 			t.Fatal(e)
 		}
 		check(v.ok)
+		billed, err := db.EconomicEvidence(ctx, "release", "haiku", "billed-claude-code", false)
+		if err != nil || len(billed) != 1 || billed[0].Cost != 53 || billed[0].Verified != v.ok {
+			t.Fatal("billed projection", billed, err)
+		}
+		other, err := db.EconomicEvidence(ctx, "release", "haiku", "billed-codex", false)
+		if err != nil || len(other) != 0 {
+			t.Fatal("cross-provider billing", other, err)
+		}
 	}
 	for _, x := range []struct {
 		task, model, basis string
