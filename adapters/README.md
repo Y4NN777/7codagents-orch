@@ -4,6 +4,9 @@ External adapter assets that are not Go domain code: launch profiles, host confi
 
 The v0.6 design distinguishes agent execution/delegation (A) from direct capability invocation (B). Agent Zero is the initial optional provider for both. Delegation uses an external agent session; direct capabilities use typed runtime operations without an auxiliary model for deterministic actions. Keep provider types out of domain code. Add a distinct capability port when its first consumer needs it. A separately packaged bridge is an external integration, not a Python dependency of the core.
 
-**Status:** reserved. The deterministic fake host lives in `internal/host/fake`; no real Claude/Codex or Agent Zero adapter exists at P0.2. Probe and test both integration modes before declaring support.
+This directory is reserved for external assets. The [Claude Code](../internal/host/claude)
+and [Codex](../internal/host/codex) adapters implement the Go host port.
+The [local process provider](../docs/CLI.md#optional-process-provider)
+is deterministic. Agent Zero conformance remains open.
 
-Rule: no production credentials, no untrusted `eval`, quoted arguments, explicit provider version, scoped permissions, bounded calls, artifact provenance and conformance fixtures. Unknown external effects require reconciliation; a closed chat is not proof of process termination.
+Keep credentials out of adapter assets. Verify operation identity, scope and provenance before accepting a result. Reconcile uncertain effects before retry.

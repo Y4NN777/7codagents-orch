@@ -118,3 +118,41 @@ func TestVerifiedApproval(t *testing.T) {
 		})
 	}
 }
+
+func TestReadiness(t *testing.T) {
+	db, src, ws := dbPath(t), newSource(t), filepath.Join(t.TempDir(), "ws")
+	script := "test -f input.txt"
+	if err := os.WriteFile(filepath.Join(src, "test.sh"), []byte(script), 0600); err != nil {
+		t.Fatal(err)
+	}
+	call := func(want int, args ...string) Envelope {
+		t.Helper()
+		code, e := runDB(t, db, append([]string{"mission"}, args...)...)
+		if code != want {
+			t.Fatal(args, code, e.Error)
+		}
+		return e
+	}
+	call(0, "create", "--id", "M", "--goal", "readiness", "--criterion", "C:input", "--constraint", fmt.Sprintf("check:C:%x:test.sh", sha256.Sum256([]byte(script))))
+	call(0, "transition", "--id", "M", "--to", "Ready")
+	call(0, "run", "--host", "fake", "--id", "M", "--source", src, "--workspace", ws)
+	receipt := resultMap(t, call(0, "verify", "--id", "M", "--expect", "4"))
+	args := []string{"readiness", "--id", "M", "--expect", "4", "--receipt", receipt["receipt_id"].(string)}
+	events := func() int { return len(resultMap(t, call(0, "events", "--id", "M"))["events"].([]any)) }
+	n := events()
+	if resultMap(t, call(0, args...))["receipt_id"] != receipt["receipt_id"] || events() != n {
+		t.Fatal("unexpected readiness state change")
+	}
+	args[4] = "3"
+	call(ExitInconsistent, args...)
+	args[4] = "4"
+	if err := os.WriteFile(filepath.Join(ws, "input.txt"), []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	call(ExitBlocked, args...)
+	args[0] = "approve"
+	call(ExitBlocked, args...)
+	if events() != n {
+		t.Fatal("failed review edited history")
+	}
+}

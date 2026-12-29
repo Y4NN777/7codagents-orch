@@ -14,7 +14,17 @@ import (
 // Store is the controller's durable state port. A transition and its event
 // are committed atomically, with an optimistic revision check.
 type Store interface {
+	DispatchHistory(context.Context, int) ([]Dispatch, error)
+	Schedule(context.Context, string, string, int64) error
+	CancelDispatch(context.Context, string) error
+	Reserve(context.Context, string, string) error
+	FinishDispatch(context.Context, string, string, bool) error
+	Dispatch(context.Context, string) (Dispatch, error)
+	PutNote(context.Context, Note, int64) (Note, error)
+	ChangeNote(context.Context, string, string, int64, string, string) error
+	SearchNotes(context.Context, string, string) ([]Note, error)
 	Verify(context.Context, string, int64) (mission.Event, error)
+	Readiness(context.Context, string, int64, string) (map[string]any, error)
 	Approve(context.Context, string, int64, string) (mission.Mission, mission.Event, error)
 	CreateMission(ctx context.Context, m mission.Mission) (mission.Event, error)
 	LoadMission(ctx context.Context, id string) (mission.Mission, error)
@@ -59,8 +69,56 @@ var (
 // HostWorkspace identifies the controller-created input before an adapter
 // starts. A missing baseline cannot authorize verification of native output.
 type HostWorkspace struct {
+	Context  *ContextManifest
 	Request  *policy.Request
 	Root     string
 	Revision string
 	Digest   string
+}
+
+// Note is an operator-authored recollection, never a controller instruction.
+type Note struct {
+	Scope          string `json:"scope"`
+	ID             string `json:"id"`
+	Revision       int64  `json:"revision"`
+	Mission        string `json:"mission_id"`
+	SourceRevision int64  `json:"source_revision"`
+	Body           string `json:"body"`
+	Digest         string `json:"digest"`
+	Updated        string `json:"updated"`
+	Stale          bool   `json:"stale"`
+}
+
+// Dispatch is a durable single-use reservation, including uncertain outcomes.
+type Dispatch struct {
+	Due      int64  `json:"due_unix,omitempty"`
+	Session  string `json:"session"`
+	Contract string `json:"contract_digest"`
+	State    string `json:"state"`
+	Updated  string `json:"updated"`
+}
+
+type ContextSource struct {
+	Scope          string `json:"scope"`
+	ID             string `json:"id"`
+	Revision       int64  `json:"revision"`
+	Mission        string `json:"mission_id"`
+	SourceRevision int64  `json:"source_revision"`
+	Digest         string `json:"digest"`
+}
+
+// ContextManifest records provenance only, excluding prompts and note bodies.
+type ContextManifest struct {
+	Inputs     map[string]string `json:"inputs,omitempty"`
+	Model      string            `json:"model,omitempty"`
+	Tokenizer  string            `json:"tokenizer,omitempty"`
+	Tokens     int               `json:"tokens,omitempty"`
+	TokenLimit int               `json:"token_limit,omitempty"`
+	Version    string            `json:"renderer_version"`
+	Scope      string            `json:"scope"`
+	Revision   int64             `json:"revision"`
+	Format     string            `json:"format"`
+	Digest     string            `json:"digest"`
+	Canonical  string            `json:"canonical_digest"`
+	Sources    []ContextSource   `json:"sources"`
 }

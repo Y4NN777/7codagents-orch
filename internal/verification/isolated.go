@@ -1,6 +1,7 @@
 package verification
 
 import (
+	"github.com/Y4NN777/7codagents-orch/internal/execution"
 	"github.com/Y4NN777/7codagents-orch/internal/workspace"
 )
 
@@ -36,11 +37,5 @@ func (p Profile) command(dir, script string) []string {
 	if p.base == nil {
 		return []string{"/bin/bash", "--", script}
 	}
-	return []string{p.launcher, "--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL",
-		"--ro-bind", "/usr/bin", "/usr/bin", "--ro-bind", "/usr/lib", "/usr/lib", "--ro-bind", "/usr/lib64", "/usr/lib64",
-		"--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
-		"--proc", "/proc", "--dev", "/dev", "--size", "67108864", "--tmpfs", "/tmp",
-		"--ro-bind", dir, "/artifact", "--chdir", "/artifact",
-		"--clearenv", "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "LANG", "C", "--setenv", "HOME", "/tmp", "--setenv", "TMPDIR", "/tmp",
-		"--", "/bin/bash", "--", script}
+	return execution.IsolatedBash(p.launcher, dir, script)
 }

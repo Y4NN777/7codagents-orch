@@ -1,0 +1,291 @@
+package cli
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"github.com/Y4NN777/7codagents-orch/internal/mission"
+	"github.com/Y4NN777/7codagents-orch/internal/policy"
+	"github.com/Y4NN777/7codagents-orch/internal/provider"
+	"github.com/Y4NN777/7codagents-orch/internal/store"
+	"github.com/Y4NN777/7codagents-orch/internal/workflow"
+)
+
+func contractFile(path string, max int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, failf("contract", err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, failf("contract", err)
+	}
+	if int64(len(data)) > max {
+		return nil, usagef("contract too large")
+	}
+	return data, nil
+}
+func (a *App) workflowCommand(args []string) (any, error) {
+	if len(args) > 0 && args[0] == "history" {
+		fs := newFlagSet("workflow history")
+		limit := fs.Int("limit", 20, "maximum sessions")
+		if err := parseFlags(fs, args[1:]); err != nil {
+			return nil, err
+		}
+		if *limit < 1 || *limit > 100 {
+			return nil, usagef("history limit must be between 1 and 100")
+		}
+		return withStore(a.openStore, func(st store.Store) (any, error) {
+			entries, err := st.DispatchHistory(context.Background(), *limit)
+			if err != nil {
+				return nil, storeError(err)
+			}
+			return map[string]any{"sessions": entries}, nil
+		})
+	}
+	if len(args) > 0 && (args[0] == "status" || args[0] == "cancel") {
+		fs := newFlagSet("workflow " + args[0])
+		session := fs.String("session", "", "dispatch identifier")
+		if err := parseFlags(fs, args[1:]); err != nil {
+			return nil, err
+		}
+		if !mission.ValidID(*session) {
+			return nil, usagef("workflow %s requires --session", args[0])
+		}
+		return withStore(a.openStore, func(st store.Store) (any, error) {
+			if args[0] == "cancel" {
+				if err := st.CancelDispatch(context.Background(), *session); err != nil {
+					return nil, storeError(err)
+				}
+			}
+			d, err := st.Dispatch(context.Background(), *session)
+			if err != nil {
+				return nil, storeError(err)
+			}
+			return d, nil
+		})
+	}
+	if len(args) == 0 || (args[0] != "run" && args[0] != "schedule" && args[0] != "wait" && args[0] != "capabilities") {
+		return nil, usagef("workflow requires capabilities, run, schedule, wait, cancel, history or status")
+	}
+	op := args[0]
+	fs := newFlagSet("workflow " + op)
+	var at string
+	if op == "schedule" {
+		fs.StringVar(&at, "at", "", "RFC3339 due time")
+	}
+	session := fs.String("session", "", "single-use dispatch identifier")
+	script := fs.String("provider", "", "trusted v1 provider file")
+	profile := fs.String("profile", "", "controller policy")
+	spec := fs.String("spec", "", "workflow JSON")
+	if err := parseFlags(fs, args[1:]); err != nil {
+		return nil, err
+	}
+	if *profile == "" || (op != "capabilities" && *spec == "") || (op == "capabilities" && (*spec != "" || *session != "")) {
+		return nil, usagef("provide --profile and a --spec for execution commands only")
+	}
+	raw, err := contractFile(*profile, 65536)
+	if err != nil {
+		return nil, err
+	}
+	p, err := policy.Parse(raw)
+	if err != nil {
+		return nil, usagef("invalid profile")
+	}
+	var adapter *provider.Adapter
+	if *script != "" {
+		data, readErr := contractFile(*script, 65536)
+		a, err := provider.New(data)
+		if readErr != nil || err != nil {
+			return nil, &codedError{code: ExitUnsupported, kind: "provider", err: provider.ErrUnavailable}
+		}
+		adapter = &a
+	}
+	if op == "capabilities" {
+		return capabilities(p, adapter), nil
+	}
+	raw, err = contractFile(*spec, 1<<20)
+	if err != nil {
+		return nil, err
+	}
+	var w workflow.Spec
+	if policy.DecodeContract(raw, &w) != nil {
+		return nil, usagef("invalid workflow")
+	}
+	if *session != "" || adapter != nil || op != "run" {
+		if !mission.ValidID(*session) {
+			return nil, usagef("a valid --session is required")
+		}
+		return withStore(a.openStore, func(st store.Store) (any, error) {
+			ctx := context.Background()
+			fingerprint := ""
+			if adapter != nil {
+				fingerprint = adapter.Fingerprint()
+			}
+			raw, err := json.Marshal([]any{p, w, fingerprint})
+			if err != nil {
+				return nil, err
+			}
+			contract := fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
+			switch op {
+			case "schedule":
+				due, err := time.Parse(time.RFC3339, at)
+				if err != nil || due.Nanosecond() != 0 || due.Unix() < 1 {
+					return nil, usagef("schedule needs --at in RFC3339 whole seconds")
+				}
+				// Stop after complete preflight, before any tool call.
+				report, err := preflight(p, w, adapter)
+				if err != nil {
+					return workflowResult(report, err)
+				}
+				if err := st.Schedule(ctx, *session, contract, due.Unix()); err != nil {
+					return nil, storeError(err)
+				}
+				return st.Dispatch(ctx, *session)
+			case "wait":
+				if err := awaitDispatch(ctx, st, *session, contract); err != nil {
+					return nil, storeError(err)
+				}
+			}
+			reserved := false
+			live, stop := context.WithCancel(ctx)
+			defer stop()
+			joined := make(chan struct{})
+			report, err := workflow.RunWithProvider(live, p, w, adapter, func() error {
+				if err := st.Reserve(ctx, *session, contract); err != nil {
+					return storeError(err)
+				}
+				reserved = true
+				go func() {
+					defer close(joined)
+					supervise(live, stop, st, *session)
+				}()
+				return nil
+			})
+			if reserved {
+				stop()
+				<-joined
+				if saveErr := st.FinishDispatch(ctx, *session, contract, err == nil && report.Passed); saveErr != nil {
+					report.Passed = false
+					return report, storeError(saveErr)
+				}
+			}
+			var coded *codedError
+			if errors.As(err, &coded) {
+				return report, err
+			}
+			return workflowResult(report, err)
+		})
+	}
+	return workflowResult(workflow.Run(context.Background(), p, w))
+}
+
+func workflowResult(report workflow.Report, err error) (any, error) {
+	switch {
+	case errors.Is(err, policy.ErrDenied):
+		return report, storeError(err)
+	case errors.Is(err, provider.ErrUnavailable):
+		return report, &codedError{code: ExitUnsupported, kind: "provider", err: err}
+	case errors.Is(err, workflow.ErrBrowser):
+		return report, &codedError{code: ExitUnsupported, kind: "browser", err: err}
+	case err != nil:
+		return report, failf("workflow", err)
+	}
+	return report, nil
+}
+
+// Waiters have no lease. The database arbitrates the actual dispatch after
+// the deadline and the caller rechecks policy on its in-memory snapshot.
+func awaitDispatch(ctx context.Context, st store.Store, id, contract string) error {
+	for {
+		d, err := st.Dispatch(ctx, id)
+		if err != nil {
+			return err
+		}
+		if d.Contract != contract || d.State != "scheduled" {
+			return store.ErrStaleRevision
+		}
+		delay := time.Until(time.Unix(d.Due, 0))
+		if delay <= 0 {
+			return nil
+		}
+		if delay > time.Second {
+			delay = time.Second
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+}
+
+// Stop work on lost authority or an unreadable reservation. A successful
+// stop request alone never claims that all external effects have ceased.
+func supervise(ctx context.Context, stop context.CancelFunc, st store.Store, id string) {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			d, err := st.Dispatch(ctx, id)
+			if err != nil || d.State != "reserved" {
+				stop()
+				return
+			}
+		}
+	}
+}
+
+func preflight(p policy.Profile, w workflow.Spec, adapter *provider.Adapter) (workflow.Report, error) {
+	ready := errors.New("preflight complete")
+	r, err := workflow.RunWithProvider(context.Background(), p, w, adapter, func() error { return ready })
+	if errors.Is(err, ready) {
+		return r, nil
+	}
+	return r, err
+}
+
+// Reuse actual authorization without starting a browser or executing an adapter.
+func capabilities(p policy.Profile, adapter *provider.Adapter) map[string]any {
+	tools := map[string]string{}
+	for _, tool := range []string{"replace", "contains", "excludes", "browser-dom", provider.Upper, provider.Digest} {
+		step := workflow.Step{Tool: tool}
+		if tool == "contains" || tool == "excludes" || tool == "replace" {
+			step.Match = "probe"
+		}
+		_, err := preflight(p, workflow.Spec{Version: 1, ID: "probe", Steps: []workflow.Step{step}}, adapter)
+		switch {
+		case errors.Is(err, provider.ErrUnavailable):
+			tools[tool] = "unconfigured"
+		case errors.Is(err, policy.ErrDenied):
+			tools[tool] = "denied"
+		case err != nil:
+			tools[tool] = "unavailable"
+		case tool == "browser-dom" || tool == provider.Upper || tool == provider.Digest:
+			tools[tool] = "allowed_unverified"
+			paths := []string{"/usr/bin/bwrap"}
+			if tool == "browser-dom" {
+				paths = append(paths, "/opt/google/chrome/chrome")
+			}
+			for _, path := range paths {
+				info, err := os.Stat(path)
+				if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+					tools[tool] = "unavailable"
+				}
+			}
+		default:
+			tools[tool] = "allowed"
+		}
+	}
+	return map[string]any{"backend": "local", "timeout_seconds": p.TimeoutSeconds, "tools": tools, "executed": false}
+}

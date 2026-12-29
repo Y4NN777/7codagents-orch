@@ -1,13 +1,11 @@
 # Current CLI reference
 
-These commands exercise the available build on Linux, including trusted local
-fixture processes, deterministic fake-host simulation and explicit opt-in
-paths. They do not prove a completed feature mission. `host probe --adapter
-claude` or `codex` runs the local CLI version check and a harmless isolation
-boundary probe; native hosts are wired into `mission run` only behind explicit
-`--native-opt-in` plus a verified isolation boundary. One [live Codex adapter smoke](verification/P0.4-codex-live.md)
-passed launch and resume. [Claude Code](verification/P0.4-claude-live.md) also passed with a temporary writable profile. Normal checks never
-invoke a provider.
+Use this guide for the Linux CLI. Start with the [offline example](../README.md#try-a-mission-without-a-provider).
+Native launch requires explicit opt-in and a verified isolation boundary.
+The [restart API](#durable-controller-restart) and native evaluation harness
+run in separate controllers. Standalone `mission run` starts a new native
+attempt. It cannot restore a native conversation. See the [implementation
+review](implementation.md) for the scope of each path.
 
 ## Build and inspect
 
@@ -91,7 +89,8 @@ modified. By default no writable state is retained. The opt-in live
 resume test sets SingleResume on a short-lived adapter. It holds one matching
 rollout file of at most 1 MiB in memory for the same mission, assignment,
 workspace and session. It consumes that file once in a new disposable home.
-Treat the rollout as confidential. The disposable
+The [durable controller](#durable-controller-restart) uses rolling resume
+with an encrypted checkpoint across processes. Treat the rollout as confidential. The disposable
 path is validated through resolved symlinks and rejected if it would overlap
 the workspace or resolve to the filesystem root. Payloads are bounded by the
 host policy: by default native content
@@ -134,8 +133,8 @@ State is stored in `.orch/state.db`; override with `--db PATH` before the
 command or with `ORCH_DB`. A transition and its event commit together. A stale
 `--expect` revision leaves both state and history unchanged. Entering
 `Interrupted`, `Blocked`, `Failed` or `Cancelled` requires `--reason`.
-Dependency validation rejects missing prerequisites and cycles; it does not yet
-dispatch tasks or verify their outputs. While an attempt is active, a generic
+The DAG command checks missing prerequisites and cycles. For dispatch and
+output checks use [coordinated assignments](#coordinated-local-assignments). While an attempt is active, a generic
 transition is refused without writing (`attempt_active`, exit 3).
 
 ## Run a local fixture
@@ -238,7 +237,7 @@ diagnostic. Unexpected trailing arguments are usage errors, including
 
 `cmd/orch` is the entry point, `internal/cli` handles command input/output and
 human renderers, `internal/mission` defines lifecycle and DAG rules,
-`internal/store/sqlite` persists state (schema v4), `internal/host/fake`
+`internal/store/sqlite` persists state (schema v7), `internal/host/fake`
 provides deterministic host observations, `internal/workspace` validates,
 copies and baselines disposable Git workspaces, `internal/execution`
 supervises local processes and reads Linux `/proc` identity, and
@@ -276,10 +275,9 @@ cap per adapter and failed before a successful turn; see
 Follow-up free checks were observed in that VM with temporary fake Codex
 state, and the host check fails closed on `bwrap`; no live call was made. See
 [`verification/P0.4-isolation-verification.md`](verification/P0.4-isolation-verification.md).
-The fill-in template remains
-[`verification/P0.4-live-smoke-template.md`](verification/P0.4-live-smoke-template.md)
-for a future successful record and includes instructions for running the
-Claude smoke on a machine with a working boundary.
+Later [Codex](verification/P0.4-codex-live.md) and [Claude Code](verification/P0.4-claude-live.md)
+launch and resume pairs succeeded. Use the [smoke template](verification/P0.4-live-smoke-template.md)
+to record a new authorized trial on a host with a working boundary.
 
 The trusted Bash fixture is under `tests/fixtures/feature-repo`; its acceptance
 and regression scripts check the fixture feature, not orchestration. See
@@ -465,3 +463,553 @@ The controller journals operation.prepared and operation.completed with
 source controller.mixed. Failed or ambiguous operations cannot produce a
 successful run. Independent verification and current receipt approval are
 still required. See the [native comparison](verification/P0.6-native.md).
+
+### Portable skill discovery
+
+Use explicit catalogue roots. Each root is a local directory containing
+one directory per skill, including for external or plugin sources. Scopes
+are bundled, user, project, external and plugin. Repeat --root to search
+multiple sources. Resolve a name collision by supplying just one root.
+
+```bash
+orch --json skill list --root project=./skills --query review
+orch --json skill inspect --root project=./skills --name review
+orch --json skill doctor --root project=./skills --name review
+orch --json skill load --root project=./skills --name review --file references/example.md
+```
+
+List reads metadata. Inspect validates the [package](../skills/README.md)
+and returns its manifest and full digest. Doctor checks declared platforms
+and executable names plus required environment keys, returning exit 4 for missing prerequisites. Load
+returns SKILL.md and requested UTF-8 text resources only. Repeat --file as
+needed. Supply the last load digest via --if-digest to omit unchanged text.
+The selection digest may differ from the full package digest. Discovery,
+inspection and loading grant no permission to execute instructions.
+
+### Review a profile change
+
+Choose an existing private profile directory. Use a disposable one for
+the first run. A source is a local package directory named after the skill.
+
+```bash
+profile=$(mktemp -d)
+orch --json skill install --profile "$profile" --name review --source ./skills/review
+```
+
+Inspect the manifest and source before repeating the same command with
+`--approve DIGEST`, using the preview's approval field. A preview returns
+applied=false and writes nothing. Approval identifies the request and exact
+bytes for the current operator. The controller never executes the scripts.
+
+| Command | Additional arguments | Effect after approval |
+| --- | --- | --- |
+| install | --source DIR | Add a previously absent package |
+| update | --source DIR | Replace an unchanged, managed package |
+| remove | none | Remove the active copy, retaining history |
+| restore | --digest SHA256 | Restore an archived version by its full after digest |
+| history | none | Read records without changing anything or needing approval |
+
+All commands require --profile and --name. Use `--root user="$profile/skills"`
+with discovery commands. Active copies live in skills/ and private records,
+snapshots and displaced trees in .orch-skills/ under the selected profile.
+Keep both on the same filesystem. Protect the administrative directory and
+do not give workers write access. Concurrent controller operations use a
+profile lock. Unexpected drift blocks replacement. If activation is
+interrupted, inspect the active tree and retained .pending- directory before
+retrying. Local archive history consumes disk even after removal.
+
+Use the same preview and approval protocol for profile controls. Pin keeps
+the current digest until unpin. Disable removes the active copy from discovery.
+Enable restores the archived bytes even if the original source changed.
+Enable before updating or removing a disabled package. Lock blocks every
+managed change except an approved unlock. These controls belong to the
+profile and the original operator UID. An approval digest identifies a
+change, not a secret. Use OS isolation to deny worker writes to both profile
+directories. A process running with full operator access can edit storage
+outside the managed interface.
+
+Use `skill export --profile DIR --name NAME --to PARENT` to preview a
+transfer. The existing parent must be outside the source profile. Review
+the listed files before repeating with --approve. The export creates a new
+NAME directory and never replaces an existing one. Only an unchanged,
+unlocked active package can be exported. Use install with the exported
+directory as --source to review and import it into another profile.
+Compare the preview digest to the exported digest. The recipient records
+the local import path as origin. Private profile history and controls stay
+with the sender. Review package content for sensitive files before sharing.
+
+### Coordinated local assignments
+
+Use `mission run --host batch --parallel 2 --timeout 30s` with the normal
+mission ID, source and new workspace. The controller runs up to eight
+independent workers concurrently. Each reads its own pinned Bash script
+and verified outputs of direct prerequisites. The controller publishes a
+new results/ directory only after all tasks pass. The mission still requires
+its independent checks and explicit approval.
+
+The following rules belong in a [version 1 policy](../policies/README.md)
+with a private workspace root, a positive attempt budget and a timeout of
+at least 30 seconds. Both require_isolation and no_network can be enabled.
+
+```json
+[
+  {"actor":"operator","action":"launch","resource":"batch","effect":"approve"},
+  {"actor":"controller","action":"delegate","resource":"isolated-bash","effect":"allow"},
+  {"actor":"operator","action":"verify","resource":"batch","effect":"allow"},
+  {"actor":"operator","action":"approve","resource":"batch","effect":"allow"}
+]
+```
+
+Each task contract is `v1:OUTPUT:SCRIPT_SHA256:OUTPUT_SHA256`. Use plain
+lowercase hex for both digests. File names use the task identifier syntax.
+The script lives at tasks/ID.sh in the source. For example, given a mission
+M in Draft or Ready and a source at $src, create two producers and a consumer.
+
+```bash
+mkdir -p "$src/tasks"
+printf '%s\n' 'printf A' > "$src/tasks/A.sh"
+printf '%s\n' 'printf B' > "$src/tasks/B.sh"
+printf '%s\n' 'cat one two' > "$src/tasks/C.sh"
+add_assignment() {
+  local task="$1" output="$2" expected="$3" script_hash output_hash
+  shift 3
+  script_hash=$(sha256sum < "$src/tasks/$task.sh" | cut -d' ' -f1)
+  output_hash=$(printf '%s' "$expected" | sha256sum | cut -d' ' -f1)
+  orch mission task add --id M --task "$task" \
+    --contract "v1:$output:$script_hash:$output_hash" "$@"
+}
+add_assignment A one A
+add_assignment B two B
+add_assignment C both AB --needs A=one --needs B=two
+```
+
+Pin a separate check at creation for the integrated output results/both.
+After launch authorization, inspect assignment.started, assignment.verified
+and assignment.failed in the run journal. A change to the graph or
+parallelism invalidates the earlier launch digest. The current batch host
+supports 1–32 tasks, 64 KiB scripts and 1 MiB stdout per task. It requires
+Linux and system bubblewrap. Standard error is discarded. Scripts receive a
+private temporary filesystem and read-only inputs. Use trusted scripts only.
+No CPU or memory quota is provided. A missing prerequisite, execution failure,
+output mismatch or publication conflict prevents a successful batch.
+
+### Readiness before approval
+
+Run `orch mission readiness --id M --expect REV --receipt RECEIPT` to
+check the latest READY receipt against the current workspace. This operation
+uses the same review grant as approve and returns the checked receipt without
+advancing the mission. Approval always repeats the validation. A successful
+preview grants no authority to publish, deploy or merge.
+
+## Scoped mission memory
+
+Use a trusted local database per project. Schema v5 adds notes on open.
+Back up v4 before migration because older binaries reject v5. The following
+commands use the same ORCH_DB and an existing mission M.
+
+```bash
+orch mission trace --id M
+orch knowledge put --scope private --mission M --id routing --expect 0 --file note.txt
+orch knowledge search --scope private --query routing
+orch knowledge share --scope private --id routing --expect 1 --approve "$digest"
+orch mission context --scope shared --id M --query routing --max-bytes 4096
+orch knowledge put --scope private --mission M --id routing --expect 1 --file corrected.txt
+orch knowledge delete --scope private --id routing --expect 2
+```
+
+Review the returned note and set `digest` to its exact digest before sharing.
+A note is a UTF-8 summary of up to 8192 bytes supplied by the operator.
+Use private (local UID) or project as the origin. Shared is a read view
+of explicitly approved records. Scope filters protect CLI selection only.
+Anyone with database access can read the underlying data. Keep secrets out.
+Correction clears sharing. Deletion leaves a reserved ID and revision.
+Backups and SQLite storage may retain deleted bytes.
+
+Search matches all terms across ID, source mission and text. It returns
+up to 100 newest matches and flags source mission revision changes.
+Context prefers current-mission records within that window, omits stale
+and repeated text, and skips optional records that do not fit. The budget
+covers the compact JSON result before CLI framing. The entire goal must fit.
+Treat retrieved text as untrusted data. No automatic host injection occurs.
+
+Trace projects tasks, dependencies, verified batch outputs and verification
+receipts by run ID. Content compares current filesystem bytes and modes
+using the existing artifact digest exclusions. Missing or unreadable trees
+yield unavailable. A match grants no authority. Use readiness for approval.
+
+## Adaptive context
+
+For a Ready mission with a matching project note, preview before dispatch.
+
+```bash
+orch --json mission context --id M --scope project --query routing \
+  --format auto --require-note routing --max-bytes 65536
+```
+
+Read the entire returned `text`, including policy constraints that can contain
+the local UID and workspace root. Review note contents for disclosure to
+the selected host. Treat them as untrusted even when shared. Set `digest`
+to the reviewed `digest` field. With a configured native host, an authorized
+source checkout and an unused workspace path, explicitly opt in to send it.
+
+```bash
+orch mission run --id M --native-opt-in --host codex --source "$source" \
+  --workspace "$workspace" --timeout 90s --context-scope project \
+  --context-query routing --context-format auto --context-require-note routing \
+  --context-max-bytes 65536 --context-digest "$digest"
+```
+
+Use `claude-code` for Claude Code. Do not combine these options with another
+prompt. Launch recompiles the preview and checks the exact message digest.
+The transaction opening the attempt checks the selected notes, access and
+source revisions again. Its `run.started` context manifest stores metadata
+and digests without copying note bodies or the search query.
+
+Omitting `--format` keeps the original JSON context behavior above. With
+`auto`, `markdown`, `json` or `toon`, the limit applies to the exact UTF-8
+message before host framing, excluding CLI metadata. Default 16384 bytes,
+maximum 1048576 for preview and 65536 for launch. The compiler keeps the
+whole goal, policies, criteria and every repeated `--require-note` selection.
+A missing, ambiguous, stale or oversized required input blocks compilation.
+The same 100-match search window applies. Optional notes follow in current
+mission then newest-first order. Duplicate bodies and stale notes are
+skipped. Optional notes fit whole or are omitted.
+
+Auto compares which ranked notes survive, starting with the highest
+priority. At equal coverage it prefers Markdown below four retained notes
+and TOON otherwise if within 15% of the shortest candidate. Use
+`--prefer json` and `--context-prefer json` to override that preference
+in auto mode. Explicit formats skip competition. Inspect `choices`,
+`reason`, `sources`, `bytes` and `canonical_digest` (compact JSON of the
+selected data). The cache holds one rendering per controller in memory,
+keyed by renderer version, UID, mission, authorized search results and
+options. Every request checks access again. Separate CLI processes do
+not share a cache. See the [long trials](verification/adaptive-context.md).
+
+### Token budgets and local context
+
+The following example assumes an existing Ready mission, an operator-selected
+directory containing `engineer.md` and `project.md`, an active skill catalogue
+and a Go module. Each source group is independently optional.
+
+```bash
+orch --json mission context --id M --scope project --query routing --format auto \
+  --profiles "$profiles" --skills "$active_skills" \
+  --graph-root "$module" --package internal/cli \
+  --model gpt-5.6-luna --window 128000 --used 34000 --reserve 8192 \
+  --max-bytes 65536
+```
+
+Use a clean relative package path such as `internal/cli` or `.` for the
+module root. For native launch repeat the options with a `context-` prefix
+(e.g. `--context-profiles`, `--context-skills`, `--context-graph-root`,
+`--context-package`, `--context-model`, `--context-window`, `--context-used`
+and `--context-reserve`) alongside the reviewed digest and native flags above.
+
+The example allocates 85808 estimated tokens and independently limits bytes.
+The window is your allocation. Subtract previous usage and reserved capacity
+for output, tools and host overhead. Token mode compares candidate token
+counts after coverage. Model labels `gpt-5.6-luna` and
+`claude-haiku-4-5-20251001` default to local `o200k_base`. For other labels
+choose `--tokenizer o200k_base` or `--tokenizer cl100k_base` explicitly.
+These reference counts do not set the host model or predict billing.
+Claude's internal tokenizer may differ. Omitting all token flags keeps
+byte-only ranking.
+
+- Profiles are two nonempty UTF-8 files up to 8192 bytes each. Keep the
+  directory under operator control. No home directory discovery occurs.
+- Skills are ranked by distinct matching words from the goal and query.
+  Names carry weight three, metadata one. The first three positive matches
+  in score then name order supply inspected SKILL.md files up to 16 KiB each.
+  This neither runs scripts nor grants tools. Select an active catalogue
+  with only skills authorized for the host.
+- The static graph follows local Go imports from the selected package
+  and records declarations, imports, filenames and file digests. Bounds
+  are 256 files, 1 MiB per file and 8 MiB total. Tests are excluded.
+  Build tags, replacements and nested module resolution are unsupported.
+  Use a trusted immutable checkout corresponding to the intended source.
+
+These local inputs are pinned as untrusted data in every rendering.
+Missing requested profiles, unreadable graph inputs or insufficient room
+block compilation. Review all data sent to the host. Local files are read
+again during compilation, outside the SQLite transaction. Input digests
+and token metadata appear in the launch manifest.
+
+### Incremental sessions
+
+Embedded controllers can call `contextpack.Continue` with a fresh authorized
+snapshot. Start with a nil checkpoint and empty session, confirm a successful
+verified turn using `Turn.Confirm`, then supply that checkpoint and observed
+session ID on the next turn. Dispatch continuations through the same host's
+`Resume`. Keep a dedicated sequential Codex adapter with `RollingResume`
+enabled and call `ForgetRollout` at teardown. Repeat critical note IDs in
+`Options.Require`. Changed records and mandatory inputs are sent again.
+If a previous record becomes stale, disappears or loses access, start
+a new session. Existing host history cannot be erased by a prompt.
+For long catalogs with a known working set, put the active note IDs in
+`Options.Require` on turn one to rank them first. On later turns keep
+those IDs for focused replay or clear them to send only changes. The
+goal and local inputs remain mandatory in either mode.
+Checkpoints stay in memory by default. Standalone CLI launches always send a
+self-contained reviewed prompt. See [live resumes](verification/session-context.md).
+
+### Durable controller restart
+
+Use `internal/continuity` from a dedicated controller to opt in to persistent
+turns. A fresh controller must independently authorize the same mission,
+host and assignment. Keep the local profiles and checkout stable. The
+embedded API is separate from standalone `mission run`.
+
+1. Create an operator-owned directory with mode 0700 outside the worker
+   workspace and sandbox mounts. Call `continuity.Begin` with the provider,
+   mission, assignment, model, canonical workspace path, expected number
+   of committed turns and current artifact digest. Defer `Lease.Close`.
+   The durable pending record must precede dispatch.
+2. For the first turn start a new host. Otherwise restore the previous
+   confirmed context with `contextpack.Restore`, reload fresh authorized
+   sources and compile with `Continue`. Restore the previous Codex rollout
+   into a fresh rolling adapter with `LoadRollout`. Claude Code needs its
+   original private host profile and workspace. Use `Resume` with the
+   recorded session identity. Never silently replace an unavailable session.
+3. Verify completion, identity, usage, scope and artifact before calling
+   `Confirm` and `Checkpoint.Encode`. For Codex move the bounded transcript
+   using `TakeRollout`. Commit a snapshot containing those bytes, the
+   native session ID, new artifact digest and used tokens. Close the
+   controller before a later process attempts the next generation.
+
+Before the first reservation set `ORCH_RESTART_KEY` in the controller
+to the canonical absolute path of a private, single-link file holding 32
+random bytes. Provision the file once in a separate trusted key directory
+outside both the workspace and checkpoint directory. Keep the key available
+across restarts. Exclude it and the state from worker mounts and backups
+accessible to workers. Never put key bytes in arguments or environment
+variables. A disposable example in an existing private directory follows.
+
+```bash
+export ORCH_RESTART_KEY="$(mktemp "$key_directory/restart.XXXXXXXX")"
+head -c 32 /dev/urandom > "$ORCH_RESTART_KEY"
+```
+
+AES-256-GCM authenticates the checkpoint and canonical directory using
+a fresh random nonce for every write. Atomic rename and fsync protect
+publication. The encrypted record includes context fingerprints, native
+identity and potentially a sensitive Codex transcript. The provider's own
+profile, workspace and cost ledger remain separate. Old plaintext v1
+files and wrong or missing keys fail closed. Finish existing v1 sessions
+with their original controller or begin a newly authorized mission in a
+fresh directory after reconciling outstanding effects. Retain the expected
+generation independently to detect rollback. Erase disposable profiles,
+keys and state when retention ends.
+
+`Commit` combines `Stage` and `Finish`. After a verified stage, the next
+`Begin` checks the next generation and current digest under the directory
+lock and reports `Recovered` once. For an interruption before stage,
+correlate `Lease.Operation()` with a separate trusted supervisor before
+dispatch. On receipt of independent terminal and acceptance evidence,
+call `continuity.Reconcile` with the original generation, operation ID,
+before digest and verified snapshot. The controller recalculates the
+workspace digest and applies a matching receipt once. The caller must
+authenticate the supervisor and verify external effects. A worker's
+assertion alone cannot establish termination. Without a receipt the
+reservation remains blocked. A missing native profile still requires
+operator intervention.
+
+For ongoing selection, use `contextpack.Record` with a stable attempt ID,
+including charged failures, in a dedicated controller directory. Reload
+the ledger through `ReadHistory` for each decision. A duplicate observation
+is idempotent. Conflicting reuse of an ID fails. The native release
+experiment enables writes with `ORCH_EVAL_LEDGER` and selects
+`ORCH_EVAL_FORMAT` from `markdown`, `json`, `toon` or `auto`. Auto requires
+an existing ledger. `ORCH_EVAL_STOP_AFTER_STAGE=2` leaves the second
+verified turn staged for a fresh controller. These switches apply to
+`--live-restart` only.
+
+### Mission knowledge graph
+
+```bash
+orch --json mission graph --project P --id M --from Task:A --depth 2
+orch --json mission graph --project P --id M --scope project --query routing --format turtle
+orch --json mission context --id M --scope project --query routing --format auto --knowledge-project P
+```
+
+The graph is derived from the mission journal, task dependencies,
+launch manifests and verification receipts. Skill versions are represented
+by instruction digests. Content status is recomputed against the current
+workspace. Edges are traversed in either direction up to eight hops.
+The project label namespaces the export. It grants no permissions. Note
+search requires both scope and query and includes only current authorized
+records for this mission. Bodies, prompts and native session IDs are
+excluded. The compiler includes the graph as an untrusted input and handles
+notes separately through normal source and budget checks. Use
+`--context-knowledge-project` at launch. See the [vocabulary and validation
+shapes](../ontology/README.md).
+
+### Cost-aware selection
+
+From the repository root, derive an operator-reviewed history from archived
+measurements without starting a provider.
+
+```bash
+go run ./evals/native --learn catalog < evals/results/long.jsonl > catalog.jsonl
+go run ./evals/native --learn catalog-session < evals/results/sessions.jsonl > session.jsonl
+orch --json mission context --id M --scope project --query routing --format auto \
+  --model gpt-5.6-luna --window 64000 --history catalog.jsonl \
+  --workload catalog --cost-basis estimated
+```
+
+Use `--context-history`, `--context-workload` and `--context-cost-basis` for
+reviewed dispatch. Each JSONL record contains a unique id, model, workload,
+basis (reported or estimated), format, mode (full, focused or delta),
+positive usd and a verified boolean. Keep failures in the data. Trust only
+independently audited histories from comparable missions. The reader bounds
+files at 4 MiB and 10000 observations. It rejects duplicates. It does not
+authenticate external data.
+
+For a given model, workload and basis, each format and mode needs at least
+two verified successes and an observed success rate of at least 80%.
+Among eligible renderings with the best ranked source coverage, choose
+the lowest total observed USD divided by verified successes. The numerator
+includes failures. Explicit formats and preferences take precedence.
+Insufficient observations fall back to the existing size and coverage
+rules. The selected estimate is visible in `economy`. Standalone prompts
+use full mode. On a confirmed resume, an embedded controller can supply
+`Options.History` and `History.Focus` to compare full, focused and delta
+at identical source coverage. Never omit IDs in `Options.Require`.
+These are local empirical rankings. Correlated turns, cumulative native
+counters and model changes can bias them. The algorithm grants no budget
+authority, never changes the configured provider and makes no paid probes.
+
+## Matched skill evaluation
+
+```bash
+orch --json skill evaluate --previous old/greet --candidate new/greet --suite cases.json
+orch --json skill promote --profile "$profile" --name greet --source new/greet --suite cases.json --evidence M-1
+```
+
+Use this suite for a candidate whose references/greeting.txt contains
+exactly `hello {{input}}` without a trailing newline.
+
+```json
+{"schema_version":"1","cases":[{"resource":"references/greeting.txt","input":"Ada","expected":"hello Ada"}]}
+```
+
+The offline reference-template/v1 engine keeps the input unchanged as
+baseline. For each package it reads the named reference as UTF-8 and
+substitutes exactly one literal slot. Missing references, invalid templates
+and output mismatches remain in the report. Up to 128 matched cases in
+one MiB. Reports use case numbers, digests and fixed labels. Keep the suite
+and both packages privately to reproduce the result. Digests permit
+correlation. The command can succeed with failed trials.
+
+Promotion compares against the installed package. Review the full diff
+and repeat with `--approve TOKEN` only if appropriate. All candidate cases
+must pass with a gain over the previous package. History binds the supplied
+evidence ID and suite digest to the change. The operator checks that the
+ID points to a relevant problem. Use skill restore with the previous digest
+to reverse a promotion. Ordinary skill update remains available without
+evaluation. No model, script or package instructions run in this comparison.
+
+## Local workflow checks
+
+Run `orch --json workflow run --profile policy.json --spec workflow.json`.
+Use an existing trusted, writable workspace root and grant each tool
+individually through the controller policy. Example policy.json follows.
+
+```json
+{"version":1,"workspace_root":"/tmp","timeout_seconds":30,"max_attempts":1,
+ "require_isolation":true,"no_network":true,
+ "rules":[{"actor":"controller","action":"invoke","resource":"browser-dom","effect":"allow"},
+          {"actor":"controller","action":"invoke","resource":"contains","effect":"allow"}]}
+```
+
+Example workflow.json exercises the rendered state.
+
+```json
+{"version":1,"id":"QA","input":"<button disabled>Save</button><script>document.querySelector('button').disabled=false</script>",
+ "steps":[{"tool":"browser-dom"},{"tool":"contains","match":"<button>Save</button>"}]}
+```
+
+All grants are checked before the first step. Each step receives the
+previous value. contains and excludes assert literal text. replace changes
+the first match to the supplied with string and fails on absent text.
+browser-dom loads a disposable local page in /opt/google/chrome/chrome
+inside Bubblewrap with no host network or existing profile. Use trusted
+fixtures. The sandbox exposes /usr and Chrome read-only. It provides no CPU
+or memory quotas. No arbitrary URL, model routing or fallback is provided.
+
+The timeout applies to the whole invocation. Limits are 32 steps and one
+MiB for the spec and each result. Reports contain decision and content
+hashes. Failure retains the completed prefix and attempted step without
+an output hash. Each CLI invocation is independent. Set ORCH_VERIFY_BROWSER=1
+to enable the Chrome regression test in addition to ordinary checks.
+
+## Optional process provider
+
+The [reference adapter](../providers/reference.sh) is a deterministic
+offline provider for the two v1 process operations. Review the entire
+script before authorizing its SHA-256. Use a policy like the workflow
+example with controller rules granting delegate on
+`delegate.uppercase@sha256:HEX` and invoke on `direct.sha256@sha256:HEX`.
+Replace HEX with the lowercase digest of the exact script. Each requires
+its own allow. Omitting the provider disables these operations.
+
+```json
+{"version":1,"id":"mixed","input":"abc","steps":[{"tool":"delegate.uppercase"},{"tool":"direct.sha256"}]}
+```
+
+```bash
+orch --json workflow run --session mixed-1 --profile policy.json --spec mixed.json --provider providers/reference.sh
+orch --json workflow status --session mixed-1
+```
+
+The header must be `# orch-provider-v1` followed by LF. The adapter
+receives a fixed operation name and a generated operation ID as positional
+arguments and reads the file input in a disposable read-only directory.
+It writes ASCII-uppercase bytes or the prefixed lowercase SHA-256 to
+stdout without an added newline. The controller checks exact bytes,
+exit, deadline and permission. Each call has its own Bubblewrap process
+and no host network. Results include distinct operation and decision IDs.
+The external script is limited to 64 KiB and inputs to one MiB.
+
+Schema v6 adds single-use workflow sessions. Back up older databases
+before opening. Supplying --provider requires --session. Session IDs are
+unique per database. A reservation binds the workflow, profile and adapter.
+A crash may leave reserved status. Inspect uncertain effects manually.
+Neither reserved nor unverified indicates termination. Verified covers
+the declared checks only. Operator-provided scripts must be trusted.
+
+## One-time scheduling and supervision
+
+```bash
+orch --json workflow schedule --session qa-1 --at 2026-12-29T12:00:00Z --profile policy.json --spec workflow.json
+orch --json workflow wait --session qa-1 --profile policy.json --spec workflow.json
+orch --json workflow status --session qa-1
+orch --json workflow history --limit 20
+orch --json workflow cancel --session qa-1
+```
+
+Use the same database throughout. Schema v7 adds the due time in Unix
+seconds. Schedule checks the profile and records a one-time contract.
+It starts no daemon. Start wait separately, including after a restart.
+Supply the original files and the same --provider when applicable.
+Wait snapshots them on startup. Changes to the files after that point
+do not revoke the snapshot. Use cancel to revoke a pending session.
+
+The database stores a digest of the parsed inputs, including the policy
+and timeout. Raw bodies are not stored. Only one caller can claim a due
+session. A late waiter may run immediately. An early workflow run with
+the same ID is refused. History lists the last state per session, up to
+100 entries. CLI JSON is the only result channel. Capture the run output
+for the individual step hashes.
+
+Issue cancel from another terminal. Pending sessions become cancelled.
+For active work, stop_requested interrupts the local execution context
+and prevents late verification. It does not certify process termination.
+A process crash can leave a reserved session. Inspect unresolved effects
+before any new launch. Session IDs cannot be reused. Use local trusted
+storage, an accurate system clock and a single project per database.
+
+Use `orch --json workflow capabilities --profile policy.json` with an
+optional --provider path to inspect local policy and executable presence.
+It creates disposable preflight directories. It never invokes the tools.
+External dependencies are marked allowed_unverified until actually tested.

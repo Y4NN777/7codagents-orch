@@ -21,7 +21,7 @@ import (
 // writes run.started, appends non-control observations idempotently and writes
 // run.terminated; adapter copies of run.started/run.terminated are validated
 // but never appended as observations.
-func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, source, dest, scenario, assignment, prompt string, argv []string, timeout time.Duration, authorization, digestFile string) (any, error) {
+func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, source, dest, scenario, assignment, prompt string, argv []string, timeout time.Duration, authorization, digestFile string, compiled *contextRequest) (any, error) {
 	if adapter == nil && hostName != "mixed" {
 		return nil, &codedError{code: ExitUnsupported, kind: "unsupported", err: errors.New("host adapter is not configured")}
 	}
@@ -38,10 +38,23 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 				err:  fmt.Errorf("%w: %s → Running", store.ErrInvalidTransition, current.State),
 			}
 		}
-		ws, input, err := prepareWorkspace(st, current, source, dest, hostName, authorization, timeout, hostName == "codex" || hostName == "claude-code", append([]string{assignment, scenario, prompt, digestFile}, argv...)...)
+		var manifest *store.ContextManifest
+		if compiled.digest != "" {
+			result, err := a.compileCurrent(st, id, compiled.query, compiled.options, compiled.extra)
+			if err != nil {
+				return nil, err
+			}
+			if result.Digest != compiled.digest || result.Revision != current.Revision {
+				return nil, &codedError{code: ExitBlocked, kind: "context_changed", err: errors.New("context differs from preview")}
+			}
+			prompt = result.Text
+			manifest = &store.ContextManifest{Inputs: result.Inputs, Model: result.Model, Tokenizer: result.Encoding, Tokens: result.Tokens, TokenLimit: result.TokenLimit, Version: result.Version, Scope: result.Scope, Revision: result.Revision, Format: result.Format, Digest: result.Digest, Canonical: result.Canonical, Sources: result.Sources}
+		}
+		ws, input, err := prepareWorkspace(st, current, source, dest, hostName, authorization, timeout, hostName == "codex" || hostName == "claude-code", nil, append([]string{assignment, scenario, prompt, digestFile}, argv...)...)
 		if err != nil {
 			return nil, err
 		}
+		input.Context = manifest
 		discardWorkspace := func() { _ = ws.Remove() }
 
 		plan := nativePlan{file: digestFile, assignment: assignment, provider: hostName}
@@ -71,7 +84,7 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 		}
 
 		if hostName == "mixed" {
-			return finishMixed(runCtx, st, m, attempt, ws, assignment, input)
+			return finishControlled(runCtx, st, m, attempt, ws, assignment, input, nil)
 		}
 		spec := host.LaunchSpec{
 			AssignmentID: assignment,

@@ -61,3 +61,28 @@ file. Preserve unmatched attempts separately. A missing usage counter cannot
 be priced. The harness does not enforce cumulative billing limits. The
 summary expects the documented settings, a single provider and one Git
 baseline. Retain the launcher versions and model settings with the results.
+
+## Context and restart evidence
+
+The four-record format above applies to the P0.6 comparison. The later
+[handoffs](../docs/verification/P1-P7-native.md), [long inputs](../docs/verification/adaptive-context.md),
+[session comparisons](../docs/verification/session-context.md) and
+[restart trials](../docs/verification/durable-context.md) use separate
+protocols. Replay historical records from the repository root.
+
+```bash
+go run ./evals/native --audit-restarts < evals/results/restarts.jsonl
+go run ./evals/native --learn catalog < evals/results/long.jsonl
+go run ./evals/native --learn catalog-session < evals/results/sessions.jsonl
+```
+
+These commands read existing measurements. A new live restart requires
+a separately provisioned [controller key](../docs/CLI.md#durable-controller-restart),
+a persistent private profile, explicit consent and a budget. The controller
+can select a format from a reviewed history. Preserve failed attempts and
+keep estimated charges separate from reported charges.
+
+The [eight-hour comparison](../docs/verification/endurance.md) covers
+both providers with three fixed renderings and one adaptive recovery.
+Run `go test ./evals/native -run '^TestEnduranceEvidence$' -count=1`
+to reconstruct the 28 recorded turns offline.

@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Y4NN777/7codagents-orch/internal/coordination"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -121,6 +123,23 @@ func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int6
 			return fmt.Errorf("%w: mission %q is at revision %d, expected %d",
 				store.ErrStaleRevision, missionID, current.Revision, expectRevision)
 		}
+		if manifest := input.Context; manifest != nil {
+			if manifest.Revision != current.Revision {
+				return store.ErrStaleRevision
+			}
+			for _, n := range manifest.Sources {
+				var ok bool
+				err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM notes n JOIN missions m ON n.mission_id=m.mission_id
+ WHERE n.scope=? AND n.id=? AND n.revision=? AND n.digest=? AND n.mission_id=? AND n.source_revision=? AND m.revision=n.source_revision
+ AND ((?='shared' AND shared=1) OR (?=n.scope AND owner=?)))`, n.Scope, n.ID, n.Revision, n.Digest, n.Mission, n.SourceRevision, manifest.Scope, manifest.Scope, owner(n.Scope)).Scan(&ok)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					return store.ErrStaleRevision
+				}
+			}
+		}
 		at := now.UTC()
 		current, _, err = transitionTx(ctx, tx, current, mission.Running, "", at)
 		if err != nil {
@@ -148,6 +167,26 @@ func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int6
 			}
 			if held {
 				return fmt.Errorf("%w: mixed session already leased", policy.ErrDenied)
+			}
+		}
+		if hostName == "batch" {
+			if p == nil || input.Request == nil || !input.Request.Isolated || len(argvCopy) != 2 {
+				return policy.ErrDenied
+			}
+			tasks, deps, err := loadTasks(ctx, tx, missionID)
+			if err != nil {
+				return err
+			}
+			if len(tasks) == 0 || argvCopy[0] != mission.GraphDigest(tasks, deps) {
+				return store.ErrStaleRevision
+			}
+			q := *input.Request
+			if q.Graph != argvCopy[0] || q.Parallel < 1 || q.Parallel > coordination.MaxParallel || strconv.Itoa(q.Parallel) != argvCopy[1] {
+				return policy.ErrDenied
+			}
+			q.Actor, q.Action, q.Resource, q.Authorization = policy.Controller, policy.Delegate, "isolated-bash", ""
+			if p.Decide(q).Effect != policy.Allow {
+				return policy.ErrDenied
 			}
 		}
 		var decision policy.Decision
@@ -193,6 +232,9 @@ func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int6
 		if input.Revision != "" {
 			payload["base_revision"] = input.Revision
 			payload["base_digest"] = input.Digest
+		}
+		if input.Context != nil {
+			payload["context"] = input.Context
 		}
 		started = makeEvent(missionID, seq, "run.started", "", at, payload)
 		started.RunID = runID

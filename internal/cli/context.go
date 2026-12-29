@@ -1,0 +1,191 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"reflect"
+	"sort"
+	"strings"
+
+	"github.com/Y4NN777/7codagents-orch/internal/contextpack"
+	"github.com/Y4NN777/7codagents-orch/internal/mission"
+	"github.com/Y4NN777/7codagents-orch/internal/store"
+)
+
+func (a *App) missionContext(open storeOpener, args []string) (any, error) {
+	fs := newFlagSet("mission context")
+	var x enrichment
+	x.flags(fs, "")
+	id := fs.String("id", "", "mission")
+	scope := fs.String("scope", "", "private, project or shared")
+	query := fs.String("query", "", "required search terms")
+	format := fs.String("format", "", "auto, json, markdown or toon")
+	prefer := fs.String("prefer", "", "preferred auto rendering")
+	var require stringList
+	fs.Var(&require, "require-note", "required note identifier (repeatable)")
+	limit := fs.Int("max-bytes", 16384, "compact result bytes")
+	if err := parseFlags(fs, args); err != nil {
+		return nil, err
+	}
+	if !mission.ValidID(*id) || (*scope != "project" && *scope != "private" && *scope != "shared") || strings.TrimSpace(*query) == "" || *limit < 1 || *limit > 1<<20 {
+		return nil, usagef("context requires --id --scope --query and a budget of 1 to 1048576 bytes")
+	}
+	if *format != "" {
+		o := contextpack.Options{Scope: *scope, Format: *format, Prefer: *prefer, Budget: *limit, Require: require}
+		return withStore(open, func(st store.Store) (any, error) { return a.compileCurrent(st, *id, *query, o, x) })
+	}
+	if x != (enrichment{}) || len(require) > 0 || *prefer != "" {
+		return nil, usagef("rendering options require --format")
+	}
+	return withStore(open, func(st store.Store) (any, error) {
+		ctx := context.Background()
+		m, err := st.LoadMission(ctx, *id)
+		if err != nil {
+			return nil, storeError(err)
+		}
+		notes := []store.Note{}
+		result := map[string]any{"mission_id": m.ID, "revision": m.Revision, "goal": m.Goal, "scope": *scope, "untrusted_notes": notes}
+		fits := func() bool {
+			result["untrusted_notes"] = notes
+			b, err := json.Marshal(result)
+			return err == nil && len(b) <= *limit
+		}
+		if !fits() {
+			return nil, &codedError{code: ExitBlocked, kind: "context_budget", err: errors.New("mandatory goal exceeds context budget")}
+		}
+		matches, err := st.SearchNotes(ctx, *scope, *query)
+		if err != nil {
+			return nil, storeError(err)
+		}
+		// Prioritize the current mission, preserving newest-first order within each group.
+		sort.SliceStable(matches, func(i, j int) bool { return matches[i].Mission == m.ID && matches[j].Mission != m.ID })
+		seen := map[string]bool{}
+		for _, n := range matches {
+			if n.Stale || seen[n.Body] {
+				continue
+			}
+			notes = append(notes, n)
+			if !fits() {
+				notes = notes[:len(notes)-1]
+				continue
+			}
+			seen[n.Body] = true
+		}
+		result["untrusted_notes"] = notes
+		current, err := st.LoadMission(ctx, *id)
+		if err != nil {
+			return nil, storeError(err)
+		}
+		if current.Revision != m.Revision {
+			return nil, storeError(store.ErrStaleRevision)
+		}
+		return result, nil
+	})
+}
+
+func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Options, x enrichment) (contextpack.Result, error) {
+	ctx := context.Background()
+	var empty contextpack.Result
+	m, err := st.LoadMission(ctx, id)
+	if err != nil {
+		return empty, storeError(err)
+	}
+	notes, err := st.SearchNotes(ctx, o.Scope, query)
+	if err != nil {
+		return empty, storeError(err)
+	}
+	task := m.Goal.Statement + " " + query
+	o.Tokens = x.tokens
+	if x.history != "" || x.workload != "" || x.basis != "" {
+		o.History, err = contextpack.ReadHistory(x.history, x.workload, x.basis)
+		if err != nil {
+			return empty, &codedError{code: ExitBlocked, kind: "context_history", err: contextpack.ErrHistory}
+		}
+	}
+	load := func() ([]contextpack.Input, error) {
+		inputs, e := x.load(task)
+		if e != nil || x.project == "" {
+			return inputs, e
+		}
+		// Scoped note references stay in Sources, so budget omissions never
+		// re-enter through a derived graph and launch rechecks every note.
+		g, e := projectGraph(st, id, x.project, nil)
+		if e != nil {
+			return nil, e
+		}
+		b, e := json.Marshal(g)
+		return append(inputs, contextpack.Input{ID: "mishkan-graph", Body: string(b)}), e
+	}
+	o.Inputs, err = load()
+	if err != nil {
+		return empty, &codedError{code: ExitBlocked, kind: "context_input", err: contextpack.ErrRequired}
+	}
+	result, err := a.contextCache.Compile(m, notes, o)
+	switch {
+	case errors.Is(err, contextpack.ErrBudget):
+		return empty, &codedError{code: ExitBlocked, kind: "context_budget", err: err}
+	case errors.Is(err, contextpack.ErrRequired):
+		return empty, &codedError{code: ExitBlocked, kind: "context_source", err: err}
+	case err != nil:
+		return empty, usagef("context: %v", err)
+	}
+	// A note correction, sharing change, or mission transition can invalidate
+	// a snapshot while its alternative representations are being constructed.
+	latest, err := st.SearchNotes(ctx, o.Scope, query)
+	if err != nil {
+		return empty, storeError(err)
+	}
+	current, err := st.LoadMission(ctx, id)
+	if err != nil {
+		return empty, storeError(err)
+	}
+	if o.History != nil {
+		history, e := contextpack.ReadHistory(x.history, x.workload, x.basis)
+		if e != nil || !reflect.DeepEqual(history, o.History) {
+			return empty, storeError(store.ErrStaleRevision)
+		}
+	}
+	again, loadErr := load()
+	if loadErr != nil || !reflect.DeepEqual(again, o.Inputs) || !reflect.DeepEqual(notes, latest) || current.Revision != m.Revision {
+		return empty, storeError(store.ErrStaleRevision)
+	}
+	return result, nil
+}
+
+type contextRequest struct {
+	extra         enrichment
+	digest, query string
+	options       contextpack.Options
+	require       stringList
+}
+
+func contextFlags(fs *flag.FlagSet) *contextRequest {
+	r := &contextRequest{}
+	r.extra.flags(fs, "context-")
+	fs.StringVar(&r.digest, "context-digest", "", "reviewed prompt digest")
+	fs.StringVar(&r.query, "context-query", "", "required search terms")
+	fs.StringVar(&r.options.Scope, "context-scope", "", "authorized scope")
+	fs.StringVar(&r.options.Format, "context-format", "auto", "rendering mode")
+	fs.StringVar(&r.options.Prefer, "context-prefer", "", "preferred auto rendering")
+	fs.IntVar(&r.options.Budget, "context-max-bytes", 16384, "prompt byte budget")
+	fs.Var(&r.require, "context-require-note", "required note identifier")
+	return r
+}
+func (r *contextRequest) validate(fs *flag.FlagSet, host, prompt, file string) error {
+	used := false
+	fs.Visit(func(f *flag.Flag) {
+		if strings.HasPrefix(f.Name, "context-") {
+			used = true
+		}
+	})
+	if !used {
+		return nil
+	}
+	r.options.Require = r.require
+	if (host != "codex" && host != "claude" && host != "claude-code") || r.digest == "" || strings.TrimSpace(r.query) == "" || r.options.Scope == "" || r.options.Budget < 1 || r.options.Budget > maxNativePromptBytes || prompt != "" || file != "" {
+		return usagef("compiled native launch requires scope, query, reviewed digest and a valid budget without a separate prompt")
+	}
+	return nil
+}

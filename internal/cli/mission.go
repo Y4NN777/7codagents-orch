@@ -34,12 +34,18 @@ func withStore(open storeOpener, fn func(store.Store) (any, error)) (any, error)
 // flags and arguments before opening the state database.
 func (a *App) missionCmd(args []string) (any, error) {
 	if len(args) == 0 {
-		return nil, usagef("mission requires a subcommand: create | show | transition | events | task | dag | run | attempts | reconcile | verify | approve")
+		return nil, usagef("mission requires a subcommand: create | show | transition | events | task | dag | run | attempts | reconcile | verify | readiness | approve | trace | graph | context")
 	}
 	open := storeOpener(a.openStore)
 	switch args[0] {
 	case "create":
 		return missionCreate(open, args[1:])
+	case "context":
+		return a.missionContext(open, args[1:])
+	case "graph":
+		return missionGraph(open, args[1:])
+	case "trace":
+		return missionTrace(open, args[1:])
 	case "show":
 		return missionShow(open, args[1:])
 	case "transition":
@@ -54,7 +60,7 @@ func (a *App) missionCmd(args []string) (any, error) {
 		return a.missionRun(open, args[1:])
 	case "attempts":
 		return missionAttempts(open, args[1:])
-	case "verify", "approve":
+	case "verify", "readiness", "approve":
 		return missionReview(open, args[0], args[1:])
 	case "reconcile":
 		return missionReconcile(open, args[1:])
@@ -383,7 +389,7 @@ func missionReview(open storeOpener, action string, args []string) (any, error) 
 	id := fs.String("id", "", "mission identifier")
 	rev := fs.Int64("expect", 0, "required mission revision")
 	var receipt string
-	if action == "approve" {
+	if action != "verify" {
 		fs.StringVar(&receipt, "receipt", "", "verification receipt identifier")
 	}
 	if err := parseFlags(fs, args); err != nil {
@@ -392,11 +398,18 @@ func missionReview(open storeOpener, action string, args []string) (any, error) 
 	if *id == "" || *rev < 1 {
 		return nil, usagef("mission %s requires --id and --expect", action)
 	}
-	if action == "approve" && receipt == "" {
-		return nil, usagef("mission approve requires --receipt")
+	if action != "verify" && receipt == "" {
+		return nil, usagef("mission %s requires --receipt", action)
 	}
 	return withStore(open, func(st store.Store) (any, error) {
 		ctx := context.Background()
+		if action == "readiness" {
+			r, err := st.Readiness(ctx, *id, *rev, receipt)
+			if err != nil {
+				return nil, storeError(err)
+			}
+			return r, nil
+		}
 		if action == "approve" {
 			m, ev, err := st.Approve(ctx, *id, *rev, receipt)
 			if err != nil {

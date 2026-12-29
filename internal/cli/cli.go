@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/Y4NN777/7codagents-orch/internal/contextpack"
 	"github.com/Y4NN777/7codagents-orch/internal/host"
 	"github.com/Y4NN777/7codagents-orch/internal/host/claude"
 	"github.com/Y4NN777/7codagents-orch/internal/host/codex"
@@ -66,11 +67,12 @@ func failf(kind string, err error) error {
 
 // App is the CLI composition root.
 type App struct {
-	Stdout io.Writer
-	Stderr io.Writer
-	Fake   host.Host
-	Claude host.Host
-	Codex  host.Host
+	contextCache contextpack.Cache
+	Stdout       io.Writer
+	Stderr       io.Writer
+	Fake         host.Host
+	Claude       host.Host
+	Codex        host.Host
 	// Root is the repository root used by doctor; empty means discover.
 	Root string
 	// DBPath overrides the state database; empty uses ORCH_DB or
@@ -198,6 +200,12 @@ func (a *App) dispatch(args []string) (any, error) {
 		return a.doctor()
 	case "host":
 		return a.host(args[1:])
+	case "skill":
+		return skillCommand(args[1:])
+	case "workflow":
+		return a.workflowCommand(args[1:])
+	case "knowledge":
+		return knowledge(a.openStore, args[1:])
 	case "mission":
 		return a.missionCmd(args[1:])
 	default:

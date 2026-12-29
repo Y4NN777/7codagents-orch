@@ -1,111 +1,68 @@
 # 7codagents-orch
 
-**An orchestration layer for software engineering agents, aiming to be deterministic and programmable.**
+7codagents-orch is a local Go and Bash tool for running and checking
+software engineering tasks with Claude Code and Codex. Define a mission,
+record its acceptance criteria, prepare context for an agent and inspect
+the evidence before approving the result.
 
-7codagents-orch aims to make coding agents more capable, reliable and easier to work with throughout the software development process.
+**Development status.** The [first managed mission](docs/socle.md) passed
+on Linux. [P1–P7](docs/goals/2026-12-29-p1-p7.md) provide local workflows,
+skills and experiments. The [implementation review](docs/implementation.md)
+maps each requirement to the available code and remaining work.
 
-The intended direction is to build on existing coding agents such as Claude Code and Codex, adding ways to collaborate, use tools, manage context and verify results around them.
+## Try a mission without a provider
 
-Written in Go and Bash. Designed to be local-first, self-hostable and extensible.
-
-## Why 7codagents-orch?
-
-Building software involves much more than writing code. It requires understanding problems, making decisions, designing systems, testing, reviewing, delivering and maintaining them.
-
-Coding agents can help with these activities, but managing their instructions, context, tools and interactions often requires considerable manual effort.
-
-The long-term goal is to simplify this without taking control away from the engineer or replacing existing coding agents.
-
-## What it brings
-
-The intended capability set, beyond what is currently implemented:
-
-- **Software engineering:** skills and workflows for research, design, development, testing, review and delivery.
-- **Agent orchestration:** assign tasks, coordinate agents, manage dependencies and run work in parallel when needed.
-- **Skills:** discover, create, share, manage and improve skills based on experience.
-- **Context and knowledge:** help agents understand the project, its code, previous decisions and ongoing work.
-- **Extended capabilities:** give agents access to browsers, desktops, terminals, documents and external tools.
-- **Execution management:** start, supervise, interrupt, resume and recover work.
-- **Verification:** check results against requirements, collect evidence and identify what remains unverified.
-- **Extensibility:** connect different agents, tools, plugins and execution environments.
-
-## How it works
-
-The design is organised around two operating modes, neither fully implemented yet:
-
-- **Embedded mode:** enhance your existing coding agent with additional skills, workflows, context and tools.
-- **Managed mode:** let 7codagents-orch coordinate and supervise engineering tasks across one or more agents.
-
-In that design, agents can use tools directly or delegate specialized tasks to other agents when needed.
-
-Both modes are intended to keep the engineer in control of important decisions and permissions.
-
-## Design principles
-
-- Work with existing coding agents.
-- Use deterministic logic where possible and AI where useful.
-- Keep things configurable, composable and extensible.
-- Prefer simple solutions over unnecessary orchestration.
-- Verify results rather than relying on agent claims.
-- Learn from previous work and improve over time.
-- Run locally without requiring a hosted control plane.
-
-## Development status
-
-**Early development — [P0 complete](docs/socle.md).** The first managed feature mission passed on Linux with Claude Code and Codex.
-
-Currently implemented:
-
-- Mission management and task dependency validation.
-- [Scoped mission policies](policies/README.md) and a [first offline mixed mission](docs/verification/P0.6-mixed.md) with a simulated child and a direct file check.
-- [Matched Claude Code and Codex trials](docs/verification/P0.6-native.md) with independent checks and cost records.
-- [Independent checks and receipt approval](docs/CLI.md#verify-and-approve-a-trusted-local-fixture) for trusted local and simulated missions.
-- [Isolated verification](docs/CLI.md#verify-native-working-files) of native working files on supported Linux hosts.
-- Persistent state and event history using SQLite.
-- Simulated agent execution and fake-host mission runs.
-- Disposable Git workspaces for trusted fixtures.
-- Process supervision, deadlines and cancellation.
-- Persistent execution attempts, crash reconciliation and durable host observations.
-- Bounded host payload policy with digest-by-default content and spooled event delivery.
-- Claude Code and Codex host adapters behind the Host port, requiring a verified isolation boundary and deadline.
-- Opt-in local isolation and gated native mission runs.
-
-The [Codex](docs/verification/P0.4-codex-live.md) and [Claude Code](docs/verification/P0.4-claude-live.md)
-records each cover one live launch and resume pair. Native mission runs
-still require explicit opt-in. The CLI cannot resume a mission through a
-native adapter. The native worker boundary restricts filesystem writes while leaving the
-network accessible and host root readable. The development container relaxes Docker
-security profiles to enable nested isolation.
-
-Follow the [engineering progress](docs/socle.md) and [verification records](docs/verification/) for details.
-
-## Getting started
+Use Linux with Go 1.22 or later, Bash and Git. The first build may download
+Go modules. The following commands create a disposable database, record a
+goal, move the mission to Ready and read its event history. They make no
+model calls.
 
 ```bash
 git clone https://github.com/Y4NN777/7codagents-orch.git
 cd 7codagents-orch
-
 ./scripts/bootstrap.sh
-./scripts/check.sh
-./var/bin/orch doctor
+
+demo=$(mktemp -d)
+./var/bin/orch --db "$demo/state.db" mission create --id DEMO \
+  --goal "Add a greeting" --criterion "C-1:Print the supplied name"
+./var/bin/orch --db "$demo/state.db" mission transition --id DEMO --to Ready --expect 1
+./var/bin/orch --json --db "$demo/state.db" mission events --id DEMO
 ```
 
-Requires Linux, Go 1.22+, Git and Bash. See the [CLI documentation](docs/CLI.md) for available commands and current limits.
+Look for `mission.created` and `mission.transitioned`. Ready means the goal
+is recorded and eligible to run. Continue with the [local fixture](docs/CLI.md#run-a-local-fixture)
+to exercise execution, then [verify the artifact](docs/CLI.md#verify-and-approve-a-trusted-local-fixture).
+Run `./scripts/check.sh` for the repository checks.
 
-## Documentation
+## What you can do
 
-- [Product Requirements](docs/01-PRD.md)
-- [Software Requirements](docs/02-SRS.md)
-- [System Design](docs/SYSTEM_DESIGN.md)
-- [Software Architecture](docs/ARCHITECTURE.md)
-- [Engineering Decisions](docs/socle.md)
+| Goal | Start here |
+| --- | --- |
+| Run a supervised task | [Host setup](docs/CLI.md#build-and-inspect), [policies](policies/README.md) and [native file verification](docs/CLI.md#verify-native-working-files) |
+| Coordinate local work | [Bounded parallel assignments](docs/CLI.md#coordinated-local-assignments), [workflow checks](docs/CLI.md#local-workflow-checks) and [one-time scheduling](docs/CLI.md#one-time-scheduling-and-supervision) |
+| Manage skills | [Discover packages](docs/CLI.md#portable-skill-discovery), [review changes](docs/CLI.md#review-a-profile-change) and [compare versions](docs/CLI.md#matched-skill-evaluation) |
+| Reuse project knowledge | [Scoped notes](docs/CLI.md#scoped-mission-memory), [mission graphs](docs/CLI.md#mission-knowledge-graph) and [token budgets](docs/CLI.md#token-budgets-and-local-context) |
+| Compare model inputs | [Markdown, JSON and TOON](docs/CLI.md#adaptive-context), [cost-aware selection](docs/CLI.md#cost-aware-selection) and [recorded trials](evals/README.md) |
 
-## Contributing
+## Native execution and limits
 
-Contributions, ideas, discussions and technical feedback are welcome.
+Native launches require explicit opt-in, a deadline, a configured client
+and a working isolation boundary. They can incur charges. The native
+boundary limits filesystem writes while leaving the host root readable
+and the network available. Keep untrusted work and private credentials
+separate. See the [CLI guide](docs/CLI.md) and [security guidance](SECURITY.md).
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md) and [AI_USAGE.md](AI_USAGE.md).
+The [Go controller](docs/CLI.md#durable-controller-restart) can restore
+encrypted state for a verified native session. The standalone mission CLI
+does not resume native sessions. It can read reviewed cost histories.
+Automatic cost recording is exercised by the native evaluation harness.
+The [optional process provider](docs/CLI.md#optional-process-provider)
+uses a deterministic fixture. Authenticated external delegation and
+general source merging are still open.
 
-## License
+## Design and contribution
 
-Pending a licensing decision.
+- [Product requirements](docs/01-PRD.md) and [acceptance criteria](docs/02-SRS.md)
+- [System design](docs/SYSTEM_DESIGN.md), [architecture](docs/ARCHITECTURE.md) and [decisions](docs/socle.md)
+- [Verification records](docs/verification/) and [remaining integration work](docs/goals/2026-12-29-p1-p7.md#recommended-order-and-exit-checks)
+- [Contributing](CONTRIBUTING.md), [engineering instructions](AGENTS.md) and [AI use](AI_USAGE.md)

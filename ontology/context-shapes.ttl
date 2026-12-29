@@ -1,0 +1,18 @@
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix orch: <urn:7codagents-orch:ontology:> .
+@prefix mishkan: <https://mishkan.dev/ontology#> .
+
+orch:EvidenceShape a sh:NodeShape ;
+    sh:targetClass orch:Evidence ;
+    sh:property [ sh:path orch:generatedBy ; sh:class orch:Verification ; sh:minCount 1 ; sh:maxCount 1 ] ;
+    sh:property [ sh:path orch:addresses ; sh:class orch:Criterion ; sh:minCount 1 ; sh:maxCount 1 ] ;
+    sh:property [ sh:path orch:status ; sh:minCount 1 ; sh:maxCount 1 ] .
+orch:VerificationShape a sh:NodeShape ;
+    sh:targetClass orch:Verification ;
+    sh:property [ sh:path orch:uses ; sh:class orch:ArtifactVersion ; sh:minCount 1 ] .
+orch:VersionShape a sh:NodeShape ;
+    sh:targetClass orch:ArtifactVersion, orch:SkillVersion, orch:Knowledge ;
+    sh:property [ sh:path orch:digest ; sh:minCount 1 ; sh:maxCount 1 ; sh:minLength 1 ] .
+orch:DecisionShape a sh:NodeShape ;
+    sh:targetClass mishkan:Decision ;
+    sh:property [ sh:path orch:basedOn ; sh:class orch:Verification ; sh:minCount 1 ; sh:maxCount 1 ] .

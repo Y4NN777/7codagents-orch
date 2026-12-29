@@ -404,8 +404,8 @@ func TestMigrateV3ToV4AddsHostIdentityWithoutLosingAttempts(t *testing.T) {
 	if err := db.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 4 || schemaVersion != 4 {
-		t.Fatalf("user_version = %d, want 4", version)
+	if version != schemaVersion {
+		t.Fatalf("user_version = %d, want %d", version, schemaVersion)
 	}
 	attempts, err := db.Attempts(ctx, "M-LEGACY")
 	if err != nil {

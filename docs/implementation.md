@@ -1,0 +1,122 @@
+# Implementation review · 29 December 2026
+
+The [requirements](02-SRS.md) and [architecture](ARCHITECTURE.md) describe
+the target. This review compares them with the P0 closure, local P1–P7
+increments and native experiments through code revision `59760ee`.
+The [delivery plan](goals/2026-12-29-p1-p7.md) tracks what to integrate next.
+A test of one path establishes only that path. The rows below describe
+coverage and a remaining check for each requirement, without a completion score.
+
+## Where the design holds
+
+- The [entry point](../cmd/orch/main.go) constructs the [CLI](../internal/cli/cli.go).
+  Concrete host and SQLite choices live in the CLI layer. The mission and
+  policy packages import no internal adapters. The [host port](../internal/host/host.go)
+  exposes probe, start, resume and stop with streamed events.
+- [SQLite](../internal/store/sqlite/sqlite.go) stores missions, tasks,
+  dependencies, events, attempts, notes and dispatches. Revision checks and
+  event ordering are exercised by the [mission smoke test](../tests/mission-smoke.sh).
+  Logical entities in the design do not each have a dedicated table.
+- [Verification](../internal/verification) checks artifact contents separately
+  from the host response. [Receipt handling](../internal/store/sqlite/verification.go)
+  links the decision to a revision. Approval cannot establish the validity
+  of a later edit.
+- [Context compilation](../internal/contextpack) retains canonical JSON.
+  Markdown and restricted TOON are model inputs. [Knowledge edges](../internal/knowledge/graph.go)
+  are derived from journal data. [Turtle and SHACL](../ontology/README.md)
+  support exchange and offline validation.
+
+## Integration gaps
+
+| Boundary | Observed path | Consequence |
+| --- | --- | --- |
+| Mission lifecycle | [CLI launch](../internal/cli/hostrun.go) and [SQLite reconciliation](../internal/cli/reconcile.go) run separately from the [native restart harness](../evals/native/restart.go). | An adapter resume or recovered checkpoint does not advance a CLI mission. Preserve approval, cancellation, generation and attempt identity when connecting them. |
+| Durable state | [Encrypted snapshots](../internal/continuity/state.go) and the [cost ledger](../internal/contextpack/record.go) use separate atomic files. | Neither participates in a SQLite transaction. A stop between publications can leave a verified result without its cost. Exercise each boundary and recover by attempt ID. |
+| Worker isolation | [Native host isolation](../internal/host/isolation) confines writes. The host root can remain readable and the network available. | File mode 0600 cannot isolate a worker with the same UID. Exclude key and checkpoint paths from its mounts or use a separate identity before allowing untrusted workers. |
+| Cost learning | [CLI context](../internal/cli/context.go) consumes reviewed history. The restart harness records observations. | Automatic recording is scoped to an experiment. Report estimates separately and compare initial turns with initial turns and resumes with resumes. |
+| Workflow composition | [Workflow steps](../internal/workflow/workflow.go), [batch tasks](../internal/coordination) and mission gates have distinct execution paths. | The v1 step format covers a bounded pipeline. ADR-004 remains open for the general workflow representation. |
+| External provider | [Reference process](../providers/reference.sh) implements deterministic delegation and direct hashing. | The optional Agent Zero target in ADR-015 still needs both authenticated modes, shared policy, provenance and cancellation tests. |
+
+## Requirement map
+
+### Mission and verification
+
+| ID | Implemented scope and evidence | Remaining acceptance or limit |
+| --- | --- | --- |
+| FR01 | [Mission state](../internal/mission/mission.go) and SQLite revision guards | Recheck approved scope across native controller replacement. |
+| FR02 | [Run and reconcile](CLI.md#run-a-local-fixture) with interrupted attempt state | Resume a native mission from the CLI. |
+| FR03 | [Task DAG](../internal/mission/task.go) and verified batch dependencies | Exercise dependencies across heterogeneous native workers. |
+| FR04 | [Parallel assignments](CLI.md#coordinated-local-assignments) and sequential workflows | General branching and bounded iteration with stop conditions. |
+| FR05 | [Portable discovery](CLI.md#portable-skill-discovery) and host probes | Unified role, tool and plugin discovery. |
+| FR06 | [Claude Code](verification/P0.4-claude-live.md) and [Codex](verification/P0.4-codex-live.md) launch and resume trials | Model routing and capability checks across installed versions. |
+| FR07 | [Policy](../policies/README.md) and filesystem write controls | Verify read, credential and network restrictions per backend. |
+| FR08 | [Process supervisor](../internal/execution/supervisor.go) and bounded concurrency | Durable spend reservations and late provider charges. |
+| FR09 | [Readiness](CLI.md#readiness-before-approval) and mandatory checks | Apply obligations to every workflow transition. |
+| FR10 | [Receipt approval](CLI.md#verify-and-approve-a-trusted-local-fixture) bound to reviewed inputs | Group compatible decisions and reject ambiguous scopes. |
+| FR11 | [Independent local checks](verification/P0.5-local.md) with failure evidence | Extend verifier profiles beyond supported fixtures. |
+| FR12 | [Native working file checks](CLI.md#verify-native-working-files) and content digests | Revalidate the integrated result after a general patch merge. |
+| FR13 | [Journal projection](../internal/cli/trace.go) and per-attempt observations | Reconstruct complete session costs across restarts. |
+| FR14 | [Controller recovery](CLI.md#durable-controller-restart) and late supervisor receipts | Connect trusted supervisor evidence to managed missions. Unknown outcomes stay blocked. |
+| FR15 | [Context sources](CLI.md#token-budgets-and-local-context) and freshness checks | Revoke indexed session data after deletion. |
+| FR16 | [Reviewed profile changes](CLI.md#review-a-profile-change) in disposable profiles | Validate upgrades across real user customizations. |
+| FR17 | [Matched native comparisons](verification/P0.6-native.md) and [context trials](verification/session-context.md) | Repeat across workloads before asserting a general cost benefit. |
+| FR18 | [Machine output](CLI.md#machine-output) and smoke checks | Maintain compatibility across future command versions. |
+| FR19 | [Scoped notes](CLI.md#scoped-mission-memory) with revision and sharing controls | Multi-user authorization and remote revocation. |
+| FR20 | [Local DOM regression](CLI.md#local-workflow-checks) with Chrome | Reusable browser sessions and richer evidence capture. |
+
+### Context, integration and operations
+
+| ID | Implemented scope and evidence | Remaining acceptance or limit |
+| --- | --- | --- |
+| FR21 | [Typed profiles](../internal/policy/policy.go) and workload-specific format selection | Model fallback and role configuration. |
+| FR22 | [Scoped notes](../internal/store/sqlite/notes.go) and session fingerprints | Searchable prior transcripts, summaries and deletion propagation. |
+| FR23 | [One-time scheduling](CLI.md#one-time-scheduling-and-supervision) | Recurrence, budget reservation and delivery. |
+| FR24 | [CLI workflow status](../internal/cli/workflow.go), history and interruption | Interactive redirection and authorized remote controls. |
+| FR25 | [Local execution](../internal/execution) | Container and SSH backend conformance. A development container is a separate concern. |
+| FR26 | [Local tools](../internal/workflow) with explicit grants | MCP discovery and plugin configuration. |
+| FR27 | [Batch ownership and fan-in](../internal/coordination) | Worker messaging and coordinated source integration. |
+| FR28 | [Readiness checks](CLI.md#readiness-before-approval) | General merge queue, release, deployment and rollback. |
+| FR29 | [Workflow checks](CLI.md#local-workflow-checks) and a [feature fixture](verification/P0.6-native.md) | Versioned procedures for the wider engineering catalogue. |
+| FR30 | [Digest traces](../internal/cli/trace.go) and [evaluation records](../evals/results) | Configurable batch export, redaction review and compression. |
+| FR31 | [Bootstrap](../scripts/bootstrap.sh), doctor and skill transfer | System upgrade, uninstall and environment migration. |
+| FR32 | [Mission graph](CLI.md#mission-knowledge-graph) and [Go import graph](../internal/contextpack/graph.go) | Cross-language symbol resolution and incremental indexing. |
+| FR33 | [Local delegation](CLI.md#optional-process-provider) | Authenticated auxiliary agent with recoverable assignment binding. |
+| FR34 | [Direct digest](../providers/reference.sh) without a model | Additional typed actions with independent checks. |
+| FR35 | [Provider v1 header](../internal/provider/provider.go) and optional configuration | Remote version and capability negotiation. |
+| FR36 | Disposable isolated local calls | Project-specific remote environments and credential separation. |
+| FR37 | [Dispatch state](../internal/store/sqlite/dispatch.go), timeouts and local interruption | Cross-host leases, financial reservations and remote stop evidence. |
+| FR38 | Bounded provider output and decision IDs | Validate remote inputs and artifact provenance against exact revisions. |
+| FR39 | No governed native MCP bridge established | Demonstrate the same grants in embedded and managed modes. |
+| FR40 | Local provider opt-in and status | Provider upgrade, diagnostics and resource accounting. |
+| FR41 | [Mixed fixture](verification/P0.6-mixed.md) and direct operations | Combined authenticated delegation and direct calls with shared leases. |
+| FR42 | Local DOM and digest checks | Provider-backed desktop, terminal, browser and document conformance. |
+
+### Skill lifecycle
+
+| ID | Implemented scope and evidence | Remaining acceptance or limit |
+| --- | --- | --- |
+| SK01 | [Local catalogue](../internal/skill/catalog.go) | External and plugin indices. |
+| SK02 | [Selected resource loading](../internal/skill/package.go) | Reuse across host sessions with invalidation. |
+| SK03 | Local package metadata and path validation | Host compatibility across package variants. |
+| SK04 | [Local install and update](../internal/skill/profile.go) | Search and retrieve from authenticated remote catalogues. |
+| SK05 | Profile drift and intentional removal handling | Test distribution upgrades across profiles. |
+| SK06 | Reviewed local changes | Authorized batch authoring and supporting-file edits. |
+| SK07 | Preview and approval of staged package content | Remote proposal review and source trust. |
+| SK08 | Local profile pins and locks | Enforce project overrides across managed writers. |
+| SK09 | Profile history and restore | Cross-profile archival and migration. |
+| SK10 | [Matched template trials](../internal/skill/evaluation.go) | Observe actual model use, missed discovery and contract failures. |
+| SK11 | Operator-supplied candidate evaluation | Generate reviewable improvements from verified experience. |
+| SK12 | [Reviewed promotion and restore](CLI.md#matched-skill-evaluation) | Consolidate overlapping skills and archive obsolete versions. |
+| SK13 | [Offline native discovery](../skills/README.md#native-discovery-experiment) | Validate platform and prerequisite diagnostics across hosts. |
+| SK14 | [Package transfer](../internal/skill/export.go) | Whole-profile migration and sharing policy. |
+
+## How to recheck
+
+Run `go list -f '{{.ImportPath}} {{join .Imports " "}}' ./internal/...`
+to inspect direct dependencies. Use `go list -deps ./cmd/orch` to check
+what ships in the executable. Inspect call sites with
+`git grep -nE 'continuity\.(Begin|Reconcile)|contextpack\.Record' -- '*.go'`
+and separate tests and evaluation binaries from CLI consumers.
+Run the [common checks](../scripts/check.sh) and the targeted checks in the
+[delivery plan](goals/2026-12-29-p1-p7.md). The native measurements linked
+above are historical evidence with their own dates and limits.

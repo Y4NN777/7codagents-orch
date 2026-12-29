@@ -51,6 +51,9 @@ func runStub() int {
 	}
 	launchArgs := []string{"exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check", "-"}
 	resumeArgs := []string{"exec", "resume", "--json", "--skip-git-repo-check", "thread-stub-1", "-"}
+	if os.Getenv("TEST_ROLLING") == "1" {
+		resumeArgs = append([]string{"exec", "--sandbox", "workspace-write"}, resumeArgs[1:]...)
+	}
 	if !reflect.DeepEqual(args, launchArgs) && !(os.Getenv("ORCH_CODEX_STUB_ALLOW_RESUME") == "1" && reflect.DeepEqual(args, resumeArgs)) {
 		fmt.Fprintf(os.Stderr, "codex stub: unexpected argv %q\n", args)
 		return 2
@@ -67,7 +70,7 @@ func runStub() int {
 	scenario := os.Getenv("ORCH_CODEX_STUB_SCENARIO")
 	if scenario == "local-resume" {
 		path := filepath.Join(os.Getenv("CODEX_HOME"), "sessions", "2026", "12", "29", "rollout-stub-thread-stub-1.jsonl")
-		if args[1] == "resume" {
+		if reflect.DeepEqual(args, resumeArgs) {
 			if data, err := os.ReadFile(path); err != nil || string(data) != "session" {
 				return 1
 			}
@@ -244,6 +247,7 @@ func stubHost(t *testing.T, scenario string, extraEnv ...string) *codex.Host {
 	return codex.New(codex.Options{
 		Path:          os.Args[0],
 		SingleResume:  scenario == "local-resume",
+		RollingResume: len(extraEnv) == 1 && extraEnv[0] == "TEST_ROLLING=1",
 		Env:           env,
 		ProbeEnv:      []string{"ORCH_CODEX_STUB=1"},
 		IsolationPath: stubIsolation(t),
@@ -1243,5 +1247,34 @@ func TestLocalSessionResume(t *testing.T) {
 	resume.RunID = "third"
 	if _, _, err := h.Resume(resume); err == nil {
 		t.Fatal("replayed consumed rollout")
+	}
+}
+
+func TestRollingResume(t *testing.T) {
+	h := stubHost(t, "local-resume", "TEST_ROLLING=1")
+	launch := stubSpec(t)
+	launch.RunID = "first"
+	_, stream, e := h.Start(launch)
+	if e != nil {
+		t.Fatal(e)
+	}
+	hosttest.Collect(t, stream)
+	resume := stubResumeSpec(t)
+	resume.Workspace = launch.Workspace
+	for _, id := range []string{"second", "third"} {
+		resume.RunID = id
+		_, stream, e = h.Resume(resume)
+		if e != nil {
+			t.Fatal(id, e)
+		}
+		events := hosttest.Collect(t, stream)
+		if events[len(events)-1].Payload["result"] != "success" {
+			t.Fatal(id)
+		}
+	}
+	h.ForgetRollout()
+	resume.RunID = "fourth"
+	if _, _, err := h.Resume(resume); err == nil {
+		t.Fatal("forgotten session")
 	}
 }

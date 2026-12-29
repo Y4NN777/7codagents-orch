@@ -20,7 +20,7 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
-const schemaVersion = 4
+const schemaVersion = 7
 
 // DB is an opened state database.
 type DB struct {
@@ -200,6 +200,30 @@ var migrations = []migration{
 			`CREATE UNIQUE INDEX events_host_identity ON events(run_id, attempt, host_event_id) WHERE host_event_id <> ''`,
 		},
 	},
+	{version: 5, stmts: []string{
+		`CREATE TABLE notes (
+ scope TEXT NOT NULL CHECK(scope IN ('private','project')),
+ owner INTEGER NOT NULL,
+ id TEXT NOT NULL,
+ revision INTEGER NOT NULL,
+ mission_id TEXT REFERENCES missions(mission_id),
+ source_revision INTEGER,
+ body TEXT,
+ digest TEXT,
+ updated TEXT NOT NULL,
+ shared INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(scope,owner,id)
+ )`,
+	}},
+	{version: 6, stmts: []string{
+		`CREATE TABLE dispatches (
+ session TEXT PRIMARY KEY, contract TEXT NOT NULL,
+ state TEXT NOT NULL, updated TEXT NOT NULL
+ )`,
+	}},
+	{version: 7, stmts: []string{
+		`ALTER TABLE dispatches ADD COLUMN due INTEGER NOT NULL DEFAULT 0`,
+	}},
 }
 
 // migrate applies missing schema steps, one transaction per step. Each step

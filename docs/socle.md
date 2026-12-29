@@ -125,3 +125,81 @@ temporary workspaces are no longer available for rehashing.
 Earlier VM and container records describe those environments at the time of
 each experiment. The successful live runs linked above used separate
 authorized local profiles. The closure checks use existing records offline.
+
+## After P0
+
+The [P1–P7 delivery plan](goals/2026-12-29-p1-p7.md) maps post-P0 labels
+to the SRS. P1 added [local skills](../skills/README.md) and offline
+discovery checks for two native CLIs. Remote catalogue acquisition, bulk
+editing, profile migration and authenticated model use remain unverified.
+
+P2 adds a [bounded batch host](CLI.md#coordinated-local-assignments) for
+trusted, deterministic Bash tasks. Only declared prerequisite outputs
+cross the read-only assignment boundary. The controller owns the results
+directory, records assignment events and requires independent verification.
+The first scope excludes arbitrary source patch merging, multi-provider
+dispatch, remote merge queues, deployment and automatic rollback.
+
+P3 adds [mission trace and scoped memory](CLI.md#scoped-mission-memory)
+for FR15, FR19, FR22 and FR32. The mission journal and operator summaries
+are the sources. No transcript ingestion, automated summarization,
+symbol index, remote sharing or multi-tenant access control is provided.
+
+P4 adds [matched reference evaluation](CLI.md#matched-skill-evaluation)
+and an opt-in reviewed promotion path. SK10–12 and FR17/30 remain partial.
+This measures a template consumer only. Model-use telemetry, automated
+proposal authoring, merging redundant skills and compressed export remain open.
+
+P5 adds [typed local checks](CLI.md#local-workflow-checks) for FR20,
+FR21, FR26 and FR29. On Linux amd64 with Chrome and Bubblewrap,
+`ORCH_VERIFY_BROWSER=1 go test -race -count=1 ./internal/workflow -v`
+passed TestBrowserRegression. The disabled Save control failed the DOM
+assertion as expected. Enabling it with page JavaScript passed. A separate
+headless-shell probe timed out without a DOM. Only installed Chrome was
+validated. Model routing, plugin discovery and the complete engineering
+workflow catalogue remain open.
+
+P6 adds an [optional local process provider](CLI.md#optional-process-provider).
+The delegated fixture is deterministic. Direct digest execution uses no model.
+The version header identifies the local contract only. No remote negotiation,
+authenticated auxiliary model, MCP bridge, paid execution, remote session
+recovery or cross-host lease guarantees have been established.
+
+P7 adds [one-time workflow scheduling](CLI.md#one-time-scheduling-and-supervision)
+with a foreground waiter, cancellation, bounded session history and local
+capability reporting. Local timeouts and single-use claims apply. Recurrence,
+financial budgets, automatic delivery, interactive redirection, remote
+backends and confirmed process-tree recovery are still open.
+
+The [native P1–P7 experiment](verification/P1-P7-native.md) connected
+these local increments across four Claude Code to Codex handoffs. The
+restricted TOON renderer remains experimental. A smaller table did not
+produce a consistent cost advantage across providers.
+
+[Adaptive compilation](CLI.md#adaptive-context) now covers the mission
+goal and scoped knowledge notes. The compiler keeps canonical JSON and
+can send reviewed Markdown, JSON or fixed-schema TOON to native hosts.
+[Long trials](verification/adaptive-context.md) measure fidelity, context
+size and full-turn usage.
+
+[Session context](CLI.md#token-budgets-and-local-context) adds local
+tokenizer estimates, profile documents, skill selection and a static Go
+import graph to preview and launch. An embedded controller can carry
+fingerprints across verified native resumes. The [five-turn comparison](verification/session-context.md)
+covers edited artifacts and stopped attempts. [Durable checkpoints](CLI.md#durable-controller-restart) allow a new
+controller to resume confirmed turns under the same native identity.
+[Knowledge projections](CLI.md#mission-knowledge-graph) and [empirical
+selection](CLI.md#cost-aware-selection) are opt-in. Unconfirmed effects,
+host profile loss and exact provider-side accounting require separate
+reconciliation.
+
+### Controller integration status
+
+The [implementation review](implementation.md) distinguishes the shipped
+CLI from the Go controller and native experiments. Private restart records
+now require a separate key. A verified stage can be consumed once by a
+new controller. An interrupted attempt needs a trusted matching supervisor
+receipt and a fresh artifact digest. Controller recovery and cost recording
+are separate from the managed SQLite transaction. See the [operator
+contract](CLI.md#durable-controller-restart) before starting a new session.
+Historical verification records retain the behavior of their tested versions.

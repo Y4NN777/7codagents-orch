@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,6 +30,8 @@ type usage struct {
 	Created *int64 `json:"cache_creation_input_tokens,omitempty"`
 }
 type trial struct {
+	Long                                      *longRecord `json:"long,omitempty"`
+	Chain                                     *chain      `json:"chain,omitempty"`
 	Provider, Arm, Revision, Decision, Digest string
 	Status                                    string
 	Milliseconds                              int64
@@ -99,27 +100,20 @@ func (t *trial) direct(h host.Host, src, dst string, g mission.Goal) error {
 	t.Decision = report.Decision
 	return err
 }
-func (t *trial) managed(app *cli.App, root, src, dst string, g mission.Goal) error {
-	app.DBPath = filepath.Join(root, "state.db")
-	call := func(args ...string) (map[string]any, error) {
-		var out bytes.Buffer
-		app.Stdout = &out
-		code := app.Run(append([]string{"--json", "mission"}, args...))
-		var env cli.Envelope
-		if err := json.Unmarshal(out.Bytes(), &env); err != nil {
-			return nil, err
-		}
-		m, _ := env.Result.(map[string]any)
-		if code != 0 {
-			return m, fmt.Errorf("mission %s failed (%d)", args[0], code)
-		}
-		return m, nil
-	}
+func (t *trial) profile(root string) policy.Profile {
 	p := policy.Profile{Version: 1, MaxAttempts: 1, TimeoutSeconds: int(limit.Seconds()), WorkspaceRoot: root, AllowUnknownCost: true, RequireIsolation: true}
 	for _, action := range []string{policy.Launch, policy.Verify, policy.Review} {
 		p.Rules = append(p.Rules, policy.Rule{Actor: policy.Operator, Action: action, Resource: t.Provider, Effect: policy.Allow})
 	}
 	p.Rules = append(p.Rules, policy.Rule{Actor: policy.Controller, Action: policy.Delegate, Resource: t.Provider, Effect: policy.Allow}, policy.Rule{Actor: policy.Controller, Action: policy.Invoke, Resource: "file.digest", Effect: policy.Allow})
+	return p
+}
+func (t *trial) managed(app *cli.App, root, src, dst string, g mission.Goal) error {
+	app.DBPath = filepath.Join(root, "state.db")
+	call := func(args ...string) (map[string]any, error) {
+		return invoke(app, append([]string{"mission"}, args...)...)
+	}
+	p := t.profile(root)
 	data, err := json.Marshal(p)
 	if err != nil {
 		return err
@@ -128,7 +122,7 @@ func (t *trial) managed(app *cli.App, root, src, dst string, g mission.Goal) err
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		return err
 	}
-	args := []string{"create", "--id", "M", "--goal", prompt, "--policy", path}
+	args := []string{"create", "--id", "M", "--goal", g.Statement, "--policy", path}
 	for i, c := range g.Criteria {
 		args = append(args, "--criterion", c.ID+":"+c.Statement, "--constraint", g.Constraints[i])
 	}
@@ -138,7 +132,31 @@ func (t *trial) managed(app *cli.App, root, src, dst string, g mission.Goal) err
 	if _, err := call("transition", "--id", "M", "--to", "Ready"); err != nil {
 		return err
 	}
-	run, runErr := call("run", "--id", "M", "--source", src, "--workspace", dst, "--host", t.Provider, "--native-opt-in", "--assignment", "child", "--timeout", limit.String(), "--prompt", prompt, "--digest-file", "greet.sh")
+	text := g.Statement
+	if t.Chain != nil {
+		rendered, err := t.Chain.context(app, root, t.Chain.Row)
+		if err != nil {
+			return err
+		}
+		if g.Statement != statement(t.Chain.Row) {
+			return errors.New("goal changed during rendering")
+		}
+		text = rendered
+	}
+	file := "greet.sh"
+	promptArgs := []string{"--prompt", text}
+	if t.Long != nil {
+		if err := seedInventory(app.DBPath); err != nil {
+			return err
+		}
+		promptArgs, err = t.Long.preview(app)
+		if err != nil {
+			return err
+		}
+		file = t.Long.task.file
+	}
+	launch := []string{"run", "--id", "M", "--source", src, "--workspace", dst, "--host", t.Provider, "--native-opt-in", "--assignment", "child", "--timeout", limit.String(), "--digest-file", file}
+	run, runErr := call(append(launch, promptArgs...)...)
 	t.Revision, _ = run["revision"].(string)
 	journal, err := call("events", "--id", "M")
 	if err != nil {
@@ -148,6 +166,10 @@ func (t *trial) managed(app *cli.App, root, src, dst string, g mission.Goal) err
 	for _, raw := range events {
 		e, _ := raw.(map[string]any)
 		payload, _ := e["payload"].(map[string]any)
+		if t.Long != nil && e["type"] == "run.started" && e["source"] == "controller" {
+			manifest, _ := payload["context"].(map[string]any)
+			t.Long.Linked = manifest["digest"] == t.Long.Digest && manifest["canonical_digest"] == t.Long.Canonical
+		}
 		if e["type"] == "run.result" {
 			t.observe(payload)
 		}
@@ -167,7 +189,35 @@ func (t *trial) managed(app *cli.App, root, src, dst string, g mission.Goal) err
 		return err
 	}
 	id, _ := receipt["receipt_id"].(string)
+	if t.Long != nil {
+		if err := t.Long.verify(dst, t.Digest); err != nil {
+			return err
+		}
+	}
+	var dataOut []byte
+	if t.Chain != nil {
+		if t.Decision != "READY" || t.Results != 1 {
+			return errors.New("incomplete trial")
+		}
+		if _, err := call("readiness", "--id", "M", "--expect", "4", "--receipt", id); err != nil {
+			return err
+		}
+		dataOut, err = os.ReadFile(filepath.Join(dst, "greet.sh"))
+		if err != nil || sum(dataOut) != t.Digest {
+			return errors.New("worker digest drift")
+		}
+		if err := checkScope(src, dst, dataOut); err != nil {
+			return err
+		}
+		if err := schedule(app, root, "providers/reference.sh", dataOut, t.Digest); err != nil {
+			return err
+		}
+		t.Chain.Scheduled = true
+	}
 	_, err = call("approve", "--id", "M", "--expect", "4", "--receipt", id)
+	if err == nil && t.Chain != nil && t.Provider == "claude-code" {
+		return publish(os.Getenv("ORCH_HANDOFF"), dataOut)
+	}
 	return err
 }
 func (t *trial) run() error {
@@ -176,9 +226,21 @@ func (t *trial) run() error {
 		return err
 	}
 	defer os.RemoveAll(root)
-	src, g, err := fixture("tests/fixtures/feature-repo", root)
+	var src string
+	var g mission.Goal
+	if t.Long != nil {
+		t.Long.task, err = longFixture(root, t.Long.Stage-1, t.Long.parent)
+		src, g = t.Long.task.src, t.Long.task.goal
+	} else {
+		src, g, err = fixture("tests/fixtures/feature-repo", root)
+	}
 	if err != nil {
 		return err
+	}
+	if t.Chain != nil {
+		if err := t.Chain.prepare(t.Provider, src, os.Getenv("ORCH_HANDOFF"), os.Getenv("ORCH_PARENT_DIGEST"), &g); err != nil {
+			return err
+		}
 	}
 	if err := preflight(src, g, root); err != nil {
 		return err
@@ -207,6 +269,83 @@ func (t *trial) run() error {
 	return t.managed(app, root, src, dst, g)
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--audit-restarts" {
+		if err := auditRestart(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 3 && os.Args[1] == "--learn" {
+		if err := learn(os.Stdin, os.Stdout, os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 4 && os.Args[1] == "--live-restart" {
+		if err := restart(os.Args[2], os.Args[3], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--audit-sessions" {
+		if err := auditSessions(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 4 && os.Args[1] == "--live-session" {
+		if err := runSession(os.Args[2], os.Args[3], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--audit-long" {
+		if err := auditLong(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 4 && os.Args[1] == "--example-long" {
+		if err := examplesLong(os.Args[2], os.Args[3], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 4 && os.Args[1] == "--live-long" {
+		if err := runLong(os.Args[2], os.Args[3], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--audit-matched" {
+		if err := matched(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--example-contexts" {
+		if err := examples(os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--audit-chain" {
+		if err := audit(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--summary" {
 		if err := summarize(os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -214,11 +353,14 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) != 4 || os.Args[1] != "--live" || os.Getenv("ORCH_EVAL_CONFIRM") != "YES" || (os.Args[2] != "codex" && os.Args[2] != "claude-code") || (os.Args[3] != "direct" && os.Args[3] != "managed") {
-		fmt.Fprintln(os.Stderr, "requires ORCH_EVAL_CONFIRM=YES and --live {codex|claude-code} {direct|managed}")
+	if len(os.Args) != 4 || os.Args[1] != "--live" || os.Getenv("ORCH_EVAL_CONFIRM") != "YES" || (os.Args[2] != "codex" && os.Args[2] != "claude-code") || (os.Args[3] != "direct" && os.Args[3] != "managed" && os.Args[3] != "json" && os.Args[3] != "toon") {
+		fmt.Fprintln(os.Stderr, "requires ORCH_EVAL_CONFIRM=YES and --live {codex|claude-code} {direct|managed|json|toon}")
 		os.Exit(2)
 	}
 	t := trial{Provider: os.Args[2], Arm: os.Args[3], Status: "failed"}
+	if t.Arm == "json" || t.Arm == "toon" {
+		t.Chain = &chain{Format: t.Arm}
+	}
 	err := t.run()
 	if err == nil && t.Decision == "READY" && t.Results == 1 {
 		t.Status = "passed"
