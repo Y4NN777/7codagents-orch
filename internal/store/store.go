@@ -14,6 +14,7 @@ import (
 // Store is the controller's durable state port. A transition and its event
 // are committed atomically, with an optimistic revision check.
 type Store interface {
+	DispatchHistory(context.Context, int) ([]Dispatch, error)
 	Schedule(context.Context, string, string, int64) error
 	CancelDispatch(context.Context, string) error
 	Reserve(context.Context, string, string) error

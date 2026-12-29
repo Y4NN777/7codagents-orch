@@ -46,3 +46,24 @@ func (s *DB) CancelDispatch(ctx context.Context, id string) error {
 	return changed(s.db.ExecContext(ctx, `UPDATE dispatches SET state=CASE state WHEN 'scheduled' THEN 'cancelled' ELSE 'stop_requested' END,updated=?
  WHERE session=? AND state IN ('scheduled','reserved')`, formatTime(time.Now()), id))
 }
+
+// DispatchHistory shows the latest state per session, never the input data.
+func (s *DB) DispatchHistory(ctx context.Context, limit int) ([]store.Dispatch, error) {
+	if limit < 1 || limit > 100 {
+		return nil, store.ErrInvalidRun
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT session,contract,state,updated,due FROM dispatches ORDER BY rtrim(updated,'Z') DESC,session LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []store.Dispatch{}
+	for rows.Next() {
+		var d store.Dispatch
+		if err := rows.Scan(&d.Session, &d.Contract, &d.State, &d.Updated, &d.Due); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}

@@ -33,6 +33,23 @@ func contractFile(path string, max int64) ([]byte, error) {
 	return data, nil
 }
 func (a *App) workflowCommand(args []string) (any, error) {
+	if len(args) > 0 && args[0] == "history" {
+		fs := newFlagSet("workflow history")
+		limit := fs.Int("limit", 20, "maximum sessions")
+		if err := parseFlags(fs, args[1:]); err != nil {
+			return nil, err
+		}
+		if *limit < 1 || *limit > 100 {
+			return nil, usagef("history limit must be between 1 and 100")
+		}
+		return withStore(a.openStore, func(st store.Store) (any, error) {
+			entries, err := st.DispatchHistory(context.Background(), *limit)
+			if err != nil {
+				return nil, storeError(err)
+			}
+			return map[string]any{"sessions": entries}, nil
+		})
+	}
 	if len(args) > 0 && (args[0] == "status" || args[0] == "cancel") {
 		fs := newFlagSet("workflow " + args[0])
 		session := fs.String("session", "", "dispatch identifier")
@@ -56,7 +73,7 @@ func (a *App) workflowCommand(args []string) (any, error) {
 		})
 	}
 	if len(args) == 0 || (args[0] != "run" && args[0] != "schedule" && args[0] != "wait") {
-		return nil, usagef("workflow requires run, schedule, wait, cancel or status")
+		return nil, usagef("workflow requires run, schedule, wait, cancel, history or status")
 	}
 	op := args[0]
 	fs := newFlagSet("workflow " + op)
