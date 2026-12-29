@@ -57,7 +57,10 @@ with distinct SQLite files and the same session name on both sides.
 The [MCP service](CLI.md#scoped-mcp-tools) binds discovery and calls to
 the mission policy and a finite grant. The SDK client exercises an isolated
 stdio relay. Managed tests use bound SQLite attempts for both host types.
-Live coding-agent registration and model-backed delegation remain open.
+[Offline registration](CLI.md#offline-client-registration) passed on Claude
+Code 2.1.358 and Codex 0.180.0 with fresh profiles. Claude reported a
+connected server and Codex discovered both permitted reference tools.
+Model-selected invocation and model-backed delegation remain open.
 
 ### Agent Zero discovery boundary
 

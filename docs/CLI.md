@@ -1699,7 +1699,27 @@ one call or ID.1, ID.2 and so on for multiple calls. An unresolved
 operation consumes its slot. The grant allowance is independent of
 the parent native budget. A changed grant or script invalidates the
 running service. The [SDK test](../cmd/orch-mcp/stdio_test.go) exercises
-a real stdio restart and an isolated relay. Live coding-agent registration still needs separate qualification.
+a real stdio restart and an isolated relay.
+
+### Offline client registration
+
+On Linux with user and network namespaces, Bubblewrap, Claude Code and
+Codex installed, run the opt-in [client test](../cmd/orch-mcp/registration_test.go)
+from the repository root.
+
+```bash
+ORCH_VERIFY_MCP=1 ORCH_VERIFY_HOST_MCP=1 scripts/check.sh
+```
+
+The test uses temporary client homes, empty credentials and disconnected
+network namespaces. It registers the real relay command separately with
+each client using `mcp add`. Claude Code must report the server connected
+via `mcp list`. Codex must enumerate exactly `delegate_uppercase` and
+`direct_sha256` through its app server. Both grants must remain scheduled
+with the full allowance available. The reference adapter is local. No
+agent turn is requested. These namespaces isolate network traffic only.
+Use the worker filesystem isolation described above for mission execution.
+A Codex warning about helper aliases under /tmp does not affect this test.
 
 ## Agent Zero browser capture
 

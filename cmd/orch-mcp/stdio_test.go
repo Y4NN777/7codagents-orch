@@ -27,45 +27,8 @@ func TestStdio(t *testing.T) {
 	root := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	state := filepath.Join(root, "controller.db")
-	db, e := sqlite.Open(state)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer db.Close()
-	script, e := filepath.Abs("../../providers/reference.sh")
-	if e != nil {
-		t.Fatal(e)
-	}
-	b, e := os.ReadFile(script)
-	if e != nil {
-		t.Fatal(e)
-	}
-	a, e := provider.New(b)
-	if e != nil {
-		t.Fatal(e)
-	}
-	p := policy.Profile{Version: 1, MaxAttempts: 1, TimeoutSeconds: 10, WorkspaceRoot: root, RequireIsolation: true, Rules: []policy.Rule{
-		{Actor: policy.Controller, Action: policy.Invoke, Resource: provider.Digest + "@" + a.Fingerprint(), Effect: policy.Allow},
-		{Actor: policy.Controller, Action: policy.Delegate, Resource: provider.Upper + "@" + a.Fingerprint(), Effect: policy.Allow},
-	}}
-	m, e := mission.New("M", mission.Goal{Statement: "greet", Criteria: []mission.Criterion{{ID: "C", Statement: "match", Mandatory: true}}, Constraints: []string{p.Bind()}}, time.Now())
-	if e != nil {
-		t.Fatal(e)
-	}
-	if _, e = db.CreateMission(ctx, m); e != nil {
-		t.Fatal(e)
-	}
-	if _, _, e = db.Transition(ctx, "M", 1, mission.Ready, "", time.Now()); e != nil {
-		t.Fatal(e)
-	}
+	db, state, path, script := grantFixture(t, ctx, root, "claude-code")
 	digest := func(s string) string { return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(s))) }
-	grant := mediation.Grant{Version: 1, ID: "test", Mission: "M", Revision: 2, Assignment: "edit", Host: "claude-code", Provider: a.Fingerprint(), Expires: time.Now().Add(time.Minute), Budget: 2, Reserve: 1, Calls: []mediation.Call{{Tool: provider.Upper, Input: digest("Hello")}, {Tool: provider.Digest, Input: digest("HELLO")}}}
-	data, _ := json.Marshal(grant)
-	path := filepath.Join(root, "grant.json")
-	if e = os.WriteFile(path, data, 0600); e != nil {
-		t.Fatal(e)
-	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "integration", Version: "1.0.0"}, nil)
 	connect := func() *mcp.ClientSession {
 		cmd := exec.CommandContext(ctx, bin, "--db", state, "--grant", path, "--provider", script)
@@ -95,9 +58,9 @@ func TestStdio(t *testing.T) {
 	cs.Close()
 	// Restart as a trusted broker. The isolated stdio client sees only
 	// the executable and a private socket mount, not the controller DB.
-	sockDir, err := os.MkdirTemp("/tmp", "mcp-")
-	if err != nil {
-		t.Fatal(err)
+	sockDir, e := os.MkdirTemp("/tmp", "mcp-")
+	if e != nil {
+		t.Fatal(e)
 	}
 	socket := filepath.Join(sockDir, "service.sock")
 	defer os.Remove(sockDir)
@@ -136,4 +99,48 @@ func TestStdio(t *testing.T) {
 			t.Fatal(d, e)
 		}
 	}
+}
+
+func grantFixture(t *testing.T, ctx context.Context, root, host string) (*sqlite.DB, string, string, string) {
+	t.Helper()
+	state := filepath.Join(root, "controller.db")
+	db, e := sqlite.Open(state)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { db.Close() })
+	script, e := filepath.Abs("../../providers/reference.sh")
+	if e != nil {
+		t.Fatal(e)
+	}
+	b, e := os.ReadFile(script)
+	if e != nil {
+		t.Fatal(e)
+	}
+	a, e := provider.New(b)
+	if e != nil {
+		t.Fatal(e)
+	}
+	p := policy.Profile{Version: 1, MaxAttempts: 1, TimeoutSeconds: 10, WorkspaceRoot: root, RequireIsolation: true, Rules: []policy.Rule{
+		{Actor: policy.Controller, Action: policy.Invoke, Resource: provider.Digest + "@" + a.Fingerprint(), Effect: policy.Allow},
+		{Actor: policy.Controller, Action: policy.Delegate, Resource: provider.Upper + "@" + a.Fingerprint(), Effect: policy.Allow},
+	}}
+	m, e := mission.New("M", mission.Goal{Statement: "greet", Criteria: []mission.Criterion{{ID: "C", Statement: "match", Mandatory: true}}, Constraints: []string{p.Bind()}}, time.Now())
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.CreateMission(ctx, m); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = db.Transition(ctx, "M", 1, mission.Ready, "", time.Now()); e != nil {
+		t.Fatal(e)
+	}
+	digest := func(s string) string { return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(s))) }
+	grant := mediation.Grant{Version: 1, ID: "test", Mission: "M", Revision: 2, Assignment: "edit", Host: host, Provider: a.Fingerprint(), Expires: time.Now().Add(time.Minute), Budget: 2, Reserve: 1, Calls: []mediation.Call{{Tool: provider.Upper, Input: digest("Hello")}, {Tool: provider.Digest, Input: digest("HELLO")}}}
+	data, _ := json.Marshal(grant)
+	path := filepath.Join(root, "grant.json")
+	if e = os.WriteFile(path, data, 0600); e != nil {
+		t.Fatal(e)
+	}
+	return db, state, path, script
 }
