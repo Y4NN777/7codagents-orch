@@ -29,17 +29,21 @@ func (a *App) channelCommand(args []string) (any, error) {
 	fs := newFlagSet("workflow " + op)
 	channel := fs.String("channel", "", "grant file or inbox channel name")
 	var session, listen string
-	var follow bool
+	var follow, ready bool
 	switch op {
 	case "inbox":
 		fs.StringVar(&session, "session", "", "session ID")
 	case "receive":
 		fs.StringVar(&listen, "listen", "", "explicit local address and port")
 	case "deliver":
+		fs.BoolVar(&ready, "ready", false, "send terminal reports and list pending sessions without waiting")
 		fs.BoolVar(&follow, "follow", false, "wait for scheduled sessions")
 	}
 	if err := parseFlags(fs, args[1:]); err != nil {
 		return nil, err
+	}
+	if ready && follow {
+		return nil, usagef("choose either --ready or --follow")
 	}
 	if *channel == "" || op == "inbox" && (!mission.ValidID(*channel) || !mission.ValidID(session)) {
 		return nil, usagef("invalid delivery channel or session")
@@ -75,16 +79,19 @@ func (a *App) channelCommand(args []string) (any, error) {
 			}
 			return map[string]any{"stopped": true}, nil
 		}
-		return deliverSessions(ctx, st, *channel, c, follow)
+		return deliverSessions(ctx, st, *channel, c, follow, ready)
 	})
 }
 
 // Terminal reports themselves form the durable queue. An interrupted
 // sender replays the same canonical messages without re-running any tools.
-func deliverSessions(ctx context.Context, st store.Store, path string, c delivery.Config, follow bool) (any, error) {
+func deliverSessions(ctx context.Context, st store.Store, path string, c delivery.Config, follow, ready bool) (any, error) {
+	if c.Mode != "" && c.Mode != "deliver" {
+		return nil, deliveryError(delivery.ErrDenied)
+	}
 	receipts := map[string]string{}
 	for {
-		pending := false
+		pending := []string{}
 		for _, id := range c.Sessions {
 			if receipts[id] != "" {
 				continue
@@ -101,7 +108,7 @@ func deliverSessions(ctx context.Context, st store.Store, path string, c deliver
 				receipts[id] = "cancelled"
 				continue
 			case "scheduled", "reserved":
-				pending = true
+				pending = append(pending, id)
 				continue
 			case "verified", "unverified":
 			default:
@@ -122,7 +129,13 @@ func deliverSessions(ctx context.Context, st store.Store, path string, c deliver
 			}
 			receipts[id] = ack
 		}
-		if !pending {
+		if ready {
+			if !c.Current(path) {
+				return nil, deliveryError(delivery.ErrDenied)
+			}
+			return map[string]any{"receipts": receipts, "pending": pending}, nil
+		}
+		if len(pending) == 0 {
 			return map[string]any{"receipts": receipts}, nil
 		}
 		if !follow {

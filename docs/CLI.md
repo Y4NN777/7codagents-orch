@@ -1210,7 +1210,13 @@ Both peers require TLS 1.3. Avoid reusing a channel for unrelated senders.
 
 The summary contains version, channel, session, terminal state and digests
 of the contract, workflow and report. Raw reports stay local. Cancelled
-occurrences are skipped. A pending occurrence requires `--follow` to wait.
+occurrences are skipped. Use `--follow` to wait for pending occurrences.
+For a timer, run `workflow deliver --channel sender.json --ready`
+after each tick. This sends available summaries in one pass and returns
+`receipts` alongside a `pending` list. An empty receipts object with
+pending IDs does not establish delivery. Acknowledgements refer only to
+the listed terminal reports. Transport or authorization errors still
+fail the command. Use either `--ready` or `--follow` per invocation.
 On interruption or uncertain delivery, rerun the same delivery command.
 The inbox accepts identical retries and rejects changed data under the
 same channel and session. Acknowledgement confirms storage only. A sender

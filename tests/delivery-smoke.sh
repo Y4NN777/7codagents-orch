@@ -56,10 +56,12 @@ start_receiver() {
   return 1
 }
 start_receiver
-sender cancel --session daily.2 >/dev/null
+sender deliver --ready --channel sender.json | jq -e '.result.pending==["daily.1","daily.2"] and .result.receipts=={}' >/dev/null
 "$bin" --json --db sender.db workflow deliver --follow --channel sender.json >first &
 sender_pid=$!
-sender tick "${args[@]}" | jq -e '.result.executed=="daily.1" and .result.next==""' >/dev/null
+sender tick "${args[@]}" | jq -e '.result.executed=="daily.1" and .result.next=="daily.2"' >/dev/null
+sender deliver --ready --channel sender.json | jq -e '.result.pending==["daily.2"] and (.result.receipts["daily.1"]|startswith("sha256:"))' >/dev/null
+sender cancel --session daily.2 >/dev/null
 # A new timer process and a restarted waiter must both skip the settled work.
 sender tick "${args[@]}" | jq -e '.result.executed=="" and .result.next==""' >/dev/null
 sender wait "${args[@]}" >/dev/null
@@ -70,6 +72,7 @@ stop_receiver
 start_receiver
 sender deliver --channel sender.json >second
 cmp first second
+sender deliver --ready --channel sender.json | jq -e --slurpfile prior first '.result.pending==[] and .result.receipts==$prior[0].result.receipts' >/dev/null
 "$bin" --json --db receiver.db workflow inbox --channel team --session daily.1 >receipt
 jq -e '.result.state=="verified" and (.result|length)==7' receipt >/dev/null
 if grep -q 'private text' receipt; then exit 1; fi

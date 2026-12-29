@@ -50,6 +50,25 @@ func TestWorkflowDelivery(t *testing.T) {
 		}
 	}
 	call(ExitBlocked)
+	ready := func(want int) Envelope {
+		t.Helper()
+		code, env := runDB(t, db, "workflow", "deliver", "--channel", path, "--ready")
+		if code != want {
+			t.Fatal(code, env.Error)
+		}
+		return env
+	}
+	pending := resultMap(t, ready(0))
+	if ids, ok := pending["pending"].([]any); !ok || len(ids) != 1 || ids[0] != "S" || len(pending["receipts"].(map[string]any)) != 0 {
+		t.Fatal(pending)
+	}
+	if code, _ := runDB(t, db, "workflow", "deliver", "--channel", path, "--follow", "--ready"); code != ExitUsage {
+		t.Fatal(code)
+	}
+	c.Mode = "observe"
+	save()
+	ready(ExitBlocked)
+	c.Mode = ""
 	c.Contract = delivery.Digest([]byte("different"))
 	save()
 	call(ExitBlocked)
@@ -59,4 +78,11 @@ func TestWorkflowDelivery(t *testing.T) {
 		t.Fatal(code, e.Error)
 	}
 	call(0)
+	settled := resultMap(t, ready(0))
+	if len(settled["pending"].([]any)) != 0 || settled["receipts"].(map[string]any)["S"] != "cancelled" {
+		t.Fatal(settled)
+	}
+	c.Mode = "supervise"
+	save()
+	call(ExitBlocked)
 }
