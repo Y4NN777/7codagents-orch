@@ -95,3 +95,38 @@ func settleNative(ctx context.Context, tx *sql.Tx, a store.Attempt, result store
 	_, e := tx.ExecContext(ctx, `UPDATE native_turns SET charged=?, artifact=? WHERE mission_id=? AND attempt=?`, r.Cost, r.Artifact, a.MissionID, a.Attempt)
 	return e
 }
+
+// EconomicEvidence reads a consistent projection. A later failed check
+// supersedes an earlier pass. Charged attempts without proof count as costs
+// only. The provider cannot create controller verification receipts.
+func (s *DB) EconomicEvidence(ctx context.Context, assignment, model, basis string, resume bool) ([]store.EconomicSample, error) {
+	rows, e := s.db.QueryContext(ctx, `SELECT a.run_id,json_extract(start.payload_json,'$.context.format'),n.charged,
+ a.outcome='exited' AND n.artifact<>'' AND coalesce((
+ SELECT json_extract(v.payload_json,'$.receipt.decision')='READY'
+ AND json_extract(v.payload_json,'$.receipt.artifact.digest')=n.artifact
+ AND json_extract(v.payload_json,'$.receipt.artifact.artifact_id')=a.run_id
+ FROM events v WHERE v.mission_id=a.mission_id AND v.run_id=a.run_id AND v.attempt=a.attempt
+ AND v.type='verification.completed' AND v.source='controller' AND v.host_event_id=''
+ ORDER BY v.sequence DESC LIMIT 1),0)
+ FROM native_turns n JOIN attempts a USING(mission_id,attempt)
+ JOIN events start ON start.mission_id=a.mission_id AND start.run_id=a.run_id AND start.attempt=a.attempt
+ AND start.type='run.started' AND start.source='controller' AND start.host_event_id=''
+ WHERE n.assignment=? AND n.model=? AND (n.generation>0)=? AND n.charged>0 AND a.ended_at<>''
+ AND ((?='reported' AND a.host='claude-code') OR (?='estimated' AND a.host='codex'))
+ AND json_extract(start.payload_json,'$.context.model')=n.model
+ AND json_extract(start.payload_json,'$.context.format') IN ('markdown','json','toon')
+ ORDER BY a.ended_at DESC,a.run_id LIMIT 10000`, assignment, model, resume, basis, basis)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	var out []store.EconomicSample
+	for rows.Next() {
+		var v store.EconomicSample
+		if e = rows.Scan(&v.RunID, &v.Format, &v.Cost, &v.Verified); e != nil {
+			return nil, e
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}

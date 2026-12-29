@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 	"testing"
@@ -67,5 +68,59 @@ func TestManagedBudget(t *testing.T) {
 	spec.Reserve = 1
 	if _, _, _, e = db.BeginHostRun(ctx, "M", 6, input, nil, "codex", at); !errors.Is(e, store.ErrBudget) {
 		t.Fatal("unknown cost not held", e)
+	}
+}
+
+func TestEconomicEvidence(t *testing.T) {
+	db, _ := openTemp(t)
+	ctx := context.Background()
+	readyMission(t, db, "M")
+	spec := store.NativeReservation{Operation: "one", Model: "haiku", Assignment: "release", Limit: 100, Reserve: 80}
+	manifest := store.ContextManifest{Format: "toon", Model: "haiku", Revision: 2}
+	_, a, _, e := db.BeginHostRun(ctx, "M", 2, store.HostWorkspace{Root: "/work", Digest: "before", Native: &spec, Context: &manifest}, nil, "claude-code", at)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = db.RecordNativeSession(ctx, "M", a.RunID, "session"); e != nil {
+		t.Fatal(e)
+	}
+	cost := int64(42)
+	_, _, _, e = db.FinishRun(ctx, "M", a.RunID, store.RunResult{Outcome: store.RunExited, Native: &store.NativeResult{Cost: &cost, Artifact: "after"}}, at)
+	if e != nil {
+		t.Fatal(e)
+	}
+	check := func(want bool) {
+		t.Helper()
+		rows, e := db.EconomicEvidence(ctx, "release", "haiku", "reported", false)
+		if e != nil || len(rows) != 1 || rows[0].Verified != want || rows[0].Cost != cost || rows[0].Format != "toon" {
+			t.Fatal(rows, e)
+		}
+	}
+	check(false)
+	// Simulate a trusted verification event for a different artifact, then
+	// a matching receipt and finally a failing re-verification.
+	for i, v := range []struct {
+		digest, decision string
+		ok               bool
+	}{{"other", "READY", false}, {"after", "READY", true}, {"after", "FAILED", false}} {
+		e = inTx(ctx, db.db, func(tx *sql.Tx) error {
+			ev := makeEvent("M", int64(i+7), "verification.completed", "", at, map[string]any{"receipt": map[string]any{"artifact": map[string]any{"digest": v.digest, "artifact_id": a.RunID}, "decision": v.decision}})
+			ev.RunID = a.RunID
+			ev.Attempt = a.Attempt
+			return insertEvent(ctx, tx, ev)
+		})
+		if e != nil {
+			t.Fatal(e)
+		}
+		check(v.ok)
+	}
+	for _, x := range []struct {
+		task, model, basis string
+		resume             bool
+	}{{"other", "haiku", "reported", false}, {"release", "haiku", "reported", true}, {"release", "other", "reported", false}, {"release", "haiku", "estimated", false}} {
+		rows, e := db.EconomicEvidence(ctx, x.task, x.model, x.basis, x.resume)
+		if e != nil || len(rows) != 0 {
+			t.Fatal(rows, e)
+		}
 	}
 }

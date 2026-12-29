@@ -21,3 +21,9 @@ type NativeTurn struct {
 	NativeResult
 	RunID, Host, Workspace, Outcome string
 }
+
+type EconomicSample struct {
+	RunID, Format string
+	Cost          int64
+	Verified      bool
+}
