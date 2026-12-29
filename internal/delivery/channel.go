@@ -27,6 +27,7 @@ import (
 )
 
 type Config struct {
+	Mode     string    `json:"mode,omitempty"`
 	Version  int       `json:"version"`
 	Channel  string    `json:"channel"`
 	Sessions []string  `json:"sessions"`
@@ -64,6 +65,9 @@ func Load(path string) (Config, error) {
 	if e != nil || len(raw) > 65536 || policy.DecodeContract(raw, &c) != nil || c.Version != 1 || !mission.ValidID(c.Channel) || !hash.MatchString(c.Contract) || !hash.MatchString(c.Peer) || !time.Now().Before(c.Expires) || len(c.Sessions) == 0 || len(c.Sessions) > 1000 {
 		return Config{}, ErrDenied
 	}
+	if c.Mode != "" && c.Mode != "deliver" && c.Mode != "observe" && c.Mode != "supervise" {
+		return Config{}, ErrDenied
+	}
 	for _, id := range c.Sessions {
 		if !mission.ValidID(id) {
 			return Config{}, ErrDenied
@@ -76,7 +80,7 @@ func Load(path string) (Config, error) {
 	return c, nil
 }
 func (c Config) permits(m Message) bool {
-	return m.Version == 1 && m.Channel == c.Channel && m.Contract == c.Contract && slices.Contains(c.Sessions, m.Session) && hash.MatchString(m.Workflow) && hash.MatchString(m.Report) && (m.State == "verified" || m.State == "unverified") && time.Now().Before(c.Expires)
+	return (c.Mode == "" || c.Mode == "deliver") && m.Version == 1 && m.Channel == c.Channel && m.Contract == c.Contract && slices.Contains(c.Sessions, m.Session) && hash.MatchString(m.Workflow) && hash.MatchString(m.Report) && (m.State == "verified" || m.State == "unverified") && time.Now().Before(c.Expires)
 }
 func (c Config) transport(server bool) (*tls.Config, error) {
 	info, e := os.Lstat(c.Key)
@@ -125,14 +129,26 @@ func (c Config) Send(ctx context.Context, path string, m Message) (string, error
 	if !c.Current(path) || !c.permits(m) {
 		return "", ErrDenied
 	}
+	b, _ := json.Marshal(m)
+	ack, e := c.exchange(ctx, http.MethodPut, route, b)
+	if e != nil {
+		return "", e
+	}
+	if ack != Digest(b) {
+		return "", ErrUnknown
+	}
+	return ack, nil
+}
+
+func (c Config) exchange(ctx context.Context, method, endpoint string, b []byte) (string, error) {
 	cfg, e := c.transport(false)
 	if e != nil {
 		return "", e
 	}
 	tr := &http.Transport{TLSClientConfig: cfg, DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 8192}
 	client := http.Client{Transport: tr, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	b, _ := json.Marshal(m)
-	req, e := http.NewRequestWithContext(ctx, http.MethodPut, c.Endpoint+route, bytes.NewReader(b))
+
+	req, e := http.NewRequestWithContext(ctx, method, c.Endpoint+endpoint, bytes.NewReader(b))
 	if e != nil {
 		return "", ErrDenied
 	}
@@ -145,8 +161,8 @@ func (c Config) Send(ctx context.Context, path string, m Message) (string, error
 	if res.StatusCode == 403 || res.StatusCode == 409 {
 		return "", ErrDenied
 	}
-	ack, e := io.ReadAll(io.LimitReader(res.Body, 128))
-	if e != nil || res.StatusCode != 200 || string(ack) != Digest(b) {
+	ack, e := io.ReadAll(io.LimitReader(res.Body, 4097))
+	if e != nil || res.StatusCode != 200 || len(ack) > 4096 {
 		return "", ErrUnknown
 	}
 	return string(ack), nil
@@ -162,18 +178,26 @@ func Serve(ctx context.Context, ln net.Listener, path string, db store.Store) er
 		return e
 	}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "PUT" || r.RequestURI != route || r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || r.Header.Get("Content-Type") != "application/json" {
+		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || r.Header.Get("Content-Type") != "application/json" {
 			w.WriteHeader(403)
 			return
 		}
 		b, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
-		var m Message
-		if e != nil || policy.DecodeContract(b, &m) != nil {
+		if e != nil {
 			w.WriteHeader(400)
 			return
 		}
 		c, e := Load(path)
-		if e != nil || c.CA != initial.CA || c.Cert != initial.Cert || c.Key != initial.Key || c.Endpoint != initial.Endpoint || c.Peer != Digest(r.TLS.PeerCertificates[0].Raw) || !c.permits(m) {
+		if e != nil || c.CA != initial.CA || c.Cert != initial.Cert || c.Key != initial.Key || c.Endpoint != initial.Endpoint || c.Peer != Digest(r.TLS.PeerCertificates[0].Raw) {
+			w.WriteHeader(403)
+			return
+		}
+		if r.Method == http.MethodPost && r.RequestURI == "/v1/control" {
+			c.handleControl(w, r, db, b)
+			return
+		}
+		var m Message
+		if r.Method != http.MethodPut || r.RequestURI != route || policy.DecodeContract(b, &m) != nil || !c.permits(m) {
 			w.WriteHeader(403)
 			return
 		}

@@ -121,6 +121,49 @@ func TestChannel(t *testing.T) {
 	if send(client, m) == nil {
 		t.Fatal("wrong sender")
 	}
+	server.Peer = clientID
+	config("server", server)
+	if e = db.Schedule(ctx, "S", client.Contract, 1); e != nil {
+		t.Fatal(e)
+	}
+	supervisor := client
+	supervisor.Mode = "supervise"
+	control := func(action string) (string, error) {
+		d, e := supervisor.Control(ctx, config("supervisor", supervisor), action, "S")
+		return d.State, e
+	}
+	if _, e = control("cancel"); e == nil {
+		t.Fatal("delivery grant allowed cancellation")
+	}
+	server.Mode = "observe"
+	config("server", server)
+	if state, e := control("status"); e != nil || state != "scheduled" {
+		t.Fatal(state, e)
+	}
+	if _, e = control("cancel"); e == nil {
+		t.Fatal("observer allowed cancellation")
+	}
+	server.Mode = "supervise"
+	server.Contract = Digest([]byte("other"))
+	config("server", server)
+	if _, e = control("cancel"); e == nil {
+		t.Fatal("wrong contract")
+	}
+	server.Contract = client.Contract
+	config("server", server)
+	if send(client, m) == nil {
+		t.Fatal("control channel accepted result writes")
+	}
+	for i := 0; i < 2; i++ {
+		if state, e := control("cancel"); e != nil || state != "cancelled" {
+			t.Fatal(state, e)
+		}
+	}
+	if _, e = control("launch"); e == nil {
+		t.Fatal("unexpected operation")
+	}
+	server.Mode = ""
+	config("server", server)
 	client.Expires = now
 	if send(client, m) == nil {
 		t.Fatal("expired grant")
