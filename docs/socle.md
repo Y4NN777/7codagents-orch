@@ -149,3 +149,12 @@ P4 adds [matched reference evaluation](CLI.md#matched-skill-evaluation)
 and an opt-in reviewed promotion path. SK10–12 and FR17/30 remain partial.
 This measures a template consumer only. Model-use telemetry, automated
 proposal authoring, merging redundant skills and compressed export remain open.
+
+P5 adds [typed local checks](CLI.md#local-workflow-checks) for FR20,
+FR21, FR26 and FR29. On Linux amd64 with Chrome and Bubblewrap,
+`ORCH_VERIFY_BROWSER=1 go test -race -count=1 ./internal/workflow -v`
+passed TestBrowserRegression. The disabled Save control failed the DOM
+assertion as expected. Enabling it with page JavaScript passed. A separate
+headless-shell probe timed out without a DOM. Only installed Chrome was
+validated. Model routing, plugin discovery and the complete engineering
+workflow catalogue remain open.

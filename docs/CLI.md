@@ -668,3 +668,37 @@ evidence ID and suite digest to the change. The operator checks that the
 ID points to a relevant problem. Use skill restore with the previous digest
 to reverse a promotion. Ordinary skill update remains available without
 evaluation. No model, script or package instructions run in this comparison.
+
+## Local workflow checks
+
+Run `orch --json workflow run --profile policy.json --spec workflow.json`.
+Use an existing trusted, writable workspace root and grant each tool
+individually through the controller policy. Example policy.json follows.
+
+```json
+{"version":1,"workspace_root":"/tmp","timeout_seconds":30,"max_attempts":1,
+ "require_isolation":true,"no_network":true,
+ "rules":[{"actor":"controller","action":"invoke","resource":"browser-dom","effect":"allow"},
+          {"actor":"controller","action":"invoke","resource":"contains","effect":"allow"}]}
+```
+
+Example workflow.json exercises the rendered state.
+
+```json
+{"version":1,"id":"QA","input":"<button disabled>Save</button><script>document.querySelector('button').disabled=false</script>",
+ "steps":[{"tool":"browser-dom"},{"tool":"contains","match":"<button>Save</button>"}]}
+```
+
+All grants are checked before the first step. Each step receives the
+previous value. contains and excludes assert literal text. replace changes
+the first match to the supplied with string and fails on absent text.
+browser-dom loads a disposable local page in /opt/google/chrome/chrome
+inside Bubblewrap with no host network or existing profile. Use trusted
+fixtures. The sandbox exposes /usr and Chrome read-only. It provides no CPU
+or memory quotas. No arbitrary URL, model routing or fallback is provided.
+
+The timeout applies to the whole invocation. Limits are 32 steps and one
+MiB for the spec and each result. Reports contain decision and content
+hashes. Failure retains the completed prefix and attempted step without
+an output hash. Each CLI invocation is independent. Set ORCH_VERIFY_BROWSER=1
+to enable the Chrome regression test in addition to ordinary checks.
