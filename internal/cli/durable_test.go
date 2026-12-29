@@ -68,6 +68,10 @@ func TestDurableNativeCLI(t *testing.T) {
 	}
 	run(0, "--resume-from", "M-run-1", "--reserve-nusd", "100000000")
 	run(ExitBlocked, "--resume-from", "M-run-1", "--reserve-nusd", "1")
+	code, env := runDB(t, db, "mission", "budget", "--id", "M")
+	if code != 0 || resultMap(t, env)["reported_nusd"] != float64(200000000) || resultMap(t, env)["remaining_nusd"] != float64(0) {
+		t.Fatal(code, env)
+	}
 	if calls != 2 || resumed != 1 {
 		t.Fatal(calls, resumed)
 	}
@@ -79,5 +83,27 @@ func TestRejectControllerFilesInSource(t *testing.T) {
 	d := durableRun{dir: t.TempDir(), model: "haiku", limit: 100, reserve: 50}
 	if d.validate("claude-code", src, "") == nil {
 		t.Fatal("key could be materialized")
+	}
+}
+
+func TestNativeCostBasis(t *testing.T) {
+	payload := map[string]any{"total_cost_usd": 1.0, "usage": map[string]any{"input_tokens": 100.0, "cached_input_tokens": 50.0, "output_tokens": 10.0}}
+	if n := nativeCost("codex", "gpt-5.6-luna", payload); n == nil || *n != 23000 {
+		t.Fatal(n)
+	}
+	if n := nativeCost("codex", "other", payload); n != nil {
+		t.Fatal("unknown price")
+	}
+	if n := nativeCost("claude-code", "haiku", payload); n == nil || *n != 1000000000 {
+		t.Fatal(n)
+	}
+}
+
+func TestSQLiteHistoryPreview(t *testing.T) {
+	db := dbPath(t)
+	readyCLI(t, db, "M")
+	code, env := runDB(t, db, "mission", "context", "--id", "M", "--scope", "project", "--query", "abc", "--format", "auto", "--model", "gpt-5.6-luna", "--window", "64000", "--history", "sqlite:start", "--workload", "release", "--cost-basis", "estimated")
+	if code != 0 {
+		t.Fatal(code, env.Error)
 	}
 }

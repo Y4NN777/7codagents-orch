@@ -18,6 +18,7 @@ import (
 )
 
 type durableRun struct {
+	provider         string
 	dir, from, model string
 	limit, reserve   int64
 	lease            *continuity.Lease
@@ -75,6 +76,7 @@ func rollingAdapter() host.Host {
 	return codex.New(codex.Options{StateSource: defaultCodexStateSource(), StateRoot: strings.TrimSpace(os.Getenv("ORCH_CODEX_STATE_ROOT")), IsolationPath: strings.TrimSpace(os.Getenv("ORCH_ISOLATION")), RollingResume: true})
 }
 func (d *durableRun) prepare(st store.Store, id, name, assignment string, input *store.HostWorkspace, adapter host.Host) error {
+	d.provider = name
 	turns, e := st.NativeTurns(context.Background(), id)
 	if e != nil {
 		return storeError(e)
@@ -145,10 +147,7 @@ func (d *durableRun) stage(st store.Store, h host.Host, s host.LaunchSpec, t *ho
 			continue
 		}
 		count++
-		if usd, ok := ev.Payload["total_cost_usd"].(float64); ok && usd >= 0 && usd < 1e9 {
-			amount := int64(math.Ceil(usd * 1e9))
-			result.Cost = &amount
-		}
+		result.Cost = nativeCost(d.provider, d.model, ev.Payload)
 	}
 	if count != 1 {
 		result.Cost = nil
@@ -177,4 +176,66 @@ func (d *durableRun) stage(st store.Store, h host.Host, s host.LaunchSpec, t *ho
 		defer clear(snap.Rollout)
 	}
 	return d.lease.Stage(snap)
+}
+
+// The Codex rate is the same pinned estimate as the native session benchmark.
+// A missing counter or unknown model leaves the reservation unresolved.
+func nativeCost(provider, model string, p map[string]any) *int64 {
+	if provider == "claude-code" {
+		if usd, ok := p["total_cost_usd"].(float64); ok && usd >= 0 && usd < 1e9 {
+			amount := int64(math.Ceil(usd * 1e9))
+			return &amount
+		}
+		return nil
+	}
+	if provider != "codex" || model != "gpt-5.6-luna" {
+		return nil
+	}
+	usage, _ := p["usage"].(map[string]any)
+	read := func(key string) int64 {
+		v, ok := usage[key].(float64)
+		if !ok || v < 0 || v > 1e12 || math.Trunc(v) != v {
+			return -1
+		}
+		return int64(v)
+	}
+	input, cached, output := read("input_tokens"), read("cached_input_tokens"), read("output_tokens")
+	if input < cached || cached < 0 || output <= 0 {
+		return nil
+	}
+	amount := (input-cached)*200 + cached*20 + output*1200
+	return &amount
+}
+
+func missionBudget(open storeOpener, args []string) (any, error) {
+	fs := newFlagSet("mission budget")
+	id := fs.String("id", "", "mission identifier")
+	if e := parseFlags(fs, args); e != nil {
+		return nil, e
+	}
+	if *id == "" {
+		return nil, usagef("mission budget requires --id")
+	}
+	return withStore(open, func(st store.Store) (any, error) {
+		ctx := context.Background()
+		if _, e := st.LoadMission(ctx, *id); e != nil {
+			return nil, storeError(e)
+		}
+		rows, e := st.NativeTurns(ctx, *id)
+		if e != nil {
+			return nil, storeError(e)
+		}
+		var limit, held, reported, estimated int64
+		for _, r := range rows {
+			limit = r.Limit
+			if r.Cost == nil {
+				held += r.Reserve
+			} else if r.Host == "codex" {
+				estimated += *r.Cost
+			} else {
+				reported += *r.Cost
+			}
+		}
+		return map[string]any{"mission_id": *id, "turns": len(rows), "limit_nusd": limit, "held_nusd": held, "reported_nusd": reported, "estimated_nusd": estimated, "remaining_nusd": limit - held - reported - estimated}, nil
+	})
 }

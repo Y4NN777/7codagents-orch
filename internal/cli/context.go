@@ -99,7 +99,7 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 	task := m.Goal.Statement + " " + query
 	o.Tokens = x.tokens
 	if x.history != "" || x.workload != "" || x.basis != "" {
-		o.History, err = contextpack.ReadHistory(x.history, x.workload, x.basis)
+		o.History, err = x.readHistory(ctx, st)
 		if err != nil {
 			return empty, &codedError{code: ExitBlocked, kind: "context_history", err: contextpack.ErrHistory}
 		}
@@ -142,7 +142,7 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 		return empty, storeError(err)
 	}
 	if o.History != nil {
-		history, e := contextpack.ReadHistory(x.history, x.workload, x.basis)
+		history, e := x.readHistory(ctx, st)
 		if e != nil || !reflect.DeepEqual(history, o.History) {
 			return empty, storeError(store.ErrStaleRevision)
 		}
@@ -188,4 +188,19 @@ func (r *contextRequest) validate(fs *flag.FlagSet, host, prompt, file string) e
 		return usagef("compiled native launch requires scope, query, reviewed digest and a valid budget without a separate prompt")
 	}
 	return nil
+}
+
+func (x enrichment) readHistory(ctx context.Context, st store.Store) (*contextpack.History, error) {
+	if x.history != "sqlite:start" && x.history != "sqlite:resume" {
+		return contextpack.ReadHistory(x.history, x.workload, x.basis)
+	}
+	samples, e := st.EconomicEvidence(ctx, x.workload, x.tokens.Model, x.basis, x.history == "sqlite:resume")
+	if e != nil {
+		return nil, e
+	}
+	h := &contextpack.History{Workload: x.workload, Basis: x.basis}
+	for _, v := range samples {
+		h.Rows = append(h.Rows, contextpack.Observation{ID: v.RunID, Model: x.tokens.Model, Workload: x.workload, Basis: x.basis, Format: v.Format, Mode: "full", USD: float64(v.Cost) / 1e9, Verified: v.Verified})
+	}
+	return h, nil
 }

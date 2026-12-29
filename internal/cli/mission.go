@@ -58,6 +58,8 @@ func (a *App) missionCmd(args []string) (any, error) {
 		return missionDAG(open, args[1:])
 	case "run":
 		return a.missionRun(open, args[1:])
+	case "budget":
+		return missionBudget(open, args[1:])
 	case "attempts":
 		return missionAttempts(open, args[1:])
 	case "verify", "readiness", "approve":

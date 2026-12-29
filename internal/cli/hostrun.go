@@ -39,6 +39,12 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 			}
 		}
 		var manifest *store.ContextManifest
+		if compiled.extra.history == "sqlite:start" || compiled.extra.history == "sqlite:resume" {
+			x := compiled.extra
+			if durable.dir == "" || x.workload != assignment || x.tokens.Model != durable.model || (x.history == "sqlite:resume") != (durable.from != "") || (hostName == "codex") != (x.basis == "estimated") {
+				return nil, blockedTurn()
+			}
+		}
 		if compiled.digest != "" {
 			result, err := a.compileCurrent(st, id, compiled.query, compiled.options, compiled.extra)
 			if err != nil {
