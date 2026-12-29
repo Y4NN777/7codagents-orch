@@ -1,11 +1,21 @@
-# Skills
+# Portable skills
 
-Portable procedural instructions and resources (FR16), installed into a native
-host without damaging unrelated configuration. Installation must report what is
-enforced and what is only advisory.
+A package is a directory named after its SKILL.md frontmatter name. Names
+use up to 64 lowercase letters, digits and separating hyphens. A description
+is required. Keep the YAML header within 32 KiB and the Markdown in UTF-8.
+Optional metadata includes version, category, tags, tools and platforms.
+The last three are lists. Platform values use Go operating system names.
 
-**Status:** reserved. No skill, installer or uninstall test exists yet.
-Embedded-mode installation is a P1 capability if it stays justified.
+The inspector hashes file paths, contents and executable flags. It accepts
+regular resources up to 4 MiB each, 16 MiB in total and at most 512 entries.
+It excludes empty directories from the manifest and rejects .git directories,
+links and special files. Inspection never executes package code.
 
-Not here: project-wide engineering rules (see `AGENTS.md`), capability registry
-schemas (decided with the first consumer).
+## Dependencies
+
+Go's standard library lacks a YAML reader. The inspector uses
+go.yaml.in/yaml/v3 v3.0.6 for quoted and multiline frontmatter and duplicate
+field detection. Retain its MIT and Apache-2.0 licence texts and NOTICE in
+redistributions. The existing golang.org/x/sys dependency is used directly
+for Linux openat2 with beneath, no-symlink and no-mount-crossing resolution.
+A kernel without that support refuses the read.
