@@ -40,3 +40,16 @@ on the edge. The node stays `untrusted` even when selected. For
 when the visible version is unique. Use a full ID when comparing
 versions. Current permissions and source freshness are checked before
 building the projection.
+
+### Skill evidence
+
+A `SkillObservation` belongs to one run (`observedIn`) and one selected
+instruction version (`forSkill`). The existing run-to-version `uses`
+edge records inclusion. A separate `reportedBy` edge records the
+optional self-report. For example, a worker can report `skipped` even
+if the artifact passes. The `checkedBy` edge targets the criterion
+evidence in the latest matching verification for that run. The graph
+retains old verification events as history. It drops this edge when
+the workspace changes and omits affected skill observations when
+source authorization is lost. SHACL validates graph structure. The
+controller checks run identity, receipt currency and source permissions.

@@ -233,7 +233,7 @@ still requires operator review.
 | SK07 | Preview and approval of staged package content | Remote proposal review and source trust. |
 | SK08 | Local profile pins and locks | Enforce project overrides across managed writers. |
 | SK09 | Profile history and restore | Cross-profile archival and migration. |
-| SK10 | [Matched trials](../internal/skill/evaluation.go) and [mission feedback](CLI.md#mission-skill-feedback) | Observe actual model use and distinguish causes of non-selection. |
+| SK10 | [Matched trials](../internal/skill/evaluation.go) and [mission feedback](CLI.md#mission-skill-feedback) | Discovery reasons and optional host self-reports are recorded separately from independent checks. Live adherence and causal contribution remain unproven. |
 | SK11 | [Receipt-bound review](CLI.md#mission-skill-feedback) with criterion-based draft edits | Infer fixes beyond a regression checklist and validate them on independent missions. |
 | SK12 | [Reviewed promotion](CLI.md#matched-skill-evaluation), [consolidation, archival and restore](CLI.md#consolidating-overlapping-skills) | Template tests cover compatible packages. Instruction semantics require review. |
 | SK13 | [Offline native discovery](../skills/README.md#native-discovery-experiment) | Validate platform and prerequisite diagnostics across hosts. |

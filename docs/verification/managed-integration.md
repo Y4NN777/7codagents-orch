@@ -369,3 +369,40 @@ byte. After local withdrawal the same request returned ID 1 in state
 did not exist. The digest was synthetic. This exercise did not launch a
 model, use separate physical hosts or interrupt a running provider.
 The previous six-option root run applies to `f375fb4` only.
+
+## Skill discovery, self-reporting and criterion evidence · SK10, FR32
+
+The [feedback guide](../CLI.md#mission-skill-feedback) distinguishes
+catalogue selection, optional host claims and artifact checks. No provider
+account, live model, invoice or paid call was involved.
+
+| Revision | Observed failure | Staged verification |
+| --- | --- | --- |
+| `305d440` | The discovery API was missing and feedback had no reason without a catalogue. | Ranking, missing IDs, unmatched entries, the ranking limit and the no-catalogue case have distinct outcomes. Preview and launch carry discovery separately from prompt bytes. |
+| `931e1d7` | The preview rejected `--skill-reports`. | The report matcher rejects a different host, stream, mission, attempt, instruction version or byte count. Repetitions are stable and contradictory claims remain unresolved. Revocation hides the claim and its event ID. |
+| `3a2e25d` | A selected version had no SkillObservation node. | The CLI and graph tests cover fresh failures, workspace drift, a newer receipt and revoked access. A report of skipped use can coexist with a successful check. |
+| `35771d5` | A plain JSON history supplied an estimate for a reporting prompt. A 90 nUSD billed resume also leaked into plain summary history. | SQLite filters the extra input before the row cap. The compiler separates matching review-file modes. Tests cover both estimated and billed samples. |
+
+An instrumented copy of the CLI test on the graph revision wrote the
+five complete Turtle snapshots for loaded, failed, stale, verified
+and source-revoked cases to a disposable directory. All conformed to
+the [shapes](../../ontology/context-shapes.ttl) under pySHACL 0.40.2.
+Removing the checkedBy edge from the verified graph produced a violation.
+On `35771d5`, a separate CLI process experiment used fixed Bash protocol
+fixtures with empty provider state under Bubblewrap. Both native Go
+adapters handled JSON, Markdown and TOON. All six complete projections
+passed the same offline validation. The fixtures created a file that
+the pinned check required. There is no inference about causal use.
+
+The six-option root command passed on `35771d5`, tree
+`27ab5fcace73a276f9a31d233cdc14821425a2f2`, including MCP registration
+and Docker delivery. The additional [adapter regression](../../internal/cli/skill_adapters_test.go)
+failed on `305d440` because the flag was absent. On `6d1d98a` its
+six race-enabled cases passed in 6.49 s. This test uses explicit local
+executables under /var/tmp and needs executable permissions there.
+The command below also exercises the related store and graph checks.
+
+```bash
+ORCH_VERIFY_ISOLATION=1 go test -race -count=1 ./internal/cli ./internal/knowledge ./internal/contextpack ./internal/store/sqlite \
+  -run 'Skill|TestEconomy|TestSettleNative|TestKnowledgeGraph'
+```

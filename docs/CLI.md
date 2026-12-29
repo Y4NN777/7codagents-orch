@@ -1225,6 +1225,51 @@ orch --json mission feedback --id M --draft
 orch --json mission improve --id M --receipt "$failed_receipt" --profile "$profile" --name greet --source new/greet --suite cases.json
 ```
 
+A compiled preview includes `skill_discovery` for declared or selected
+skills. The launch records its own discovery results alongside the input
+digests. Reasons describe discovery at that time. A later catalogue
+change does not rewrite history. Identical rendered bytes can have
+different discovery reasons. Old records may have no reason.
+
+| `discovery` | Meaning |
+| --- | --- |
+| `not_requested` | No catalogue was supplied to the compiler. |
+| `missing` | The requested ID was absent from that catalogue. |
+| `no_match` | The entry had no matching search terms. |
+| `rank_limit` | It matched but ranked below the three selected entries. |
+| `selected` | The instruction digest appears in the compiled input. |
+
+To ask the agent how it used each selected skill, opt in during both
+preview and launch. Review the rendered prompt including the extra
+reporting instructions. The same options work with JSON and TOON.
+
+```bash
+orch --json mission context --id M --format markdown --scope project \
+  --query greet --skills "$root" --skill-reports
+# Include --context-skills "$root" --context-skill-reports on the reviewed launch.
+orch --json mission feedback --id M | jq '.result.skills[] |
+  {skill, discovery, reported_use, report_event, status, receipt_id}'
+orch --json mission graph --id M --project P \
+  --from SkillObservation:M-run-1/skill-greet --depth 1
+```
+
+The optional `usage-report` input requests a standalone assistant
+message containing the exact `orch-skills/v1` line with each question
+mark replaced by `used`, `skipped` or `unknown`. Each entry includes
+the skill ID and SHA-256 of its instructions. The controller compares
+the message length and digest from the normal host policy against
+the possible lines for up to three selected skills. No raw mode is
+needed. Additional prose, whitespace or splitting a line across
+messages can prevent a match. Missing `reported_use` means no eligible
+report. Contradictions yield `conflicting` without a single event ID.
+Self-reports cannot approve a change or override a failed check.
+
+If no skill matches, no reporting input is added. SQLite separates
+launches with the extra input before applying the history limit.
+In reviewed history files append `+reports` to the mode only for inputs
+containing the request, for example `full+reports` or `summary+reports`.
+Whether the agent replied does not change this cost classification.
+
 Feedback joins each run's instruction digests with its latest verification.
 `not_selected` means a declared input was absent. `loaded` records inclusion
 in the prompt. `passed` means the bound check passed while another gate
@@ -1233,7 +1278,8 @@ matching workspace. These observations cannot establish whether a model
 relied on specific instructions.
 
 A `source_revoked` finding retains the instruction digest for audit.
-It cannot authorize a proposal, even with a preview obtained before
+The graph omits the affected skill observations and the report hides
+self-reports. The finding cannot authorize a proposal, even with a preview obtained before
 revocation. The controller checks visibility again on each approval.
 
 For a current failed check, optional `--draft` returns a proposed
