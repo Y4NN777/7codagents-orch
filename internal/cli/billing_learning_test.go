@@ -72,6 +72,12 @@ func TestFinalBillingFormatChoice(t *testing.T) {
 		call("settle", "--id", id, "--run", entry["run_id"].(string), "--binding", entry["binding"].(string), "--charged-nusd", strconv.Itoa(billed), "--receipt", line)
 	}
 	readyCLI(t, db, "Next")
+	for _, scope := range []string{"private", "shared"} {
+		r := call("context", "--id", "Next", "--scope", scope, "--query", "marker", "--format", "auto", "--model", model, "--window", "64000", "--history", "sqlite:start", "--workload", "release", "--cost-basis", "billed-claude-code")
+		if r["economy"] != nil {
+			t.Errorf("%s learned from project-only evidence: %v", scope, r["economy"])
+		}
+	}
 	for basis, want := range map[string]string{"reported": "markdown", "billed-claude-code": "json", "billed-codex": ""} {
 		r := call("context", "--id", "Next", "--scope", "project", "--query", "marker", "--format", "auto", "--model", model, "--window", "64000", "--history", "sqlite:start", "--workload", "release", "--cost-basis", basis)
 		if want == "" {

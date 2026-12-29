@@ -147,9 +147,9 @@ const currentMemory = `NOT EXISTS(
 // EconomicEvidence reads a consistent projection. A later failed check
 // supersedes an earlier pass. Charged attempts without proof count as costs
 // only. The provider cannot create controller verification receipts.
-func (s *DB) EconomicEvidence(ctx context.Context, assignment, model, basis string, resume bool) ([]store.EconomicSample, error) {
+func (s *DB) EconomicEvidence(ctx context.Context, assignment, model, basis string, selection store.EconomicContext) ([]store.EconomicSample, error) {
 	provider := store.CostProvider(basis)
-	if provider == "" {
+	if provider == "" || (selection.Scope != "project" && selection.Scope != "private" && selection.Scope != "shared") {
 		return nil, store.ErrInvalidRun
 	}
 	billed := store.BilledBasis(basis)
@@ -167,10 +167,11 @@ func (s *DB) EconomicEvidence(ctx context.Context, assignment, model, basis stri
  AND start.type='run.started' AND start.source='controller' AND start.host_event_id=''
  WHERE n.assignment=? AND n.model=? AND (n.generation>0)=? AND a.ended_at<>''
  AND a.host=? AND CASE WHEN ? THEN c.amount IS NOT NULL ELSE n.charged>0 END
+ AND json_extract(start.payload_json,'$.context.scope')=?
  AND json_extract(start.payload_json,'$.context.model')=n.model
  AND json_extract(start.payload_json,'$.context.format') IN ('markdown','json','toon')
  AND `+currentMemory+`
- ORDER BY a.ended_at DESC,a.run_id LIMIT 10000`, billed, assignment, model, resume, provider, billed, owner("private"))
+ ORDER BY a.ended_at DESC,a.run_id LIMIT 10000`, billed, assignment, model, selection.Resume, provider, billed, selection.Scope, owner("private"))
 	if e != nil {
 		return nil, e
 	}

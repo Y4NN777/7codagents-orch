@@ -100,7 +100,7 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 	task := m.Goal.Statement + " " + query
 	o.Tokens = x.tokens
 	if x.history != "" || x.workload != "" || x.basis != "" {
-		o.History, err = x.readHistory(ctx, st)
+		o.History, err = x.readHistory(ctx, st, o.Scope)
 		if err != nil {
 			return empty, &codedError{code: ExitBlocked, kind: "context_history", err: contextpack.ErrHistory}
 		}
@@ -172,7 +172,7 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 		return empty, storeError(err)
 	}
 	if o.History != nil {
-		history, e := x.readHistory(ctx, st)
+		history, e := x.readHistory(ctx, st, o.Scope)
 		if e != nil || !reflect.DeepEqual(history, o.History) {
 			return empty, storeError(store.ErrStaleRevision)
 		}
@@ -226,11 +226,11 @@ func (r *contextRequest) validate(fs *flag.FlagSet, host, prompt, file string) e
 	return nil
 }
 
-func (x enrichment) readHistory(ctx context.Context, st store.Store) (*contextpack.History, error) {
+func (x enrichment) readHistory(ctx context.Context, st store.Store, scope string) (*contextpack.History, error) {
 	if x.history != "sqlite:start" && x.history != "sqlite:resume" {
 		return contextpack.ReadHistory(x.history, x.workload, x.basis)
 	}
-	samples, e := st.EconomicEvidence(ctx, x.workload, x.tokens.Model, x.basis, x.history == "sqlite:resume")
+	samples, e := st.EconomicEvidence(ctx, x.workload, x.tokens.Model, x.basis, store.EconomicContext{Scope: scope, Resume: x.history == "sqlite:resume"})
 	if e != nil {
 		return nil, e
 	}

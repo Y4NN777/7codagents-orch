@@ -79,7 +79,7 @@ func TestEconomicEvidence(t *testing.T) {
 	ctx := context.Background()
 	readyMission(t, db, "M")
 	spec := store.NativeReservation{Operation: "one", Model: "haiku", Assignment: "release", Limit: 100, Reserve: 80}
-	manifest := store.ContextManifest{Format: "toon", Model: "haiku", Revision: 2}
+	manifest := store.ContextManifest{Scope: "project", Format: "toon", Model: "haiku", Revision: 2}
 	_, a, _, e := db.BeginHostRun(ctx, "M", 2, store.HostWorkspace{Root: "/work", Digest: "before", Native: &spec, Context: &manifest}, nil, "claude-code", at)
 	if e != nil {
 		t.Fatal(e)
@@ -94,7 +94,7 @@ func TestEconomicEvidence(t *testing.T) {
 	}
 	check := func(want bool) {
 		t.Helper()
-		rows, e := db.EconomicEvidence(ctx, "release", "haiku", "reported", false)
+		rows, e := db.EconomicEvidence(ctx, "release", "haiku", "reported", store.EconomicContext{Scope: "project", Resume: false})
 		if e != nil || len(rows) != 1 || rows[0].Verified != want || rows[0].Cost != cost || rows[0].Format != "toon" {
 			t.Fatal(rows, e)
 		}
@@ -123,11 +123,11 @@ func TestEconomicEvidence(t *testing.T) {
 			t.Fatal(e)
 		}
 		check(v.ok)
-		billed, err := db.EconomicEvidence(ctx, "release", "haiku", "billed-claude-code", false)
+		billed, err := db.EconomicEvidence(ctx, "release", "haiku", "billed-claude-code", store.EconomicContext{Scope: "project", Resume: false})
 		if err != nil || len(billed) != 1 || billed[0].Cost != 53 || billed[0].Verified != v.ok {
 			t.Fatal("billed projection", billed, err)
 		}
-		other, err := db.EconomicEvidence(ctx, "release", "haiku", "billed-codex", false)
+		other, err := db.EconomicEvidence(ctx, "release", "haiku", "billed-codex", store.EconomicContext{Scope: "project", Resume: false})
 		if err != nil || len(other) != 0 {
 			t.Fatal("cross-provider billing", other, err)
 		}
@@ -136,7 +136,7 @@ func TestEconomicEvidence(t *testing.T) {
 		task, model, basis string
 		resume             bool
 	}{{"other", "haiku", "reported", false}, {"release", "haiku", "reported", true}, {"release", "other", "reported", false}, {"release", "haiku", "estimated", false}} {
-		rows, e := db.EconomicEvidence(ctx, x.task, x.model, x.basis, x.resume)
+		rows, e := db.EconomicEvidence(ctx, x.task, x.model, x.basis, store.EconomicContext{Scope: "project", Resume: x.resume})
 		if e != nil || len(rows) != 0 {
 			t.Fatal(rows, e)
 		}
@@ -158,7 +158,7 @@ func TestResumeRejectsRevokedMemory(t *testing.T) {
 		spec.Operation = op
 		checkSamples := func(want int) {
 			for _, resume := range []bool{false, true} {
-				rows, err := db.EconomicEvidence(ctx, "edit", "model", "reported", resume)
+				rows, err := db.EconomicEvidence(ctx, "edit", "model", "reported", store.EconomicContext{Scope: "project", Resume: resume})
 				if err != nil || len(rows) != want {
 					t.Fatalf("resume=%v want %d, got %+v %v", resume, want, rows, err)
 				}
@@ -200,7 +200,7 @@ func TestResumeRejectsRevokedMemory(t *testing.T) {
 		if _, _, _, e = db.FinishRun(ctx, "M", a.RunID, store.RunResult{Outcome: store.RunExited, Native: &store.NativeResult{Cost: &cost, Artifact: "after"}}, at); e != nil {
 			t.Fatal(e)
 		}
-		w.Context = &store.ContextManifest{Revision: 4, Model: "model", Format: "json"}
+		w.Context = &store.ContextManifest{Scope: "project", Revision: 4, Model: "model", Format: "json"}
 		w.Digest = "after"
 		spec.Session = "session"
 	}

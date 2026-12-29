@@ -16,7 +16,7 @@ func TestSettleNative(t *testing.T) {
 	ctx := context.Background()
 	readyMission(t, db, "M")
 	spec := store.NativeReservation{Operation: "first", Assignment: "edit", Model: "model", Limit: 100, Reserve: 70}
-	w := store.HostWorkspace{Root: "/work", Digest: "base", Native: &spec, Context: &store.ContextManifest{Format: "markdown", Revision: 2, Model: "model"}}
+	w := store.HostWorkspace{Root: "/work", Digest: "base", Native: &spec, Context: &store.ContextManifest{Scope: "project", Format: "markdown", Revision: 2, Model: "model"}}
 	_, a, _, err := db.BeginHostRun(ctx, "M", 2, w, nil, "codex", at)
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +93,7 @@ func TestSettleNative(t *testing.T) {
 		basis  string
 		cost   int64
 	}{{false, "billed-codex", 30}, {true, "billed-codex", 90}, {true, "estimated", 10}} {
-		rows, err := db.EconomicEvidence(ctx, "edit", "model", sample.basis, sample.resume)
+		rows, err := db.EconomicEvidence(ctx, "edit", "model", sample.basis, store.EconomicContext{Scope: "project", Resume: sample.resume})
 		if err != nil || len(rows) != 1 || rows[0].Cost != sample.cost {
 			t.Fatal(sample, rows, err)
 		}

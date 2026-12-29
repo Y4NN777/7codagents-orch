@@ -27,6 +27,12 @@ type NativeTurn struct {
 	RunID, Host, Workspace, Outcome string
 }
 
+// EconomicContext selects comparable launches before the history size cap.
+type EconomicContext struct {
+	Scope  string
+	Resume bool
+}
+
 type EconomicSample struct {
 	RunID, Format string
 	Cost          int64

@@ -27,7 +27,7 @@ type Store interface {
 	Inbox(context.Context, string, string) ([]byte, error)
 	PublishDispatch(context.Context, string, string, bool, []byte) error
 	DispatchReport(context.Context, string) ([]byte, error)
-	EconomicEvidence(context.Context, string, string, string, bool) ([]EconomicSample, error)
+	EconomicEvidence(context.Context, string, string, string, EconomicContext) ([]EconomicSample, error)
 	CurrentRunMemory(context.Context, string) (map[string]bool, error)
 	NativeTurns(context.Context, string) ([]NativeTurn, error)
 	SettleNative(ctx context.Context, missionID, runID, binding, source string, amount int64) error

@@ -902,6 +902,9 @@ sqlite:resume` for resumed prompts. Set `--workload` to the assignment,
 `--model` to the pinned model and `--cost-basis` to reported for Claude or
 estimated for Codex. Use the context-prefixed flags on dispatch. Only
 charged compiled attempts with matching metadata enter the projection.
+SQLite also requires the original launch scope to match the preview
+scope, even for launches without notes. Records missing the scope still
+count toward the budget but cannot influence a format decision.
 The latest independent verification must be READY for the exact output
 digest to count as a success. Other charged samples count toward cost.
 Raw prompts carry no format evidence.
