@@ -57,7 +57,16 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 			return nil, &codedError{code: ExitBlocked, kind: "worker_cancelled", err: errors.New("run cancelled before start")}
 		}
 
-		m, attempt, _, err := st.BeginHostRun(ctx, id, current.Revision, ws.Root, argv, hostName, time.Now())
+		input := store.HostWorkspace{Root: ws.Root}
+		if hostName == "codex" || hostName == "claude-code" {
+			input.Revision = ws.Revision
+			input.Digest, err = workspace.ArtifactDigest(ws.Root)
+			if err != nil {
+				discardWorkspace()
+				return nil, workspaceError(err)
+			}
+		}
+		m, attempt, _, err := st.BeginHostRun(ctx, id, current.Revision, input, argv, hostName, time.Now())
 		if err != nil {
 			discardWorkspace()
 			return nil, storeError(err)

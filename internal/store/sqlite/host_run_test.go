@@ -16,10 +16,10 @@ func TestBeginHostRunRecordsHostAndAllowsEmptyArgv(t *testing.T) {
 	ctx := context.Background()
 	readyMission(t, db, "M-001")
 
-	if _, _, _, err := db.BeginHostRun(ctx, "M-001", 2, "/tmp/ws", nil, "  ", at); !errors.Is(err, store.ErrInvalidRun) {
+	if _, _, _, err := db.BeginHostRun(ctx, "M-001", 2, store.HostWorkspace{Root: "/tmp/ws"}, nil, "  ", at); !errors.Is(err, store.ErrInvalidRun) {
 		t.Fatalf("empty host error = %v", err)
 	}
-	m, attempt, ev, err := db.BeginHostRun(ctx, "M-001", 2, "/tmp/ws", nil, "fake", at.Add(time.Minute))
+	m, attempt, ev, err := db.BeginHostRun(ctx, "M-001", 2, store.HostWorkspace{Root: "/tmp/ws"}, nil, "fake", at.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestBeginHostRunRecordsHostAndAllowsEmptyArgv(t *testing.T) {
 	if len(loaded) != 1 || loaded[0].Host != "fake" || loaded[0].NativeSessionID != "" {
 		t.Fatalf("loaded attempts = %+v", loaded)
 	}
-	if _, _, _, err := db.BeginHostRun(ctx, "M-001", 3, "/tmp/ws", nil, "fake", at); !errors.Is(err, store.ErrStaleRevision) && !errors.Is(err, store.ErrInvalidTransition) {
+	if _, _, _, err := db.BeginHostRun(ctx, "M-001", 3, store.HostWorkspace{Root: "/tmp/ws"}, nil, "fake", at); !errors.Is(err, store.ErrStaleRevision) && !errors.Is(err, store.ErrInvalidTransition) {
 		t.Fatalf("second host run error = %v", err)
 	}
 }
@@ -48,7 +48,7 @@ func TestRecordNativeSessionIdempotentAndConflicting(t *testing.T) {
 	db, _ := openTemp(t)
 	ctx := context.Background()
 	readyMission(t, db, "M-001")
-	_, attempt, _, err := db.BeginHostRun(ctx, "M-001", 2, "/tmp/ws", nil, "claude-code", at)
+	_, attempt, _, err := db.BeginHostRun(ctx, "M-001", 2, store.HostWorkspace{Root: "/tmp/ws"}, nil, "claude-code", at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestAppendObservationIdempotentAndConflict(t *testing.T) {
 	db, _ := openTemp(t)
 	ctx := context.Background()
 	readyMission(t, db, "M-001")
-	_, attempt, _, err := db.BeginHostRun(ctx, "M-001", 2, "/tmp/ws", nil, "fake", at)
+	_, attempt, _, err := db.BeginHostRun(ctx, "M-001", 2, store.HostWorkspace{Root: "/tmp/ws"}, nil, "fake", at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestHostFinishRunPersistsIdentityAndRecoversAfterReopen(t *testing.T) {
 	}
 	ctx := context.Background()
 	readyMission(t, db, "M-001")
-	_, attempt, _, err := db.BeginHostRun(ctx, "M-001", 2, "/tmp/ws", []string{"fake-agent"}, "fake", at)
+	_, attempt, _, err := db.BeginHostRun(ctx, "M-001", 2, store.HostWorkspace{Root: "/tmp/ws"}, []string{"fake-agent"}, "fake", at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +272,7 @@ func TestHostAttemptCrashRecoveryPreservesIdentityAndObservations(t *testing.T) 
 	}
 	ctx := context.Background()
 	readyMission(t, db, "M-002")
-	_, attempt, _, err := db.BeginHostRun(ctx, "M-002", 2, "/tmp/ws", nil, "claude-code", at)
+	_, attempt, _, err := db.BeginHostRun(ctx, "M-002", 2, store.HostWorkspace{Root: "/tmp/ws"}, nil, "claude-code", at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +329,7 @@ func TestHostCannotIssueVerification(t *testing.T) {
 	db, _ := openTemp(t)
 	ctx := context.Background()
 	readyMission(t, db, "M-001")
-	_, a, _, err := db.BeginHostRun(ctx, "M-001", 2, "/tmp/ws", nil, "codex", at)
+	_, a, _, err := db.BeginHostRun(ctx, "M-001", 2, store.HostWorkspace{Root: "/tmp/ws"}, nil, "codex", at)
 	if err != nil {
 		t.Fatal(err)
 	}
