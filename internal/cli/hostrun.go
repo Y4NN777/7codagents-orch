@@ -167,6 +167,11 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 				ExitCode: -1,
 				Reason:   "host could not start: " + startErr.Error(),
 			}
+			// A gated launcher cannot have executed before registration.
+			// Later failures retain the reservation until the charge is known.
+			if gated && registeredPID == 0 {
+				runResult.Native = &store.NativeResult{Cost: new(int64)}
+			}
 			m, finished, event, finishErr := st.FinishRun(ctx, id, attempt.RunID, runResult, time.Now())
 			if finishErr != nil {
 				return nil, storeError(finishErr)

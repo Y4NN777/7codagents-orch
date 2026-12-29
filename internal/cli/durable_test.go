@@ -143,3 +143,48 @@ func TestSQLiteHistoryPreview(t *testing.T) {
 		t.Fatal(code, env.Error)
 	}
 }
+
+type rejectedLaunch struct {
+	resumeStub
+	registered bool
+}
+
+func (a rejectedLaunch) Start(s host.LaunchSpec) (host.RunHandle, <-chan host.Event, error) {
+	if a.registered {
+		if err := s.RegisterProcess(4321, "boot:10"); err != nil {
+			return host.RunHandle{}, nil, err
+		}
+	}
+	return host.RunHandle{}, nil, host.ErrInvalidSpec
+}
+
+func TestDeniedManagedStart(t *testing.T) {
+	for _, registered := range []bool{false, true} {
+		db, dir := dbPath(t), t.TempDir()
+		readyCLI(t, db, "M")
+		key := filepath.Join(dir, "key")
+		if err := os.WriteFile(key, make([]byte, 32), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("ORCH_RESTART_KEY", key)
+		state := filepath.Join(dir, "state")
+		if err := os.Mkdir(state, 0700); err != nil {
+			t.Fatal(err)
+		}
+		a := newTestApp(&bytes.Buffer{}, &bytes.Buffer{})
+		a.DBPath = db
+		a.Claude = rejectedLaunch{resumeStub{scriptedHost: scriptedHost{name: "claude-code"}}, registered}
+		code, e := runApp(t, a, "mission", "run", "--id", "M", "--workspace", filepath.Join(dir, "workspace"), "--source", newSource(t), "--native-opt-in", "--host", "claude-code", "--timeout", "30s", "--prompt", "test", "--checkpoint-dir", state, "--native-model", "model", "--budget-nusd", "100", "--reserve-nusd", "60")
+		if code != ExitFailed || e.Error == nil || e.Error.Kind != "host_failed" {
+			t.Fatal(code, e.Error)
+		}
+		code, e = runDB(t, db, "mission", "budget", "--id", "M")
+		held := float64(0)
+		if registered {
+			held = 60
+		}
+		if code != 0 || resultMap(t, e)["held_nusd"] != held {
+			t.Fatalf("registered=%v budget=%v", registered, e.Result)
+		}
+	}
+}
