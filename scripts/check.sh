@@ -47,6 +47,12 @@ else
   bad "mission smoke"
 fi
 
+if [[ ${ORCH_VERIFY_DELIVERY:-0} == 1 ]]; then
+  if tests/delivery-smoke.sh; then note "delivery smoke ok"; else bad "delivery smoke"; fi
+else
+  note "delivery smoke skipped (set ORCH_VERIFY_DELIVERY=1)"
+fi
+
 if tests/run-smoke.sh; then
   note "run smoke ok"
 else

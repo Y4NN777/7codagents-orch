@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Local FR23 conformance. Only disposable keys, loopback and temporary databases.
+set -euo pipefail
+umask 077
+bin=$(realpath "${1:-var/bin/orch}")
+work=$(mktemp -d)
+pid=
+stop_receiver() {
+  if [[ -n $pid ]]; then
+    kill -TERM "$pid" 2>/dev/null || true
+    wait "$pid" || true
+    pid=
+  fi
+}
+sender_pid=
+cleanup() {
+  if [[ -n $sender_pid ]]; then
+    kill -TERM "$sender_pid" 2>/dev/null || true
+    wait "$sender_pid" || true
+  fi
+  stop_receiver
+  rm -f -- "$work"/{ca.key,ca.pem,ca.srl,extensions,policy,spec,server.log,first,second,receipt}
+  rm -f -- "$work"/{receiver,sender}.{key,csr,crt,json,db,db-wal,db-shm,db-journal}
+  rmdir "$work"
+}
+trap cleanup EXIT
+cd "$work"
+sender() { "$bin" --json --db sender.db workflow "$@"; }
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=fixture -keyout ca.key -out ca.pem 2>/dev/null
+echo 'subjectAltName=IP:127.0.0.1' >extensions
+for role in sender receiver; do
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$role" -keyout "$role.key" -out "$role.csr" 2>/dev/null
+  openssl x509 -req -in "$role.csr" -CA ca.pem -CAkey ca.key -CAcreateserial -days 1 -extfile extensions -out "$role.crt" 2>/dev/null
+done
+printf '{"version":1,"workspace_root":"%s","timeout_seconds":5,"max_attempts":1,"rules":[{"actor":"controller","action":"invoke","resource":"contains","effect":"allow"}]}' "$work" >policy
+echo '{"version":1,"id":"W","input":"private text","steps":[{"tool":"contains","match":"text"}]}' >spec
+args=(--session daily --profile policy --spec spec --count 2)
+contract=$(sender schedule "${args[@]}" --every 1s --at 2025-01-01T00:00:00Z | jq -er '.result.occurrences[0].contract_digest')
+address=127.0.0.1:$((20000 + RANDOM))
+grant() {
+  local role=$1 peer=$2 pin
+  pin=$(openssl x509 -in "$peer.crt" -outform DER | sha256sum | cut -d' ' -f1)
+  jq -n --arg base "$work" --arg role "$role" --arg peer "sha256:$pin" --arg contract "$contract" --arg endpoint "https://$address" \
+    '{version:1, channel:"team", sessions:["daily.1","daily.2"],contract_digest:$contract,endpoint:$endpoint,peer_digest:$peer,expires:(now+180|todate),ca:($base+"/ca.pem"),certificate:($base+"/"+$role+".crt"),private_key:($base+"/"+$role+".key")}' >"$role.json"
+}
+grant receiver sender
+grant sender receiver
+start_receiver() {
+  "$bin" --json --db receiver.db workflow receive --listen "$address" --channel receiver.json >server.log &
+  pid=$!
+  for _ in {1..100}; do
+    kill -0 "$pid"
+    if (exec 3<>"/dev/tcp/${address%:*}/${address#*:}") 2>/dev/null; then return; fi
+    sleep 0.05
+  done
+  return 1
+}
+start_receiver
+sender cancel --session daily.2 >/dev/null
+"$bin" --json --db sender.db workflow deliver --follow --channel sender.json >first &
+sender_pid=$!
+sender wait "${args[@]}" >/dev/null
+wait "$sender_pid"
+sender_pid=
+jq -e '.result.receipts["daily.2"]=="cancelled" and (.result.receipts["daily.1"]|startswith("sha256:"))' first >/dev/null
+stop_receiver
+start_receiver
+sender deliver --channel sender.json >second
+cmp first second
+"$bin" --json --db receiver.db workflow inbox --channel team --session daily.1 >receipt
+jq -e '.result.state=="verified" and (.result|length)==7' receipt >/dev/null
+if grep -q 'private text' receipt; then exit 1; fi
+if "$bin" --json --db receiver.db workflow inbox --channel team --session daily.2 >/dev/null; then exit 1; fi
+rm receiver.json
+if sender deliver --channel sender.json >/dev/null; then exit 1; fi
+echo "delivery smoke: PASSED"
