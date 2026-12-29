@@ -465,3 +465,77 @@ The controller journals operation.prepared and operation.completed with
 source controller.mixed. Failed or ambiguous operations cannot produce a
 successful run. Independent verification and current receipt approval are
 still required. See the [native comparison](verification/P0.6-native.md).
+
+### Portable skill discovery
+
+Use explicit catalogue roots. Each root is a local directory containing
+one directory per skill, including for external or plugin sources. Scopes
+are bundled, user, project, external and plugin. Repeat --root to search
+multiple sources. Resolve a name collision by supplying just one root.
+
+```bash
+orch --json skill list --root project=./skills --query review
+orch --json skill inspect --root project=./skills --name review
+orch --json skill doctor --root project=./skills --name review
+orch --json skill load --root project=./skills --name review --file references/example.md
+```
+
+List reads metadata. Inspect validates the [package](../skills/README.md)
+and returns its manifest and full digest. Doctor checks declared platforms
+and executable names plus required environment keys, returning exit 4 for missing prerequisites. Load
+returns SKILL.md and requested UTF-8 text resources only. Repeat --file as
+needed. Supply the last load digest via --if-digest to omit unchanged text.
+The selection digest may differ from the full package digest. Discovery,
+inspection and loading grant no permission to execute instructions.
+
+### Review a profile change
+
+Choose an existing private profile directory. Use a disposable one for
+the first run. A source is a local package directory named after the skill.
+
+```bash
+profile=$(mktemp -d)
+orch --json skill install --profile "$profile" --name review --source ./skills/review
+```
+
+Inspect the manifest and source before repeating the same command with
+`--approve DIGEST`, using the preview's approval field. A preview returns
+applied=false and writes nothing. Approval identifies the request and exact
+bytes for the current operator. The controller never executes the scripts.
+
+| Command | Additional arguments | Effect after approval |
+| --- | --- | --- |
+| install | --source DIR | Add a previously absent package |
+| update | --source DIR | Replace an unchanged, managed package |
+| remove | none | Remove the active copy, retaining history |
+| restore | --digest SHA256 | Restore an archived version by its full after digest |
+| history | none | Read records without changing anything or needing approval |
+
+All commands require --profile and --name. Use `--root user="$profile/skills"`
+with discovery commands. Active copies live in skills/ and private records,
+snapshots and displaced trees in .orch-skills/ under the selected profile.
+Keep both on the same filesystem. Protect the administrative directory and
+do not give workers write access. Concurrent controller operations use a
+profile lock. Unexpected drift blocks replacement. If activation is
+interrupted, inspect the active tree and retained .pending- directory before
+retrying. Local archive history consumes disk even after removal.
+
+Use the same preview and approval protocol for profile controls. Pin keeps
+the current digest until unpin. Disable removes the active copy from discovery.
+Enable restores the archived bytes even if the original source changed.
+Enable before updating or removing a disabled package. Lock blocks every
+managed change except an approved unlock. These controls belong to the
+profile and the original operator UID. An approval digest identifies a
+change, not a secret. Use OS isolation to deny worker writes to both profile
+directories. A process running with full operator access can edit storage
+outside the managed interface.
+
+Use `skill export --profile DIR --name NAME --to PARENT` to preview a
+transfer. The existing parent must be outside the source profile. Review
+the listed files before repeating with --approve. The export creates a new
+NAME directory and never replaces an existing one. Only an unchanged,
+unlocked active package can be exported. Use install with the exported
+directory as --source to review and import it into another profile.
+Compare the preview digest to the exported digest. The recipient records
+the local import path as origin. Private profile history and controls stay
+with the sender. Review package content for sensitive files before sharing.

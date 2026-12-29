@@ -57,6 +57,7 @@ Both modes are intended to keep the engineer in control of important decisions a
 Currently implemented:
 
 - Mission management and task dependency validation.
+- [Portable skills](docs/CLI.md#portable-skill-discovery) with local search, reviewed installation, locks, transfer and restoration. [Offline discovery checks](skills/README.md#native-discovery-experiment) cover Claude Code and Codex.
 - [Scoped mission policies](policies/README.md) and a [first offline mixed mission](docs/verification/P0.6-mixed.md) with a simulated child and a direct file check.
 - [Matched Claude Code and Codex trials](docs/verification/P0.6-native.md) with independent checks and cost records.
 - [Independent checks and receipt approval](docs/CLI.md#verify-and-approve-a-trusted-local-fixture) for trusted local and simulated missions.
