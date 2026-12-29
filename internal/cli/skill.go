@@ -51,7 +51,7 @@ func skillCommand(args []string) (any, error) {
 			return nil, skillError(err)
 		}
 		return report, nil
-	case "promote", "export", "install", "update", "restore", "remove", "history", "pin", "unpin", "lock", "unlock", "disable", "enable":
+	case "consolidate", "archive", "promote", "export", "install", "update", "restore", "remove", "history", "pin", "unpin", "lock", "unlock", "disable", "enable":
 		return profileCommand(action, args[1:])
 	case "list":
 		fs.StringVar(&query, "query", "", "search metadata")
@@ -117,6 +117,11 @@ func profileCommand(action string, args []string) (any, error) {
 		fs.StringVar(&r.Approval, "approve", "", "exact preview approval")
 	}
 	switch action {
+	case "consolidate":
+		fs.StringVar(&r.Peer, "from", "", "contributing skill in the same profile")
+		fs.StringVar(&path, "suite", "", "matched review cases")
+	case "archive":
+		fs.StringVar(&r.Peer, "into", "", "merged skill in the same profile")
 	case "export":
 		fs.StringVar(&to, "to", "", "existing external parent directory")
 	case "promote":
@@ -157,8 +162,14 @@ func profileCommand(action string, args []string) (any, error) {
 	if (action == "install" || action == "update") && r.Source == "" {
 		return nil, usagef("%s requires --source", action)
 	}
-	if action == "promote" {
-		if path == "" || r.Evidence == "" || r.Source == "" {
+	if action == "archive" && r.Peer == "" {
+		return nil, usagef("archive requires --into")
+	}
+	if action == "consolidate" && (r.Peer == "" || path == "") {
+		return nil, usagef("consolidate requires --from --suite")
+	}
+	if action == "promote" || action == "consolidate" {
+		if action == "promote" && (path == "" || r.Evidence == "" || r.Source == "") {
 			return nil, usagef("promote requires --source --suite --evidence")
 		}
 		suite, err := readSuite(path)

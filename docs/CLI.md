@@ -1119,6 +1119,47 @@ ID points to a relevant problem. Use skill restore with the previous digest
 to reverse a promotion. Ordinary skill update remains available without
 evaluation. No model, script or package instructions run in this comparison.
 
+## Consolidating overlapping skills
+
+For two installed skills, inspect both instruction bodies, metadata and
+resources before approval. The primary keeps its header, including its
+description. The contributor body is appended under its name. Identical
+resources are shared. Only non-executable files under `references/` can
+be added. Conflicting paths, differing tools, environment requirements
+or platforms, locks and pins block consolidation.
+
+For example, both packages may supply `references/common` containing
+`hi {{input}}`. Only farewell supplies `references/exit` containing
+`bye {{input}}`. Save the following as `overlap.json`.
+
+```json
+{"schema_version":"1","cases":[{"resource":"references/common","input":"A","expected":"hi A"},{"resource":"references/exit","input":"B","expected":"bye B"}]}
+```
+
+```bash
+orch --json skill consolidate --profile "$profile" --name greet --from farewell --suite overlap.json
+orch --json skill archive --profile "$profile" --name farewell --into greet
+```
+
+Run each command separately. Inspect its preview and repeat that command
+with its own `--approve TOKEN` before advancing. Save the first preview's
+`before` digest as `OLD`. At least one case must pass on both originals
+and one must pass on the contributor while failing on the primary.
+Every case must pass on the merged package. This checks template outputs.
+Review instruction compatibility separately.
+
+The first approval publishes greet and leaves farewell available.
+The second archives farewell only while the paired revisions still match.
+History retains approval, peer revision, content and suite digests.
+If interrupted between steps, inspect both histories before continuing.
+To undo, enable farewell if archived, then restore greet. Preview and
+approve each operation separately.
+
+```bash
+orch --json skill enable --profile "$profile" --name farewell
+orch --json skill restore --profile "$profile" --name greet --digest "$OLD"
+```
+
 ## Local workflow checks
 
 Run `orch --json workflow run --profile policy.json --spec workflow.json`.
