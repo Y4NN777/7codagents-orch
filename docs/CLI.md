@@ -611,6 +611,7 @@ commands use the same ORCH_DB and an existing mission M.
 orch mission trace --id M
 orch knowledge put --scope private --mission M --id routing --expect 0 --file note.txt
 orch knowledge search --scope private --query routing
+orch knowledge sessions --scope private --query routing
 orch knowledge share --scope private --id routing --expect 1 --approve "$digest"
 orch mission context --scope shared --id M --query routing --max-bytes 4096
 orch knowledge put --scope private --mission M --id routing --expect 1 --file corrected.txt
@@ -627,6 +628,22 @@ Backups and SQLite storage may retain deleted bytes.
 
 Search matches all terms across ID, source mission and text. It returns
 up to 100 newest matches and flags source mission revision changes.
+
+Use `knowledge sessions` with a nonempty query to find completed runs
+that selected matching notes directly. The 100 most recent run and note
+pairs include outcome, completion time, note version and digest. The query
+searches the same fields as note search. A matching note must remain
+visible in the original retrieval scope. Sharing a private note later
+does not publish runs that used it privately. Prompts, transcripts,
+note text and provider session identifiers are excluded.
+
+Each read checks the launch sources and any earlier managed turns.
+Editing or deleting a source invalidates dependent history and removes
+its samples from SQLite format learning. An external source mission
+advancing also invalidates the selection. The consuming mission can
+advance while its own note version remains unchanged. Charges, audit
+events and previously installed skills remain intact.
+
 Context prefers current-mission records within that window, omits stale
 and repeated text, and skips optional records that do not fit. The budget
 covers the compact JSON result before CLI framing. The entire goal must fit.
@@ -897,9 +914,11 @@ The graph is derived from the mission journal, task dependencies,
 launch manifests and verification receipts. Skill versions are represented
 by instruction digests. Content status is recomputed against the current
 workspace. Edges are traversed in either direction up to eight hops.
-The project label namespaces the export. It grants no permissions. Note
-search requires both scope and query and includes only current authorized
-records for this mission. Bodies, prompts and native session IDs are
+The project label namespaces the export. It grants no permissions.
+With both scope and query, mission references include current matching
+notes from this mission. Run `uses` edges identify the exact versions
+selected at launch, including authorized notes from another mission.
+These edges follow the session search rules and limit within this mission. Bodies, prompts and native session IDs are
 excluded. The compiler includes the graph as an untrusted input and handles
 notes separately through normal source and budget checks. Use
 `--context-knowledge-project` at launch. See the [vocabulary and validation
@@ -958,6 +977,10 @@ in the prompt. `passed` means the bound check passed while another gate
 remains open. `verified` requires that check and a READY receipt with a
 matching workspace. These observations cannot establish whether a model
 relied on specific instructions.
+
+A `source_revoked` finding retains the instruction digest for audit.
+It cannot authorize a proposal, even with a preview obtained before
+revocation. The controller checks visibility again on each approval.
 
 A failed check suggests review. Supply a candidate that changes SKILL.md
 and passes the [matched suite](#matched-skill-evaluation). Inspect the

@@ -41,7 +41,7 @@ Run `./scripts/check.sh` for the repository checks.
 | Run a supervised task | [Host setup](docs/CLI.md#build-and-inspect), [policies](policies/README.md) and [native file verification](docs/CLI.md#verify-native-working-files) |
 | Coordinate local work | [Bounded parallel assignments](docs/CLI.md#coordinated-local-assignments), [workflow checks](docs/CLI.md#local-workflow-checks) and [recurring workflows](docs/CLI.md#recurring-local-workflows) |
 | Manage skills | [Discover packages](docs/CLI.md#portable-skill-discovery), [review changes](docs/CLI.md#review-a-profile-change) and [compare versions](docs/CLI.md#matched-skill-evaluation) |
-| Reuse project knowledge | [Scoped notes](docs/CLI.md#scoped-mission-memory), [mission graphs](docs/CLI.md#mission-knowledge-graph) and [token budgets](docs/CLI.md#token-budgets-and-local-context) |
+| Reuse project knowledge | [Scoped notes and session search](docs/CLI.md#scoped-mission-memory), [mission graphs](docs/CLI.md#mission-knowledge-graph) and [token budgets](docs/CLI.md#token-budgets-and-local-context) |
 | Compare model inputs | [Markdown, JSON and TOON](docs/CLI.md#adaptive-context), [cost-aware selection](docs/CLI.md#cost-aware-selection) and [recorded trials](evals/README.md) |
 
 ## Native execution and limits
