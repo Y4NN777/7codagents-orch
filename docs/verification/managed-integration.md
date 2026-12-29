@@ -164,3 +164,88 @@ available. After the second tick and duplicate delivery the ledger
 contained 5 charged, 10 held and zero remaining. These are fixture
 amounts. Both container filesystems used persistent local bind mounts.
 This exercise covers process and container loss on one host.
+
+## Resumable workflow state · FR24
+
+The complete root command passed on `3173b02`, before the event journal.
+The new tests reproduced three missing capabilities in order. SQLite had
+no `dispatch_events` table, an observer's mTLS event request returned
+`delivery_refused` and the CLI returned a usage error.
+
+| Revision | Staged archive checks after implementation |
+| --- | --- |
+| `48f8649` | Build and SQLite race tests covering migration, rollback on refused claims, report replay and lease expiry. |
+| `2bdbea8` | Build, mTLS channel race test and rejection of invalid sequences and transitions. |
+| `f99ccda` | Build and CLI race tests for cursor bounds, terminal replay, omission of private input and one final JSON envelope. |
+
+A separate experiment used the static v15 candidate and a disposable
+database created by the actual `3173b02` binary. After the first tick
+of a pair, upgrading preserved 10 nUSD held out of 15. The completed
+occurrence had one verified baseline. Cancelling the second produced
+sequence 2 after its scheduled baseline. The old executable then refused
+v15. Back up the database before upgrading.
+
+The first loopback run failed. A traced retry exceeded socket readiness
+time during initial database migration under I/O pressure. A temporary
+memory-backed run also exposed an old output file being read before
+the background watcher truncated it. The smoke script now initializes
+the database before timing listener startup and clears the stream file
+before starting the watcher.
+
+For `a56ae06`, `TMPDIR=/dev/shm ORCH_VERIFY_ISOLATION=1 tests/delivery-smoke.sh`
+passed using the staged static binary, including live revocation and
+cancellation. The separate Docker `TestDistributedPeers` passed in
+158.592 s with disk-backed state. After replacement of both peers, the
+observer requested events after sequence 1 and received exactly
+`leased`, `reported`, `verified` through cursor 4.
+
+A separate local CLI run sent SIGINT to a follower after it printed
+`scheduled`. The observer exited with code 3 and kind `interrupted`.
+The occurrence remained scheduled with zero held. A subsequent tick
+completed while disconnected. Resuming after sequence 1 returned
+`reserved` and `verified` through cursor 3. No private input appeared
+in the stream or envelope. The scope is workflow lifecycle observation.
+Interactive redirection and streaming raw worker output remain open.
+
+An additional root run with `TMPDIR=/dev/shm` failed five native CLI
+test groups. The implementation requires checkpoint directories and
+restart keys under the worker-hidden `/tmp` mount. A memory-backed
+delivery fixture cannot replace verification in that layout.
+
+On disk, the native groups passed on `a56ae06`. The root run exposed
+`TestRunExitWinsOverSimultaneousCancellation` returning `cancelled`
+with exit code zero after the worker had already been reaped.
+At `49edc18` the supervisor checks the original process handle and
+allows a bounded wait for the exit result. The complete execution
+package passed on the staged archive. The simultaneous cancellation
+test and a delayed publication test with exit code 7 also passed
+`go test -race -count=100 ./internal/execution -run 'TestObservedExitBeforeWaitPublication|TestRunExitWinsOverSimultaneousCancellation'`.
+
+## Graph identity · FR32
+
+`TestKnowledgeIdentity` first produced two disconnected knowledge nodes
+for the same version. At `99f9b03`, one digest-qualified node retains
+both the reference and selection edges, with untrusted status. The staged
+archive passed build and race checks for the graph, scoped retrieval,
+skill feedback and revocation. A short ID resolving to two digests is
+refused. This test uses a projection fixture.
+
+## Offline bridge recheck on schema v15
+
+The pairing procedure above ran on orchestrator `49edc18` with bridge
+`10d6acd` on the same pinned network-disabled instance. Both the direct
+adapter (12,125 bytes) and MCP path (12,015 bytes) verified their JPEG
+receipts. Native cancellation, stdio and simulated mixed mode passed.
+The pair run skips host registration, which has its own root option.
+There was no model-backed delegation.
+
+## Final checks for the workflow event increment
+
+The six-option root command passed on disk at `49edc18`, tree
+`ec569a669f17a8145e9f0604a6021ced9964046f`. This includes the
+execution regression, graph identity, host registration, isolated
+delivery and the Docker pair. The later terminal rendering regression
+initially printed a Go map. On `a35cd02`, all CLI tests passed in
+131.946 s from the staged archive using the same clean environment
+with `ORCH_VERIFY_BROWSER=1 ORCH_VERIFY_ISOLATION=1 go test -race -count=1 ./internal/cli`.
+The subsequent documentation changes do not alter the executable.

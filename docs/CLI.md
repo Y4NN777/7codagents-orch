@@ -922,8 +922,9 @@ Raw prompts carry no format evidence.
 
 ### Native billing reconciliation
 
-Back up the project database before opening it with schema v14. The
-migration adds final charges keyed by native operation. Older executables
+Back up the project database before opening it with schema v15.
+Schema v14 added final charges keyed by native operation and v15 adds
+[workflow events](#workflow-events). Older executables
 reject the upgraded database. Inspect one mission with
 
 ```bash
@@ -1449,7 +1450,7 @@ It does not qualify operation across separate physical hosts.
 
 Use the same TLS prerequisites and grant format as [result delivery](#result-delivery).
 Set `mode` on both sides according to the approved authority. Use
-`observe` to read status and `supervise` to read status and request
+`observe` to read status and events. Use `supervise` to also request
 cancellation. Both modes disable result writes. Missing mode or
 `deliver` permits only the original delivery protocol.
 
@@ -1472,6 +1473,40 @@ can become `cancelled`. For active work, `stop_requested` records intent
 and prevents late publication. Query status after an uncertain response.
 Repeating cancellation returns the existing stop state. The endpoint
 cannot launch commands, read raw inputs or transfer worker leases.
+
+### Workflow events
+
+Read one single-use workflow session locally or over the same mTLS
+control channel. Use the cursor only with the same controller, database,
+contract and session. Back up the database before upgrading. Older
+executables cannot read v15.
+
+```bash
+orch --db scheduler.db workflow events --session daily.1 --follow
+orch --json --db scheduler.db workflow events --session daily.1
+orch --json workflow events --remote operator.json --session daily.1 --after 1 --follow 2>progress.jsonl
+```
+
+The first read returns all committed state changes in sequence order.
+`--after N` omits entries through N. Zero starts at creation. A cursor
+ahead of the session fails. Pre-v15 rows begin with one `baseline: true`
+snapshot. Its timestamp belongs to the last stored update. No earlier
+transitions can be reconstructed from it.
+
+In a terminal, `--follow` prints one line per transition on stderr and
+the final session state and cursor on stdout. With `--json --follow`,
+each transition appears on stderr as one JSON line.
+Keep stdout for the final command envelope with the requested events,
+current state and cursor. The CLI checks once per second. The journal
+preserves intermediate states committed between reads. Use Ctrl+C to
+stop watching without cancelling the task. Lost access or transport
+failure ends the watch. Resume with the last consumed sequence.
+
+A worker report awaits review. The watch ends on verification, negative
+review, cancellation, stop request or an expired active lease. Expiry
+appears as `unknown` in the final state while the last committed event
+remains `leased`. Consult status for lease renewals and budget changes.
+The stream excludes tool output, inputs, billing references and reports.
 
 ## Distributed workflow leases
 

@@ -64,6 +64,7 @@ combines disjoint worker commits on a dedicated reference with rollback.
 [Batch preparation](docs/CLI.md#integrating-approved-batch-results) builds
 sibling commits from approved task outputs and checks their digests.
 A [remote worker](docs/CLI.md#distributed-workflow-leases) can claim budgeted work over mutual TLS and submit a report for local review.
+[Workflow events](docs/CLI.md#workflow-events) let an operator follow a local or remote session and resume after disconnection.
 A [delivery channel](docs/CLI.md#result-delivery) can send workflow summaries to another controller over mutual TLS.
 The [optional process provider](docs/CLI.md#optional-process-provider)
 supports [scoped MCP tools](docs/CLI.md#scoped-mcp-tools) through a deterministic fixture.

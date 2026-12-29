@@ -29,3 +29,14 @@ by the operator is a label, never an access grant. It does not import
 external MISHKAN records, infer cross-project links or run a graph server.
 
 Not here: the SQLite schema (ADR-001) or retrieval code.
+
+### Knowledge version identity
+
+The mission's `references` edge and a run's `uses` edge point to the
+same node for an identical scope, note ID, revision and digest. Its ID
+has the form `Knowledge:scope:id:revision@digest`. Selection is recorded
+on the edge. The node stays `untrusted` even when selected. For
+`mission graph --from`, an older ID without the digest resolves only
+when the visible version is unique. Use a full ID when comparing
+versions. Current permissions and source freshness are checked before
+building the projection.
