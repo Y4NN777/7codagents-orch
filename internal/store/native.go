@@ -21,6 +21,7 @@ type NativeResult struct {
 	Cost     *int64
 }
 type NativeTurn struct {
+	Bill *NativeBill
 	NativeReservation
 	NativeResult
 	RunID, Host, Workspace, Outcome string

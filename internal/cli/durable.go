@@ -213,6 +213,7 @@ func nativeCost(provider, model string, p map[string]any) *int64 {
 
 func missionBudget(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission budget")
+	details := fs.Bool("details", false, "show per-turn budget entries and billing bindings")
 	id := fs.String("id", "", "mission identifier")
 	if e := parseFlags(fs, args); e != nil {
 		return nil, e
@@ -229,17 +230,10 @@ func missionBudget(open storeOpener, args []string) (any, error) {
 		if e != nil {
 			return nil, storeError(e)
 		}
-		var limit, held, reported, estimated int64
-		for _, r := range rows {
-			limit = r.Limit
-			if r.Cost == nil {
-				held += r.Reserve
-			} else if r.Host == "codex" {
-				estimated += *r.Cost
-			} else {
-				reported += *r.Cost
-			}
+		b, e := store.ProjectNativeBudget(*id, rows, *details)
+		if e != nil {
+			return nil, storeError(e)
 		}
-		return map[string]any{"mission_id": *id, "turns": len(rows), "limit_nusd": limit, "held_nusd": held, "reported_nusd": reported, "estimated_nusd": estimated, "remaining_nusd": limit - held - reported - estimated}, nil
+		return b, nil
 	})
 }
