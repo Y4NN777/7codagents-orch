@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 func bindPolicy(path string, constraints []string) ([]string, error) {
@@ -65,7 +66,14 @@ func prepareWorkspace(st store.Store, m mission.Mission, src, dest, resource, au
 		if err != nil {
 			return ws, input, storeError(err)
 		}
-		data, _ := json.Marshal(append([]string{src}, details...))
+		// JSON replaces malformed UTF-8. Never approve a lossy representation.
+		fields := append([]string{src, dest, m.ID}, details...)
+		for _, field := range fields {
+			if !utf8.ValidString(field) {
+				return ws, input, storeError(policy.ErrDenied)
+			}
+		}
+		data, _ := json.Marshal(fields)
 		digest, err := workspace.ArtifactDigest(src)
 		if err != nil {
 			return ws, input, workspaceError(err)
