@@ -50,3 +50,30 @@ func TestEconomy(t *testing.T) {
 		t.Fatal("duplicate evidence")
 	}
 }
+
+func TestLearnOnce(t *testing.T) {
+	p := t.TempDir() + "/costs"
+	v := Observation{ID: "a", Model: "gpt-5.6-luna", Workload: "release", Basis: "estimated", Format: "toon", Mode: "focused", USD: .1, Verified: true}
+	for _, id := range []string{"a", "a", "b"} {
+		v.ID = id
+		if e := Record(p, v); e != nil {
+			t.Fatal(e)
+		}
+	}
+	v.Verified = false
+	if Record(p, v) == nil {
+		t.Fatal("conflicting receipt")
+	}
+	h, e := ReadHistory(p, "release", "estimated")
+	if e != nil || len(h.Rows) != 2 || h.estimate(v.Model, v.Format, v.Mode) == nil {
+		t.Fatal(h, e)
+	}
+	v.ID = "failed"
+	if e = Record(p, v); e != nil {
+		t.Fatal(e)
+	}
+	h, e = ReadHistory(p, "release", "estimated")
+	if e != nil || h.estimate(v.Model, v.Format, v.Mode) != nil {
+		t.Fatal("failure ignored")
+	}
+}

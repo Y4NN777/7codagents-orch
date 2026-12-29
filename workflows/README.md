@@ -1,11 +1,12 @@
 # Workflows
 
-Versioned workflow definitions: tasks, dependencies, gates and transitions.
-Primitives stay small (sequence, fan-out/fan-in, gate, bounded loop, checkpoint)
-until concrete cases justify more (System Design §9). ADR-004 is open: the
-schema is chosen by implementing the first real case, not in advance.
+The CLI accepts a [version 1 workflow](../docs/CLI.md#local-workflow-checks)
+with an input and ordered typed steps. The [Go implementation](../internal/workflow/workflow.go)
+checks permissions before execution. The [optional process provider](../docs/CLI.md#optional-process-provider)
+adds two deterministic operations. A [one-time schedule](../docs/CLI.md#one-time-scheduling-and-supervision)
+requires a foreground waiter.
 
-**Status:** reserved. No workflow schema and no definition exists yet. The
-increment B mission is the first case that will decide the format.
-
-Not here: task execution (`internal/execution`, later) or agent assignments.
+The [batch controller](../internal/coordination) handles bounded parallel
+assignments separately. This directory contains no reusable workflow
+definitions. ADR-004 in the [decision record](../docs/socle.md#decisions)
+remains open for general branching, loops, approval gates and checkpoints.

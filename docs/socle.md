@@ -192,3 +192,14 @@ controller to resume confirmed turns under the same native identity.
 selection](CLI.md#cost-aware-selection) are opt-in. Unconfirmed effects,
 host profile loss and exact provider-side accounting require separate
 reconciliation.
+
+### Controller integration status
+
+The [implementation review](implementation.md) distinguishes the shipped
+CLI from the Go controller and native experiments. Private restart records
+now require a separate key. A verified stage can be consumed once by a
+new controller. An interrupted attempt needs a trusted matching supervisor
+receipt and a fresh artifact digest. Controller recovery and cost recording
+are separate from the managed SQLite transaction. See the [operator
+contract](CLI.md#durable-controller-restart) before starting a new session.
+Historical verification records retain the behavior of their tested versions.
