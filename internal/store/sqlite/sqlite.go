@@ -20,7 +20,7 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
-const schemaVersion = 5
+const schemaVersion = 6
 
 // DB is an opened state database.
 type DB struct {
@@ -213,6 +213,12 @@ var migrations = []migration{
  updated TEXT NOT NULL,
  shared INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(scope,owner,id)
+ )`,
+	}},
+	{version: 6, stmts: []string{
+		`CREATE TABLE dispatches (
+ session TEXT PRIMARY KEY, contract TEXT NOT NULL,
+ state TEXT NOT NULL, updated TEXT NOT NULL
  )`,
 	}},
 }
