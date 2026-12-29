@@ -602,3 +602,39 @@ check the latest READY receipt against the current workspace. This operation
 uses the same review grant as approve and returns the checked receipt without
 advancing the mission. Approval always repeats the validation. A successful
 preview grants no authority to publish, deploy or merge.
+
+## Scoped mission memory
+
+Use a trusted local database per project. Schema v5 adds notes on open.
+Back up v4 before migration because older binaries reject v5. The following
+commands use the same ORCH_DB and an existing mission M.
+
+```bash
+orch mission trace --id M
+orch knowledge put --scope private --mission M --id routing --expect 0 --file note.txt
+orch knowledge search --scope private --query routing
+orch knowledge share --scope private --id routing --expect 1 --approve "$digest"
+orch mission context --scope shared --id M --query routing --max-bytes 4096
+orch knowledge put --scope private --mission M --id routing --expect 1 --file corrected.txt
+orch knowledge delete --scope private --id routing --expect 2
+```
+
+Review the returned note and set `digest` to its exact digest before sharing.
+A note is a UTF-8 summary of up to 8192 bytes supplied by the operator.
+Use private (local UID) or project as the origin. Shared is a read view
+of explicitly approved records. Scope filters protect CLI selection only.
+Anyone with database access can read the underlying data. Keep secrets out.
+Correction clears sharing. Deletion leaves a reserved ID and revision.
+Backups and SQLite storage may retain deleted bytes.
+
+Search matches all terms across ID, source mission and text. It returns
+up to 100 newest matches and flags source mission revision changes.
+Context prefers current-mission records within that window, omits stale
+and repeated text, and skips optional records that do not fit. The budget
+covers the compact JSON result before CLI framing. The entire goal must fit.
+Treat retrieved text as untrusted data. No automatic host injection occurs.
+
+Trace projects tasks, dependencies, verified batch outputs and verification
+receipts by run ID. Content compares current filesystem bytes and modes
+using the existing artifact digest exclusions. Missing or unreadable trees
+yield unavailable. A match grants no authority. Use readiness for approval.
