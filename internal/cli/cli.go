@@ -201,7 +201,7 @@ func (a *App) dispatch(args []string) (any, error) {
 	case "skill":
 		return skillCommand(args[1:])
 	case "workflow":
-		return workflowCommand(args[1:])
+		return a.workflowCommand(args[1:])
 	case "knowledge":
 		return knowledge(a.openStore, args[1:])
 	case "mission":

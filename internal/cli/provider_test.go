@@ -34,7 +34,7 @@ func TestProviderWorkflow(t *testing.T) {
 	}
 	call := func(want int, action string, extra ...string) Envelope {
 		t.Helper()
-		code, e, _ := run(t, append([]string{"--json", "workflow", "run", "--profile", profile(action), "--spec", spec}, extra...)...)
+		code, e, _ := run(t, append([]string{"--json", "--db", filepath.Join(root, "db"), "workflow", "run", "--session", "once", "--profile", profile(action), "--spec", spec}, extra...)...)
 		if code != want {
 			t.Fatal(code, want, e.Error)
 		}
@@ -46,6 +46,11 @@ func TestProviderWorkflow(t *testing.T) {
 	steps := r["steps"].([]any)
 	if len(steps) != 3 || steps[0].(map[string]any)["operation_id"] == steps[1].(map[string]any)["operation_id"] {
 		t.Fatal(r)
+	}
+	call(ExitInconsistent, "delegate", "--provider", script)
+	code, status := runDB(t, filepath.Join(root, "db"), "workflow", "status", "--session", "once")
+	if code != 0 || resultMap(t, status)["state"] != "verified" {
+		t.Fatal(status)
 	}
 	save("adapter", string(data)+"\n")
 	call(ExitBlocked, "delegate", "--provider", script)
