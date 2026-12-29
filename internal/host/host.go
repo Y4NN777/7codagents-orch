@@ -79,6 +79,9 @@ type Capabilities struct {
 // vector and is never interpolated into a shell string. Native agent hosts use
 // Prompt instead of Argv; a spec carrying both is invalid.
 type LaunchSpec struct {
+	// RegisterProcess is a synchronous controller callback for gated native
+	// adapters. It must persist the identity without reentering the adapter.
+	RegisterProcess func(int, string) error `json:"-"`
 	// Model requests an explicit native model. MaxCostNUSD is an optional
 	// provider-side ceiling. Unsupported native adapters must reject it.
 	Model        string
@@ -103,6 +106,9 @@ type LaunchSpec struct {
 // sessions fail. RunID and Attempt are controller-assigned durable identity,
 // as in LaunchSpec.
 type ResumeSpec struct {
+	// RegisterProcess is a synchronous controller callback for gated native
+	// adapters. It must persist the identity without reentering the adapter.
+	RegisterProcess func(int, string) error `json:"-"`
 	// Model requests an explicit native model. MaxCostNUSD is an optional
 	// provider-side ceiling. Unsupported native adapters must reject it.
 	Model           string

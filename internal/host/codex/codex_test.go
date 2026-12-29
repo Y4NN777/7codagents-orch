@@ -1319,3 +1319,41 @@ func TestManagedArgs(t *testing.T) {
 		t.Fatal("invalid model")
 	}
 }
+
+func TestRegistrationGate(t *testing.T) {
+	h := stubHost(t, "success")
+	denied := errors.New("registration denied")
+	calls := 0
+	record := func(pid int, id string) error {
+		if pid <= 0 || id == "" {
+			t.Fatal("empty process identity")
+		}
+		calls++
+		return denied
+	}
+	launch := stubSpec(t)
+	launch.RegisterProcess = record
+	if _, _, err := h.Start(launch); !errors.Is(err, denied) {
+		t.Fatal(err)
+	}
+	resume := stubResumeSpec(t)
+	resume.RunID = "retry"
+	resume.Attempt = 2
+	resume.RegisterProcess = record
+	if _, _, err := h.Resume(resume); !errors.Is(err, denied) {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatal(calls)
+	}
+	var pid int
+	launch.RegisterProcess = func(n int, id string) error { pid = n; return nil }
+	handle, stream, err := h.Start(launch)
+	if err != nil || handle.PID != pid {
+		t.Fatal(handle, err)
+	}
+	events := hosttest.Collect(t, stream)
+	if events[len(events)-1].Payload["outcome"] != host.OutcomeExited {
+		t.Fatal(events)
+	}
+}

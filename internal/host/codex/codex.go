@@ -594,6 +594,7 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 	}
 	argv = append(argv, "-")
 	return h.startRun(runRequest{
+		register:     spec.RegisterProcess,
 		missionID:    spec.MissionID,
 		assignmentID: spec.AssignmentID,
 		workspace:    workspace,
@@ -645,6 +646,7 @@ func (h *Host) Resume(spec host.ResumeSpec) (host.RunHandle, <-chan host.Event, 
 		argv = append([]string{"exec", "--sandbox", "workspace-write"}, argv[1:]...)
 	}
 	return h.startRun(runRequest{
+		register:         spec.RegisterProcess,
 		missionID:        spec.MissionID,
 		assignmentID:     spec.AssignmentID,
 		workspace:        workspace,
@@ -658,6 +660,7 @@ func (h *Host) Resume(spec host.ResumeSpec) (host.RunHandle, <-chan host.Event, 
 }
 
 type runRequest struct {
+	register         func(int, string) error
 	missionID        string
 	assignmentID     string
 	workspace        string
@@ -790,7 +793,13 @@ func (h *Host) startRun(req runRequest) (host.RunHandle, <-chan host.Event, erro
 			break
 		}
 	}
-	if err := cmd.Start(); err != nil {
+	var identity string
+	if req.register != nil {
+		identity, err = isolation.StartRegistered(cmd, processIdentity, req.register)
+	} else {
+		err = cmd.Start()
+	}
+	if err != nil {
 		h.mu.Unlock()
 		closePipes(stdinR, stdinW, stdoutR, stdoutW, stderrR, stderrW)
 		return host.RunHandle{}, nil, fmt.Errorf("codex: start: %w", err)
@@ -798,7 +807,9 @@ func (h *Host) startRun(req runRequest) (host.RunHandle, <-chan host.Event, erro
 	_ = stdinR.Close()
 	stdoutW.Close()
 	stderrW.Close()
-	identity, err := processIdentity(cmd.Process.Pid)
+	if req.register == nil {
+		identity, err = processIdentity(cmd.Process.Pid)
+	}
 	if err != nil {
 		h.mu.Unlock()
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
