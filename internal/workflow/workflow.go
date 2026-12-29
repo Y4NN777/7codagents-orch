@@ -13,6 +13,7 @@ import (
 
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
 	"github.com/Y4NN777/7codagents-orch/internal/policy"
+	"github.com/Y4NN777/7codagents-orch/internal/provider"
 )
 
 const limit = 1 << 20
@@ -32,10 +33,13 @@ type Step struct {
 	With  string `json:"with,omitempty"`
 }
 type Result struct {
-	Tool     string `json:"tool"`
-	Decision string `json:"decision"`
-	Input    string `json:"input_digest"`
-	Output   string `json:"output_digest,omitempty"`
+	Provider  string `json:"provider_digest,omitempty"`
+	Operation string `json:"operation_id,omitempty"`
+	Action    string `json:"action"`
+	Tool      string `json:"tool"`
+	Decision  string `json:"decision"`
+	Input     string `json:"input_digest"`
+	Output    string `json:"output_digest,omitempty"`
 }
 type Report struct {
 	Digest string   `json:"workflow_digest"`
@@ -47,7 +51,7 @@ func digest(s string) string { return fmt.Sprintf("sha256:%x", sha256.Sum256([]b
 
 func (s Step) valid() bool {
 	switch s.Tool {
-	case "browser-dom":
+	case provider.Upper, provider.Digest, "browser-dom":
 		return s.Match == "" && s.With == ""
 	case "contains", "excludes":
 		return s.Match != "" && s.With == ""
@@ -82,6 +86,10 @@ func (s Step) apply(ctx context.Context, dir, input string) (string, error) {
 // Run checks all permissions before invoking any tool. Only the previous
 // output crosses step boundaries. Reports carry hashes instead of raw text.
 func Run(parent context.Context, p policy.Profile, w Spec) (Report, error) {
+	return RunWithProvider(parent, p, w, nil)
+}
+
+func RunWithProvider(parent context.Context, p policy.Profile, w Spec, adapter *provider.Adapter) (Report, error) {
 	var r Report
 	raw, err := json.Marshal(w)
 	if err != nil || len(raw) > limit || !mission.ValidID(w.ID) || w.Version != 1 || len(w.Steps) == 0 || len(w.Steps) > 32 {
@@ -96,24 +104,43 @@ func Run(parent context.Context, p policy.Profile, w Spec) (Report, error) {
 	timeout := time.Duration(p.TimeoutSeconds) * time.Second
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	decisions := make([]string, len(w.Steps))
+	decisions := make([]Result, len(w.Steps))
 	for i, s := range w.Steps {
 		if !s.valid() {
 			return r, ErrInvalid
 		}
-		d := p.Decide(policy.Request{Actor: policy.Controller, Action: policy.Invoke, Resource: s.Tool, Mission: w.ID, Revision: 1, Attempt: 1, Timeout: timeout, Workspace: dir, Input: r.Digest, Subject: fmt.Sprintf("step-%d", i+1), Isolated: true})
+		item := Result{Tool: s.Tool, Action: policy.Invoke}
+		resource := s.Tool
+		if s.Tool == provider.Upper || s.Tool == provider.Digest {
+			if adapter == nil {
+				return r, provider.ErrUnavailable
+			}
+			if s.Tool == provider.Upper {
+				item.Action = policy.Delegate
+			}
+			item.Provider = adapter.Fingerprint()
+			resource += "@" + item.Provider
+			item.Operation = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", dir, r.Digest, i))))
+		}
+		d := p.Decide(policy.Request{Actor: policy.Controller, Action: item.Action, Resource: resource, Mission: w.ID, Revision: 1, Attempt: 1, Timeout: timeout, Workspace: dir, Input: r.Digest, Subject: fmt.Sprintf("step-%d", i+1), Isolated: true})
 		if d.Effect != policy.Allow {
 			return r, policy.ErrDenied
 		}
-		decisions[i] = d.Digest
+		item.Decision = d.Digest
+		decisions[i] = item
 	}
 	value := w.Input
 	for i, s := range w.Steps {
 		if err := ctx.Err(); err != nil {
 			return r, err
 		}
-		item := Result{Tool: s.Tool, Input: digest(value), Decision: decisions[i]}
-		value, err = s.apply(ctx, dir, value)
+		item := decisions[i]
+		item.Input = digest(value)
+		if item.Operation != "" {
+			value, err = adapter.Call(ctx, dir, item.Operation, s.Tool, value)
+		} else {
+			value, err = s.apply(ctx, dir, value)
+		}
 		if err == nil {
 			err = ctx.Err()
 		}
