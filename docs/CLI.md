@@ -1350,9 +1350,9 @@ a real stdio restart and an isolated relay. Live coding-agent registration still
 ## Agent Zero browser capture
 
 This optional provider uses the local Go SDK in a sibling checkout named
-`7orchbridge` at `bccbd0a`. The default build stays independent of that
+`7orchbridge` at `c639429`. The default build stays independent of that
 checkout. The native fixture needs a dedicated offline instance with plugin
-0.3.0, the tokenizer cache, Docker CLI, Chromium and Bubblewrap. See
+0.4.0, the tokenizer cache, Docker CLI, Chromium and Bubblewrap. See
 the bridge's `docs/verification/browser.md`. Use an idle fixture only.
 These tests create a blank context and a local screenshot. They withdraw
 the grant on exit and preserve the native evidence.
@@ -1399,3 +1399,13 @@ the label marker and digest and creates `WORKSPACE_ROOT/OPERATION/capture.jpg`.
 The directory must be new. Only the artifact digest is returned as the
 MCP output value. The dispatch receipt verifies this operation only.
 Mission completion still requires evidence for the remaining criteria.
+
+The optional test suite uses a second isolated MCP session to interrupt
+an admitted request. Native cancellation is cooperative. Distinguish the
+worker losing its connection, the bridge logging `cancel_requested` and
+the plugin acknowledging `cancelled` after cleanup. The trusted operator
+can inspect the original session and operation with the bridge SDK
+`Status` and `Events` methods. A missing acknowledgement after a crash
+leaves the operation unresolved. Never launch a replacement capture to
+check whether the first one ran. The orchestrator retains its budget
+reservation because cancellation alone cannot establish the actual cost.

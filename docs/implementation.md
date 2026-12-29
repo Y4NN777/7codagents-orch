@@ -64,7 +64,15 @@ with a 12,200-byte artifact, changed input denial and replay denial.
 The client was a test process using an assignment labelled claude-code.
 Neither Claude Code nor Codex was launched. The runtime could not
 reach external services and logged blocked embedding resource downloads.
-Model-backed delegation, arbitrary external navigation, cancellation,
+The paired bridge at `c639429` with plugin 0.4.0 also records cooperative
+stops. The paired MCP tests verified a 12,186-byte capture in 36.62 seconds
+and a separate cancellation scenario in 23.89 seconds including setup.
+An isolated MCP client cancelled a dispatched browser call.
+A second, trusted client read the matching native acknowledgement.
+No JPEG was published and the orchestration reservation remained held.
+The bridge separately tested process loss after intent and refused to
+redispatch the original operation. This does not establish termination
+after a hard crash. Model-backed delegation, arbitrary external navigation,
 registration with live hosts and a combined A+B mission remain open.
 
 ## Where the design holds
@@ -141,12 +149,12 @@ registration with live hosts and a combined A+B mission remain open.
 | FR31 | [Bootstrap](../scripts/bootstrap.sh), doctor and skill transfer | System upgrade, uninstall and environment migration. |
 | FR32 | [Mission graph](CLI.md#mission-knowledge-graph) and [Go import graph](../internal/contextpack/graph.go) | Cross-language symbol resolution and incremental indexing. |
 | FR33 | [Local delegation](CLI.md#optional-process-provider) | Authenticated auxiliary agent with recoverable assignment binding. |
-| FR34 | [Direct digest](../providers/reference.sh) without a model | Additional typed actions with independent checks. |
+| FR34 | [Direct digest](../providers/reference.sh) and [offline browser capture](../providers/agentzero/capture.go) | Additional typed actions with independent checks. |
 | FR35 | [Provider v1 header](../internal/provider/provider.go) and optional configuration | Remote version and capability negotiation. |
 | FR36 | Disposable isolated local calls | Project-specific remote environments and credential separation. |
 | FR37 | [Dispatch state](../internal/store/sqlite/dispatch.go), timeouts and local interruption | Cross-host leases, financial reservations and remote stop evidence. |
 | FR38 | Bounded provider output and decision IDs | Validate remote inputs and artifact provenance against exact revisions. |
-| FR39 | No governed native MCP bridge established | Demonstrate the same grants in embedded and managed modes. |
+| FR39 | [Isolated MCP relay](CLI.md#agent-zero-browser-capture) with a grant-bound browser operation | Demonstrate the same grants in embedded and managed modes. |
 | FR40 | Local provider opt-in and status | Provider upgrade, diagnostics and resource accounting. |
 | FR41 | [Mixed fixture](verification/P0.6-mixed.md) and direct operations | Combined authenticated delegation and direct calls with shared leases. |
 | FR42 | Local DOM and digest checks | Provider-backed desktop, terminal, browser and document conformance. |
