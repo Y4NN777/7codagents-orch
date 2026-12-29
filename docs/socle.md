@@ -175,3 +175,10 @@ The [native P1–P7 experiment](verification/P1-P7-native.md) connected
 these local increments across four Claude Code to Codex handoffs. The
 restricted TOON renderer remains experimental. A smaller table did not
 produce a consistent cost advantage across providers.
+
+[Adaptive compilation](CLI.md#adaptive-context) now covers the mission
+goal and scoped knowledge notes. The compiler keeps canonical JSON and
+can send reviewed Markdown, JSON or fixed-schema TOON to native hosts.
+[Long trials](verification/adaptive-context.md) measure fidelity, context
+size and full-turn usage. Automatic code graph, profile and skill retrieval
+and model-specific token budgets remain outside this implementation.
