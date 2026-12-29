@@ -198,6 +198,8 @@ func (a *App) dispatch(args []string) (any, error) {
 		return a.doctor()
 	case "host":
 		return a.host(args[1:])
+	case "skill":
+		return skillCommand(args[1:])
 	case "mission":
 		return a.missionCmd(args[1:])
 	default:
