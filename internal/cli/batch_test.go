@@ -115,15 +115,9 @@ func batchIntegration(t *testing.T, db, receipt, digest string) func() {
 	git("commit", "-qm", "base")
 	base := git("rev-parse", "HEAD")
 	changes := []map[string]any{}
-	for i, data := range []string{"A", "B", "AB"} {
-		path := string("abc"[i])
-		git("switch", "-qc", "task-"+path, base)
-		write(path, data)
-		git("add", path)
-		git("commit", "-qm", path)
-		changes = append(changes, map[string]any{"task": strings.ToUpper(path), "paths": []string{path}, "commit": git("rev-parse", "HEAD")})
+	for _, path := range []string{"a", "b", "c"} {
+		changes = append(changes, map[string]any{"task": strings.ToUpper(path), "paths": []string{path}})
 	}
-	git("switch", "-q", "main")
 	batch := map[string]string{"mission": "M-001", "receipt": receipt, "artifact": digest}
 	plan := map[string]any{"version": 2, "repo": repo, "id": "batch", "base": base, "check": "test.sh", "changes": changes, "batch": batch}
 	run := func(want int, action string, args ...string) map[string]any {
@@ -142,13 +136,20 @@ func batchIntegration(t *testing.T, db, receipt, digest string) func() {
 		}
 		return resultMap(t, env)
 	}
+	plan = run(0, "prepare")["plan"].(map[string]any)
+	if git("rev-parse", "HEAD") != base || git("status", "--porcelain") != "?? plan" || git("for-each-ref", "refs/orch") != "" {
+		t.Fatal("prepare changed checkout")
+	}
+	binding := plan["batch"].(map[string]any)
+	entries := plan["Changes"].([]any)
+	left, right := entries[0].(map[string]any), entries[1].(map[string]any)
 	token := run(0, "preview")["Token"].(string)
-	batch["receipt"] = "M-001-000001"
+	binding["receipt"] = "M-001-000001"
 	run(ExitBlocked, "preview")
-	batch["receipt"] = receipt
-	changes[0]["task"], changes[1]["task"] = "B", "A"
+	binding["receipt"] = receipt
+	left["Task"], right["Task"] = "B", "A"
 	run(ExitBlocked, "preview")
-	changes[0]["task"], changes[1]["task"] = "A", "B"
+	left["Task"], right["Task"] = "A", "B"
 	merged := run(0, "apply", "--approve", token)["Commit"].(string)
 	run(0, "verify", "--expect", merged)
 	return func() {

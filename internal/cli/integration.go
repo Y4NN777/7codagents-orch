@@ -16,14 +16,14 @@ import (
 
 func integrationCommand(open storeOpener, args []string) (any, error) {
 	if len(args) == 0 {
-		return nil, usagef("integration requires status, preview, apply, verify or rollback")
+		return nil, usagef("integration requires prepare, status, preview, apply, verify or rollback")
 	}
 	action := args[0]
 	fs := newFlagSet("integration " + action)
 	path := fs.String("plan", "", "version 1 or 2 integration plan")
 	var token, current string
 	switch action {
-	case "preview", "status":
+	case "preview", "status", "prepare":
 	case "apply":
 		fs.StringVar(&token, "approve", "", "reviewed plan digest")
 	case "verify", "rollback":
@@ -47,7 +47,7 @@ func integrationCommand(open storeOpener, args []string) (any, error) {
 		return nil, usagef("invalid plan size")
 	}
 	var p struct {
-		Version int
+		Version int `json:"version"`
 		integration.Plan
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -57,7 +57,16 @@ func integrationCommand(open storeOpener, args []string) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	check := func() error { return batchEvidence(ctx, open, p.Plan) }
+	if action == "prepare" {
+		if p.Batch == nil {
+			return nil, usagef("prepare requires a version 2 batch plan")
+		}
+		if err := batchEvidence(ctx, open, &p.Plan, true); err != nil {
+			return nil, &codedError{code: ExitBlocked, kind: "integration", err: err}
+		}
+		return map[string]any{"plan": p}, nil
+	}
+	check := func() error { return batchEvidence(ctx, open, &p.Plan, false) }
 	if p.Batch != nil && action != "rollback" && action != "status" {
 		if err := check(); err != nil {
 			return nil, &codedError{code: ExitBlocked, kind: "integration", err: err}
@@ -93,7 +102,7 @@ func integrationCommand(open storeOpener, args []string) (any, error) {
 
 // The terminal approval identifies an immutable controller receipt. Bind
 // all assignment digests from that same run, never from a previous retry.
-func batchEvidence(ctx context.Context, open storeOpener, p integration.Plan) error {
+func batchEvidence(ctx context.Context, open storeOpener, p *integration.Plan, prepare bool) error {
 	b := p.Batch
 	if !mission.ValidID(b.Mission) || b.Receipt == "" || b.Artifact == "" {
 		return integration.ErrConflict
@@ -117,6 +126,7 @@ func batchEvidence(ctx context.Context, open storeOpener, p integration.Plan) er
 			return nil, integration.ErrConflict
 		}
 		outputs := map[string]string{}
+		names := map[string]string{}
 		for _, a := range trace["assignments"].([]map[string]any) {
 			if a["run_id"] != run {
 				continue
@@ -128,11 +138,23 @@ func batchEvidence(ctx context.Context, open storeOpener, p integration.Plan) er
 				return nil, integration.ErrConflict
 			}
 			outputs[task] = digest
+			names[task], _ = a["output"].(string)
 		}
 		if len(outputs) != len(trace["tasks"].([]mission.Task)) {
 			return nil, integration.ErrConflict
 		}
-		return nil, integration.MatchOutputs(ctx, p, outputs)
+		if prepare {
+			data, err := readBatchOutputs(ctx, st, b.Mission, run, names, outputs)
+			if err != nil {
+				return nil, err
+			}
+			candidate, err := integration.Prepare(ctx, *p, data)
+			if err != nil {
+				return nil, err
+			}
+			*p = candidate
+		}
+		return nil, integration.MatchOutputs(ctx, *p, outputs)
 	})
 	return err
 }
