@@ -65,7 +65,7 @@ func auditSessions(in io.Reader, out io.Writer) error {
 			if s.Provider != series.provider || s.Arm != series.mode || s.SessionHash != id || s.Turn != i+1 || s.Results != 1 || s.Milliseconds <= 0 || s.Long != nil || s.Chain != nil {
 				return errors.New("session discontinuity")
 			}
-			t, _, want, e := fixture.compile(i, series.model, cp, id, used, series.mode == "focused")
+			t, _, want, e := fixture.compile(i, series.model, cp, id, used, series.mode)
 			if e != nil {
 				return e
 			}
