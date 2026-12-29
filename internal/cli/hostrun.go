@@ -89,7 +89,7 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 			}
 			if durable.redirect != 0 {
 				input.Native.RedirectID = durable.redirect
-				input.Native.PromptDigest = redirectHash(prompt)
+				input.Native.PromptDigest = textDigest(prompt)
 			}
 			ws.Revision = input.Revision
 		}

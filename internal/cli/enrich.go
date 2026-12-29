@@ -6,6 +6,7 @@ import (
 )
 
 type enrichment struct {
+	reports                              bool
 	summary                              bool
 	history, workload, basis             string
 	profiles, skills, root, pkg, project string
@@ -13,6 +14,7 @@ type enrichment struct {
 }
 
 func (x *enrichment) flags(fs *flag.FlagSet, p string) {
+	fs.BoolVar(&x.reports, p+"skill-reports", false, "ask for a separate skill usage self-report")
 	fs.BoolVar(&x.summary, p+"session-summary", false, "summarize matching notes from earlier managed turns")
 	fs.StringVar(&x.history, p+"history", "", "audited observations JSONL")
 	fs.StringVar(&x.workload, p+"workload", "", "comparable workload name")
@@ -41,6 +43,9 @@ func (x enrichment) load(task string, expected []string) ([]contextpack.Input, m
 		}
 		inputs = append(inputs, p...)
 	}
+	if x.reports && x.skills == "" {
+		return nil, nil, contextpack.ErrRequired
+	}
 	if x.skills != "" {
 		s, discovery, e := contextpack.DiscoverSkills(x.skills, task, 3, expected)
 		reasons = discovery
@@ -48,6 +53,9 @@ func (x enrichment) load(task string, expected []string) ([]contextpack.Input, m
 			return nil, nil, e
 		}
 		inputs = append(inputs, s...)
+		if x.reports && len(s) > 0 {
+			inputs = append(inputs, usageInput(s))
+		}
 	}
 	if x.root != "" || x.pkg != "" {
 		g, e := contextpack.Graph(x.root, x.pkg)

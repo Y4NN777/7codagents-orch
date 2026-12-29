@@ -14,6 +14,8 @@ import (
 // A contract associates a selected instruction with an independently checked
 // behavior. Even a passing contract does not prove model-side causality.
 type skillFinding struct {
+	ReportedUse  string      `json:"reported_use,omitempty"`
+	ReportEvent  string      `json:"report_event,omitempty"`
 	Discovery    string      `json:"discovery,omitempty"`
 	Draft        *skillDraft `json:"draft,omitempty"`
 	Run          string      `json:"run_id"`
@@ -77,6 +79,12 @@ func missionFeedback(open storeOpener, args []string) (any, error) {
 		if err != nil {
 			return nil, storeError(err)
 		}
+		observations := map[string][]mission.Event{}
+		for _, ev := range events {
+			if ev.Type == "run.output" {
+				observations[ev.RunID] = append(observations[ev.RunID], ev)
+			}
+		}
 		findings := []skillFinding{}
 		for _, ev := range events {
 			if ev.Sequence > trace["sequence"].(int64) {
@@ -92,6 +100,7 @@ func missionFeedback(open storeOpener, args []string) (any, error) {
 					return nil, storeError(store.ErrVerification)
 				}
 			}
+			reports := reportedSkills(ev, manifest.Inputs, observations[ev.RunID])
 			ids := map[string]bool{}
 			for k := range contracts {
 				ids[k] = true
@@ -116,6 +125,10 @@ func missionFeedback(open storeOpener, args []string) (any, error) {
 					if err := f.assess(r); err != nil {
 						return nil, storeError(err)
 					}
+				}
+				if current[f.Run] {
+					f.ReportedUse = reports[name].state
+					f.ReportEvent = reports[name].event
 				}
 				if *draft && f.Status == "failed" && f.Proposal != "" {
 					// Keep mission text on one indented line, even for multiline criteria.

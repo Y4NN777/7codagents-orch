@@ -13,7 +13,7 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
-func redirectHash(text string) string { return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(text))) }
+func textDigest(text string) string { return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(text))) }
 
 func missionRedirect(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission redirect")
@@ -50,7 +50,7 @@ func missionRedirect(open storeOpener, args []string) (any, error) {
 		if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
 			return nil, usagef("redirect requires UTF-8 text without NUL")
 		}
-		digest = redirectHash(text)
+		digest = textDigest(text)
 	}
 	if *remote != "" {
 		c, err := delivery.Load(*remote)

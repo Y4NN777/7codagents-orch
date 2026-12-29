@@ -56,7 +56,7 @@ func checkSkillFeedback(t *testing.T, revoke bool) {
 		}
 	}
 	root := skillFixture(t)
-	m := call(0, "context", "--id", "M", "--scope", "project", "--query", "greet", "--format", "auto", "--skills", root)
+	m := call(0, "context", "--id", "M", "--scope", "project", "--query", "greet", "--format", "auto", "--skills", root, "--skill-reports")
 	digest := m["inputs"].(map[string]any)["skill-greet"]
 	app := newTestApp(&bytes.Buffer{}, &bytes.Buffer{})
 	app.DBPath = db
@@ -64,12 +64,18 @@ func checkSkillFeedback(t *testing.T, revoke bool) {
 		if spec.Prompt != m["text"] {
 			t.Fatal("wrong prompt")
 		}
+		marker := "orch-skills/v1 skill-greet@" + digest.(string) + "=used"
+		if !strings.Contains(spec.Prompt, "orch-skills/v1") || !strings.Contains(spec.Prompt, digest.(string)) {
+			t.Fatal("missing usage protocol")
+		}
+		observation := scriptEvent(spec, 2, "report", "run.output", host.PayloadPolicy{}.Sanitize(map[string]any{"stream": "assistant", "text": marker}))
+		observation.Source = "host.codex"
 		return []host.Event{
 			scriptEvent(spec, 1, "one", "run.started", map[string]any{"session_id": "s"}),
-			scriptEvent(spec, 2, "two", "run.terminated", map[string]any{"outcome": "exited", "exit_code": 0, "session_id": "s"}),
+			observation, scriptEvent(spec, 3, "two", "run.terminated", map[string]any{"outcome": "exited", "exit_code": 0, "session_id": "s"}),
 		}
 	}}
-	if code, e := runApp(t, app, "mission", "run", "--id", "M", "--source", src, "--workspace", ws, "--host", "codex", "--timeout", "15s", "--native-opt-in", "--context-digest", m["digest"].(string), "--context-format", "auto", "--context-scope", "project", "--context-query", "greet", "--context-skills", root); code != 0 {
+	if code, e := runApp(t, app, "mission", "run", "--id", "M", "--source", src, "--workspace", ws, "--host", "codex", "--timeout", "15s", "--native-opt-in", "--context-digest", m["digest"].(string), "--context-format", "auto", "--context-scope", "project", "--context-query", "greet", "--context-skills", root, "--context-skill-reports"); code != 0 {
 		t.Fatal(code, e.Error)
 	}
 	report := func(status string) map[string]any {
@@ -81,6 +87,13 @@ func checkSkillFeedback(t *testing.T, revoke bool) {
 		entry := entries[0].(map[string]any)
 		if entry["status"] != status || entry["instructions"] != digest || entry["discovery"] != "selected" {
 			t.Fatal(entry)
+		}
+		if status == "source_revoked" {
+			if entry["reported_use"] != nil || entry["report_event"] != nil {
+				t.Fatal(entry)
+			}
+		} else if entry["reported_use"] != "used" || entry["report_event"] == nil {
+			t.Fatal("missing report", entry)
 		}
 		if status == "failed" {
 			edit, ok := entry["draft"].(map[string]any)
