@@ -119,7 +119,7 @@ func runSession(provider, arm string, out io.Writer) error {
 			e = f.verify(name, want)
 		}
 		if e == nil {
-			e = (&totals{}).addLong(s.trial)
+			e = s.charge()
 		}
 		if e == nil {
 			session = s.id
@@ -137,6 +137,25 @@ func runSession(provider, arm string, out io.Writer) error {
 		if e != nil {
 			return fmt.Errorf("turn %d: %w", i+1, e)
 		}
+	}
+	return nil
+}
+
+// Resumed CLI counters may aggregate many tool calls and earlier turns.
+// Record a standard-rate proxy on each reported total. This is independent
+// of the single-request size guard used by the standalone benchmark.
+func (s *sessionRecord) charge() error {
+	if s.Provider == "claude-code" {
+		return (&totals{}).addLong(s.trial)
+	}
+	u := s.Tokens
+	if u.Input == nil || u.Cached == nil || u.Output == nil || *u.Cached < 0 || *u.Input < *u.Cached || *u.Output <= 0 {
+		return errors.New("invalid session counters")
+	}
+	usd := (float64(*u.Input-*u.Cached)*0.20 + float64(*u.Cached)*0.02 + float64(*u.Output)*1.20) / 1e6
+	s.EstimatedUSD = &usd
+	if usd > 0.75 {
+		return errors.New("session turn exceeds target")
 	}
 	return nil
 }
