@@ -54,7 +54,23 @@ func Begin(dir string, k Key, generation int, artifact string) (*Lease, error) {
 	if generation < 0 || artifact == "" || k.Mission == "" || k.Assignment == "" || k.Model == "" || !filepath.IsAbs(k.Workspace) || (k.Provider != "codex" && k.Provider != "claude-code") {
 		return nil, ErrState
 	}
-	d, e := os.OpenFile(dir, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	absolute, e := filepath.Abs(dir)
+	if e != nil {
+		return nil, ErrState
+	}
+	real, e := filepath.EvalSymlinks(absolute)
+	if e != nil || real != absolute {
+		return nil, ErrState
+	}
+	workspace, e := filepath.EvalSymlinks(k.Workspace)
+	if e != nil || workspace != k.Workspace {
+		return nil, ErrState
+	}
+	rel, e := filepath.Rel(workspace, real)
+	if e != nil || filepath.IsLocal(rel) {
+		return nil, ErrState
+	}
+	d, e := os.OpenFile(real, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
 	if e != nil {
 		return nil, ErrState
 	}
