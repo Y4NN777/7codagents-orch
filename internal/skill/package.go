@@ -28,6 +28,7 @@ const (
 
 var (
 	ErrInvalid  = errors.New("invalid skill package")
+	envPattern  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 	namePattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 	toolPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$`)
 )
@@ -39,6 +40,7 @@ type Metadata struct {
 	Category    string   `json:"category,omitempty"`
 	Tags        []string `json:"tags,omitempty"`
 	Tools       []string `json:"tools,omitempty"`
+	Env         []string `json:"env,omitempty"`
 	Platforms   []string `json:"platforms,omitempty"`
 }
 type File struct {
@@ -79,9 +81,9 @@ func header(reader io.Reader, name string) (Metadata, error) {
 		Name        string
 		Description string
 		Metadata    struct {
-			Version                string
-			Category               string
-			Tags, Tools, Platforms []string
+			Version                     string
+			Category                    string
+			Tags, Tools, Platforms, Env []string
 		}
 	}
 	// Avoid including untrusted YAML values in diagnostics.
@@ -96,7 +98,12 @@ func header(reader io.Reader, name string) (Metadata, error) {
 		}
 	}
 	m := doc.Metadata
-	return Metadata{Name: name, Description: strings.TrimSpace(doc.Description), Version: m.Version, Category: m.Category, Tags: m.Tags, Tools: m.Tools, Platforms: m.Platforms}, nil
+	for _, key := range m.Env {
+		if !envPattern.MatchString(key) {
+			return Metadata{}, ErrInvalid
+		}
+	}
+	return Metadata{Name: name, Description: strings.TrimSpace(doc.Description), Version: m.Version, Category: m.Category, Tags: m.Tags, Tools: m.Tools, Platforms: m.Platforms, Env: m.Env}, nil
 }
 
 // Keep every lookup beneath the opened package even if a path component

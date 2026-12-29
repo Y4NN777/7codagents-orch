@@ -482,7 +482,7 @@ orch --json skill load --root project=./skills --name review --file references/e
 
 List reads metadata. Inspect validates the [package](../skills/README.md)
 and returns its manifest and full digest. Doctor checks declared platforms
-and executable names, returning exit 4 for missing prerequisites. Load
+and executable names plus required environment keys, returning exit 4 for missing prerequisites. Load
 returns SKILL.md and requested UTF-8 text resources only. Repeat --file as
 needed. Supply the last load digest via --if-digest to omit unchanged text.
 The selection digest may differ from the full package digest. Discovery,

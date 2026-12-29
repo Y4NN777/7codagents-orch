@@ -3,8 +3,8 @@
 A package is a directory named after its SKILL.md frontmatter name. Names
 use up to 64 lowercase letters, digits and separating hyphens. A description
 is required. Keep the YAML header within 32 KiB and the Markdown in UTF-8.
-Optional metadata includes version, category, tags, tools and platforms.
-The last three are lists. Platform values use Go operating system names.
+Optional metadata includes version, category, tags, tools, platforms and env.
+The last four are lists. Env lists required environment variable names. Only presence is checked. Platform values use Go operating system names.
 
 The inspector hashes file paths, contents and executable flags. It accepts
 regular resources up to 4 MiB each, 16 MiB in total and at most 512 entries.
