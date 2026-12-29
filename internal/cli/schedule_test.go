@@ -42,6 +42,14 @@ func TestScheduleCLI(t *testing.T) {
 	call(0, "schedule", "collision.2", "--at", "2025-01-01T00:00:00Z")
 	call(ExitInconsistent, "schedule", "collision", "--at", "2025-01-01T00:00:00Z", "--every", "1h", "--count", "3")
 	call(0, "schedule", "collision.1", "--at", "2025-01-01T00:00:00Z")
+	call(0, "schedule", "batch", "--at", "2025-01-01T00:00:00Z", "--every", "1h", "--count", "3")
+	call(0, "wait", "batch.1")
+	call(0, "cancel", "batch.2")
+	call(0, "wait", "batch", "--count", "3")
+	call(0, "wait", "batch", "--count", "3")
+	if resultMap(t, call(0, "status", "batch.3"))["state"] != "verified" {
+		t.Fatal("series did not resume")
+	}
 	call(0, "schedule", "later", "--at", time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 	call(ExitInconsistent, "run", "later")
 	call(0, "cancel", "later")

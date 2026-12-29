@@ -80,6 +80,9 @@ func (a *App) workflowCommand(args []string) (any, error) {
 	var at string
 	var every time.Duration
 	count := 1
+	if op == "wait" {
+		fs.IntVar(&count, "count", 1, "number of scheduled occurrences")
+	}
 	if op == "schedule" {
 		fs.DurationVar(&every, "every", 0, "interval between scheduled runs")
 		fs.IntVar(&count, "count", 1, "number of scheduled occurrences")
@@ -164,38 +167,14 @@ func (a *App) workflowCommand(args []string) (any, error) {
 				}
 				return st.Dispatch(ctx, *session)
 			case "wait":
+				if count != 1 {
+					return waitSeries(ctx, st, *session, contract, count, p, w, adapter)
+				}
 				if err := awaitDispatch(ctx, st, *session, contract); err != nil {
 					return nil, storeError(err)
 				}
 			}
-			reserved := false
-			live, stop := context.WithCancel(ctx)
-			defer stop()
-			joined := make(chan struct{})
-			report, err := workflow.RunWithProvider(live, p, w, adapter, func() error {
-				if err := st.Reserve(ctx, *session, contract); err != nil {
-					return storeError(err)
-				}
-				reserved = true
-				go func() {
-					defer close(joined)
-					supervise(live, stop, st, *session)
-				}()
-				return nil
-			})
-			if reserved {
-				stop()
-				<-joined
-				if saveErr := st.FinishDispatch(ctx, *session, contract, err == nil && report.Passed); saveErr != nil {
-					report.Passed = false
-					return report, storeError(saveErr)
-				}
-			}
-			var coded *codedError
-			if errors.As(err, &coded) {
-				return report, err
-			}
-			return workflowResult(report, err)
+			return executeClaim(ctx, st, *session, contract, p, w, adapter)
 		})
 	}
 	return workflowResult(workflow.Run(context.Background(), p, w))
@@ -302,4 +281,69 @@ func capabilities(p policy.Profile, adapter *provider.Adapter) map[string]any {
 		}
 	}
 	return map[string]any{"backend": "local", "timeout_seconds": p.TimeoutSeconds, "tools": tools, "executed": false}
+}
+
+func executeClaim(ctx context.Context, st store.Store, id, contract string, p policy.Profile, w workflow.Spec, adapter *provider.Adapter) (any, error) {
+	reserved := false
+	live, stop := context.WithCancel(ctx)
+	defer stop()
+	joined := make(chan struct{})
+	report, err := workflow.RunWithProvider(live, p, w, adapter, func() error {
+		if err := st.Reserve(ctx, id, contract); err != nil {
+			return storeError(err)
+		}
+		reserved = true
+		go func() {
+			defer close(joined)
+			supervise(live, stop, st, id)
+		}()
+		return nil
+	})
+	if reserved {
+		stop()
+		<-joined
+		if saveErr := st.FinishDispatch(ctx, id, contract, err == nil && report.Passed); saveErr != nil {
+			report.Passed = false
+			return report, storeError(saveErr)
+		}
+	}
+	var coded *codedError
+	if errors.As(err, &coded) {
+		return report, err
+	}
+	return workflowResult(report, err)
+}
+
+func waitSeries(ctx context.Context, st store.Store, prefix, contract string, count int, p policy.Profile, w workflow.Spec, adapter *provider.Adapter) (any, error) {
+	if count < 2 || count > 1000 || !mission.ValidID(fmt.Sprintf("%s.%d", prefix, count)) {
+		return nil, usagef("wait requires a bounded series of 2 to 1000 occurrences")
+	}
+	series := make([]store.Dispatch, 0, count)
+	for i := 1; i <= count; i++ {
+		d, e := st.Dispatch(ctx, fmt.Sprintf("%s.%d", prefix, i))
+		if e != nil {
+			return nil, storeError(e)
+		}
+		if d.Contract != contract {
+			return nil, storeError(store.ErrStaleRevision)
+		}
+		series = append(series, d)
+	}
+	for i, d := range series {
+		if d.State == "verified" || d.State == "cancelled" {
+			continue
+		}
+		if e := awaitDispatch(ctx, st, d.Session, contract); e != nil {
+			return nil, storeError(e)
+		}
+		if result, e := executeClaim(ctx, st, d.Session, contract, p, w, adapter); e != nil {
+			return result, e
+		}
+		finished, e := st.Dispatch(ctx, d.Session)
+		if e != nil {
+			return nil, storeError(e)
+		}
+		series[i] = finished
+	}
+	return map[string]any{"occurrences": series}, nil
 }
