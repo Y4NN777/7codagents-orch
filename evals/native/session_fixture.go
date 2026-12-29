@@ -41,7 +41,7 @@ func newRelease(root string) (release, error) {
 	}
 	return r, nil
 }
-func (f release) compile(i int, model string, cp *contextpack.Checkpoint, session string, used int, focused bool) (contextpack.Turn, string, string, error) {
+func (f release) compile(i int, model string, cp *contextpack.Checkpoint, session string, used int, mode string) (contextpack.Turn, string, string, error) {
 	var blank contextpack.Turn
 	column := i % 3
 	name := columns[column] + ".conf"
@@ -81,7 +81,7 @@ func (f release) compile(i int, model string, cp *contextpack.Checkpoint, sessio
 	o := contextpack.Options{Scope: "project", Format: "auto", Budget: 65536, Tokens: contextpack.TokenBudget{Model: model, Window: 128000, Used: used, Reserve: 8192}, Inputs: append(append(inputs, skills...), graph)}
 	// The worker must read exact field values each turn. Pin the active set
 	// while relying on session memory for the other regions.
-	if cp != nil && focused {
+	if cp != nil && mode == "focused" || i == 0 && mode == "ranked" {
 		for _, id := range active {
 			o.Require = append(o.Require, region(id))
 		}

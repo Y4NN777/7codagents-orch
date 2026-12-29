@@ -16,7 +16,7 @@ func TestSessionFixture(t *testing.T) {
 		}
 		var cp *contextpack.Checkpoint
 		for i := 0; i < 5; i++ {
-			turn, name, want, e := f.compile(i, "gpt-5.6-luna", cp, "sample", i*10000, arm == "focused")
+			turn, name, want, e := f.compile(i, "gpt-5.6-luna", cp, "sample", i*10000, arm)
 			if e != nil || len(turn.Sources)+turn.Reused != 80 || len(turn.Inputs) < 4 || turn.Tokens <= 0 {
 				t.Fatal(i, e, turn.Tokens)
 			}
@@ -58,5 +58,29 @@ func TestSessionMismatch(t *testing.T) {
 		if e == nil || !strings.Contains(e.Error(), code) || strings.Contains(e.Error(), "bogus") {
 			t.Fatal(code, e)
 		}
+	}
+}
+
+func TestRankedDelta(t *testing.T) {
+	f, e := newRelease(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	first, _, _, e := f.compile(0, "gpt-5.6-luna", nil, "", 0, "ranked")
+	if e != nil || len(first.Sources) != records {
+		t.Fatal(e)
+	}
+	for i, k := range active {
+		if first.Sources[i].ID != region(k) {
+			t.Fatal("active row missing from prefix", i)
+		}
+	}
+	cp, e := first.Confirm("confirmed")
+	if e != nil {
+		t.Fatal(e)
+	}
+	next, _, _, e := f.compile(1, "gpt-5.6-luna", cp, "confirmed", first.Tokens, "ranked")
+	if e != nil || next.Reused != records || len(next.Sources) != 0 {
+		t.Fatal(e, next.Reused)
 	}
 }
