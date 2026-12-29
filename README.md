@@ -52,12 +52,13 @@ Both modes are intended to keep the engineer in control of important decisions a
 
 ## Development status
 
-**Early development — P0.5 local verification and approval.**
+**Early development — P0.5 verification and approval.**
 
 Currently implemented:
 
 - Mission management and task dependency validation.
 - [Independent checks and receipt approval](docs/CLI.md#verify-and-approve-a-trusted-local-fixture) for trusted local and simulated missions.
+- [Isolated verification](docs/CLI.md#verify-native-working-files) of native working files on supported Linux hosts.
 - Persistent state and event history using SQLite.
 - Simulated agent execution and fake-host mission runs.
 - Disposable Git workspaces for trusted fixtures.
@@ -70,7 +71,7 @@ Currently implemented:
 The [Codex](docs/verification/P0.4-codex-live.md) and [Claude Code](docs/verification/P0.4-claude-live.md)
 records each cover one live launch and resume pair. Native mission runs
 still require explicit opt-in. The CLI cannot resume a mission through a
-native adapter. Bubblewrap restricts filesystem writes while leaving the
+native adapter. The native worker boundary restricts filesystem writes while leaving the
 network accessible and host root readable. The development container relaxes Docker
 security profiles to enable nested isolation.
 

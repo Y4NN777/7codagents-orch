@@ -321,3 +321,15 @@ The controller rechecks the scope, run, ordered criteria, current Git HEAD,
 dirty flag and working artifact digest. Ordinary transitions cannot grant
 success. See [CLI](CLI.md#verify-and-approve-a-trusted-local-fixture) and
 [observed limits](verification/P0.5-local.md).
+
+### Native verification profile
+
+Native launch adds the controller's initial revision and content digest to
+run.started before invoking the adapter. The journal and attempt determine
+which profile can produce or approve a receipt. For Claude Code and Codex,
+only the isolated Bash profile is eligible. It inspects the original ref
+as data without running Git in the returned repository, and compares the
+working files with the recorded baseline. It runs each approved script in
+a fresh network namespace with a read-only copy of the artifact. The
+worker's configuration cannot select a local fallback. See the
+[verification record](verification/P0.5-native.md) for the tested boundary.
