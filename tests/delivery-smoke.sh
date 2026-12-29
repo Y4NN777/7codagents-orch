@@ -19,7 +19,7 @@ cleanup() {
     wait "$sender_pid" || true
   fi
   stop_receiver
-  rm -f -- "$work"/{ca.key,ca.pem,ca.srl,extensions,policy,spec,server.log,first,second,receipt}
+  rm -f -- "$work"/{ca.key,ca.pem,ca.srl,extensions,policy,spec,server.log,first,second,receipt,provider}
   rm -f -- "$work"/{receiver,sender}.{key,csr,crt,json,tmp,db,db-wal,db-shm,db-journal}
   rmdir "$work"
 }
@@ -114,7 +114,44 @@ expected="sha256:$(printf 'private text' | sha256sum | cut -d' ' -f1)"
 owner review "${worker_args[@]}" --report-digest "$review" --output-digest "$expected" | jq -e '.result.state=="verified"' >/dev/null
 sender work "${worker_args[@]}" --channel sender.json --resend "$attempt" >/dev/null
 owner status --session remote | jq -e '.result.state=="verified"' >/dev/null
+# Billing is owner-only. The sender cannot settle a remote reservation.
+printf 'fixture billing line' >receipt
+owner settle --session remote --contract-digest "$contract" --report-digest "$review" --receipt receipt --charged-nusd 6 |
+  jq -e '.result.budget | .held_nusd==0 and .charged_nusd==6 and .remaining_nusd==14' >/dev/null
 grant sender receiver
 rm receiver.json
 if sender deliver --channel sender.json >/dev/null; then exit 1; fi
+if [[ ${ORCH_VERIFY_ISOLATION:-0} == 1 ]]; then
+  # Force renewal and then revoke an active claim from the scheduler.
+  printf '# orch-provider-v1\nsleep 20\nprintf ABC' >provider
+  fp="sha256:$(sha256sum provider | cut -d' ' -f1)"
+  jq --arg fp "$fp" '.timeout_seconds=35 | .rules[0].action="delegate" | .rules[0].resource=("delegate.uppercase@"+$fp)' policy >first
+  mv first policy
+  echo '{"version":1,"id":"W","input":"abc","steps":[{"tool":"delegate.uppercase"}]}' >spec
+  worker_args=(--session slow --profile policy --spec spec --provider provider)
+  contract=$(owner schedule "${worker_args[@]}" --worker --at 2025-01-01T00:00:00Z --budget-nusd 20 --reserve-nusd 10 | jq -er '.result.contract_digest')
+  grant sender receiver
+  grant receiver sender
+  for role in receiver sender; do
+    jq '.mode="worker" | .sessions=["slow"]' "$role.json" >"$role.tmp"
+    mv "$role.tmp" "$role.json"
+  done
+  "$bin" --json --db sender.db workflow work "${worker_args[@]}" --channel sender.json >second &
+  sender_pid=$!
+  first_until=0
+  renewed=0
+  for _ in {1..55}; do
+    until=$(owner status --session slow | jq -er '.result.lease_until // 0')
+    if (( first_until>0 && until>first_until )); then renewed=1; break; fi
+    first_until=$until
+    sleep 0.15
+  done
+  test "$renewed" = 1
+  owner cancel --session slow | jq -e '.result.state=="stop_requested"' >/dev/null
+  if wait "$sender_pid"; then exit 1; fi
+  sender_pid=
+  jq -e '.error.kind=="delivery_unconfirmed"' second >/dev/null
+  owner status --session slow | jq -e '.result.state=="stop_requested" and .result.budget.held_nusd==10' >/dev/null
+  if owner result --session slow >/dev/null; then exit 1; fi
+fi
 echo "delivery smoke: PASSED"
