@@ -16,6 +16,8 @@ import (
 
 func (a *App) missionContext(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission context")
+	var x enrichment
+	x.flags(fs, "")
 	id := fs.String("id", "", "mission")
 	scope := fs.String("scope", "", "private, project or shared")
 	query := fs.String("query", "", "required search terms")
@@ -32,9 +34,9 @@ func (a *App) missionContext(open storeOpener, args []string) (any, error) {
 	}
 	if *format != "" {
 		o := contextpack.Options{Scope: *scope, Format: *format, Prefer: *prefer, Budget: *limit, Require: require}
-		return withStore(open, func(st store.Store) (any, error) { return a.compileCurrent(st, *id, *query, o) })
+		return withStore(open, func(st store.Store) (any, error) { return a.compileCurrent(st, *id, *query, o, x) })
 	}
-	if len(require) > 0 || *prefer != "" {
+	if x != (enrichment{}) || len(require) > 0 || *prefer != "" {
 		return nil, usagef("rendering options require --format")
 	}
 	return withStore(open, func(st store.Store) (any, error) {
@@ -83,7 +85,7 @@ func (a *App) missionContext(open storeOpener, args []string) (any, error) {
 	})
 }
 
-func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Options) (contextpack.Result, error) {
+func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Options, x enrichment) (contextpack.Result, error) {
 	ctx := context.Background()
 	var empty contextpack.Result
 	m, err := st.LoadMission(ctx, id)
@@ -93,6 +95,12 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 	notes, err := st.SearchNotes(ctx, o.Scope, query)
 	if err != nil {
 		return empty, storeError(err)
+	}
+	task := m.Goal.Statement + " " + query
+	o.Tokens = x.tokens
+	o.Inputs, err = x.load(task)
+	if err != nil {
+		return empty, &codedError{code: ExitBlocked, kind: "context_input", err: contextpack.ErrRequired}
 	}
 	result, err := a.contextCache.Compile(m, notes, o)
 	switch {
@@ -113,13 +121,15 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 	if err != nil {
 		return empty, storeError(err)
 	}
-	if !reflect.DeepEqual(notes, latest) || current.Revision != m.Revision {
+	again, loadErr := x.load(task)
+	if loadErr != nil || !reflect.DeepEqual(again, o.Inputs) || !reflect.DeepEqual(notes, latest) || current.Revision != m.Revision {
 		return empty, storeError(store.ErrStaleRevision)
 	}
 	return result, nil
 }
 
 type contextRequest struct {
+	extra         enrichment
 	digest, query string
 	options       contextpack.Options
 	require       stringList
@@ -127,6 +137,7 @@ type contextRequest struct {
 
 func contextFlags(fs *flag.FlagSet) *contextRequest {
 	r := &contextRequest{}
+	r.extra.flags(fs, "context-")
 	fs.StringVar(&r.digest, "context-digest", "", "reviewed prompt digest")
 	fs.StringVar(&r.query, "context-query", "", "required search terms")
 	fs.StringVar(&r.options.Scope, "context-scope", "", "authorized scope")
