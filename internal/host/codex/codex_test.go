@@ -1031,8 +1031,18 @@ func TestDeadlineTerminatesRun(t *testing.T) {
 		t.Fatalf("deadline took %v", time.Since(start))
 	}
 	last := events[len(events)-1]
+	// The deadline includes process startup. The stub ignores TERM only
+	// once initialized, before it announces the session.
+	started := false
+	for _, event := range events {
+		if event.Type == "session.started" {
+			started = true
+		}
+	}
+	sig := last.Payload["signal"]
 	if last.Type != host.EventRunTerminated || last.Payload["outcome"] != host.OutcomeTimedOut ||
-		last.Payload["timed_out"] != true || last.Payload["signal"] != 9 {
+		last.Payload["timed_out"] != true || last.Payload["cancelled"] != false ||
+		(sig != int(syscall.SIGKILL) && (started || sig != int(syscall.SIGTERM))) {
 		t.Fatalf("terminal = %+v", last)
 	}
 }
