@@ -63,6 +63,7 @@ Currently implemented:
 - [Portable skills](docs/CLI.md#portable-skill-discovery) with local search, reviewed installation, locks, transfer and restoration. [Offline discovery checks](skills/README.md#native-discovery-experiment) cover Claude Code and Codex.
 - [Scoped mission policies](policies/README.md) and a [first offline mixed mission](docs/verification/P0.6-mixed.md) with a simulated child and a direct file check.
 - [Matched Claude Code and Codex trials](docs/verification/P0.6-native.md) with independent checks and cost records.
+- [Claude Code to Codex handoffs](docs/verification/P1-P7-native.md) with matched JSON and TOON context measurements.
 - [Independent checks and receipt approval](docs/CLI.md#verify-and-approve-a-trusted-local-fixture) for trusted local and simulated missions.
 - [Isolated verification](docs/CLI.md#verify-native-working-files) of native working files on supported Linux hosts.
 - Persistent state and event history using SQLite.
