@@ -13,6 +13,10 @@ import (
 )
 
 func TestMissionRedirect(t *testing.T) {
+	t.Run("local", func(t *testing.T) { testMissionRedirect(t, false) })
+	t.Run("remote", func(t *testing.T) { testMissionRedirect(t, true) })
+}
+func testMissionRedirect(t *testing.T, remote bool) {
 	db := dbPath(t)
 	readyCLI(t, db, "M")
 	src, ws := newSource(t), filepath.Join(t.TempDir(), "ws")
@@ -33,6 +37,7 @@ func TestMissionRedirect(t *testing.T) {
 		}
 	}
 	write(text)
+	var replay []string
 	var id string
 	calls, resumed := 0, 0
 	redirect := func(extra ...string) map[string]any {
@@ -50,7 +55,36 @@ func TestMissionRedirect(t *testing.T) {
 	adapter := resumeStub{scriptedHost{name: "claude-code", events: func(s host.LaunchSpec) []host.Event {
 		calls++
 		if calls == 1 {
-			r := redirect("--run", s.RunID, "--prompt-file", file)
+			args := []string{"--run", s.RunID, "--prompt-file", file}
+			if remote {
+				preview := redirect(append(args, "--plan")...)
+				if len(redirect("--history")["redirects"].([]any)) != 0 {
+					t.Fatal("plan queued")
+				}
+				grant := redirectChannel(t, db, preview)
+				args = append(args, "--remote", grant)
+				write("altered")
+				if code, _ := runDB(t, db, append([]string{"mission", "redirect", "--id", "M"}, args...)...); code != ExitBlocked {
+					t.Fatal(code)
+				}
+				write(text)
+				replay = args
+				unused := filepath.Join(t.TempDir(), "operator.db")
+				code, env := runDB(t, unused, append([]string{"mission", "redirect", "--id", "M"}, args...)...)
+				if code != ExitBlocked || env.Error == nil || env.Error.Kind != "delivery_unconfirmed" {
+					t.Fatal(code, env.Error)
+				}
+				if _, err := os.Stat(unused); !os.IsNotExist(err) {
+					t.Fatal("local fallback", err)
+				}
+				if len(redirect("--history")["redirects"].([]any)) != 1 {
+					t.Fatal("missing committed request")
+				}
+			}
+			r := redirect(args...)
+			if remote && redirect(args...)["id"] != r["id"] {
+				t.Fatal("different receipt")
+			}
 			id = fmt.Sprint(r["id"])
 			if r["state"] != "pending" {
 				t.Fatal(r)
@@ -86,6 +120,12 @@ func TestMissionRedirect(t *testing.T) {
 	run(0, resume...)
 	if calls != 2 || resumed != 1 {
 		t.Fatal(calls, resumed)
+	}
+	if remote {
+		r := redirect(replay...)
+		if r["state"] != "admitted" || r["admitted_run"] != "M-run-2" || fmt.Sprint(r["id"]) != id {
+			t.Fatal(r)
+		}
 	}
 	history := redirect("--history")["redirects"].([]any)
 	if len(history) != 1 || history[0].(map[string]any)["admitted_run"] != "M-run-2" {

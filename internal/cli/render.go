@@ -59,6 +59,9 @@ func renderRedirect(r store.Redirect) string {
 }
 
 func renderMap(m map[string]any) string {
+	if plan, ok := m["redirect"].(store.RedirectPlan); ok {
+		return fmt.Sprintf("Redirect plan  %s  %s  after #%d\nInstruction  %s\nContract  %s\nUse --json to export the grant fragment.\n", plan.Mission, plan.Run, plan.After, plan.Digest, m["contract_digest"])
+	}
 	if entries, ok := m["redirects"].([]store.Redirect); ok {
 		var b strings.Builder
 		fmt.Fprintf(&b, "Redirects  %d\n", len(entries))
