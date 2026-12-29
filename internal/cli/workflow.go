@@ -35,6 +35,9 @@ func contractFile(path string, max int64) ([]byte, error) {
 	return data, nil
 }
 func (a *App) workflowCommand(args []string) (any, error) {
+	if len(args) > 0 && args[0] == "events" {
+		return a.workflowEvents(args[1:])
+	}
 	if len(args) > 0 && args[0] == "settle" {
 		return a.settleWorkflow(args[1:])
 	}
@@ -113,7 +116,7 @@ func (a *App) workflowCommand(args []string) (any, error) {
 		})
 	}
 	if len(args) == 0 || (args[0] != "review" && args[0] != "work" && args[0] != "run" && args[0] != "schedule" && args[0] != "wait" && args[0] != "tick" && args[0] != "capabilities") {
-		return nil, usagef("workflow requires capabilities, run, work, review, settle, schedule, wait, tick, cancel, history or status")
+		return nil, usagef("workflow requires capabilities, run, work, review, settle, schedule, wait, tick, cancel, history, events or status")
 	}
 	op := args[0]
 	fs := newFlagSet("workflow " + op)
