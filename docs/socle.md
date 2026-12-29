@@ -161,15 +161,18 @@ workflow catalogue remain open.
 
 P6 adds an [optional local process provider](CLI.md#optional-process-provider).
 The delegated fixture is deterministic. Direct digest execution uses no model.
-The version header identifies the local contract only. No remote negotiation,
-authenticated auxiliary model, MCP bridge, paid execution, remote session
-recovery or cross-host lease guarantees have been established.
+The version header identifies the local contract only. The later [bridge qualification](verification/managed-integration.md#offline-bridge-recheck-on-schema-v15)
+covers direct MCP capture on an isolated Agent Zero instance. A model-backed
+mixed assignment and cross-session resource sharing remain unqualified.
 
 P7 adds [one-time workflow scheduling](CLI.md#one-time-scheduling-and-supervision)
 with a foreground waiter, cancellation, bounded session history and local
-capability reporting. Local timeouts and single-use claims apply. Recurrence,
-financial budgets, automatic delivery, interactive redirection, remote
-backends and confirmed process-tree recovery are still open.
+capability reporting. Local timeouts and single-use claims apply. Later increments added [recurring workflows](CLI.md#recurring-local-workflows),
+transactional allowances, [result delivery](CLI.md#result-delivery) and
+[resumable workflow events](CLI.md#workflow-events). A timer or foreground
+process must drive execution and delivery. Two containers on one physical
+machine exercised the mTLS channel. Separate-host conformance and interactive
+redirection of an active external process remain open.
 
 The [native P1–P7 experiment](verification/P1-P7-native.md) connected
 these local increments across four Claude Code to Codex handoffs. The
@@ -199,7 +202,9 @@ The [implementation review](implementation.md) distinguishes the shipped
 CLI from the Go controller and native experiments. Private restart records
 now require a separate key. A verified stage can be consumed once by a
 new controller. An interrupted attempt needs a trusted matching supervisor
-receipt and a fresh artifact digest. Controller recovery and cost recording
-are separate from the managed SQLite transaction. See the [operator
+receipt and a fresh artifact digest. The SQLite reservation is atomic with admission of a pending
+[next-turn redirect](CLI.md#redirecting-a-native-mission). The protected
+filesystem checkpoint and database still require reconciliation across
+a crash. See the [operator
 contract](CLI.md#durable-controller-restart) before starting a new session.
 Historical verification records retain the behavior of their tested versions.

@@ -920,11 +920,78 @@ The latest independent verification must be READY for the exact output
 digest to count as a success. Other charged samples count toward cost.
 Raw prompts carry no format evidence.
 
+### Redirecting a native mission
+
+A local operator can set the next instruction while a managed native
+turn is running or after a successful turn in Verifying. The active agent
+finishes its current turn. The redirect cannot interrupt tool calls or
+change the mission goal, model, assignment, permissions or spending limit.
+Use the same protected project database as the running controller.
+Back up v15 before opening it with v16. All controllers sharing this
+database must be upgraded together.
+
+The example reuses the variables from [managed native turns](#managed-native-turns).
+Keep the reviewed instruction file outside the worker workspace, preferably
+under the private controller directory hidden by the isolation boundary.
+
+```bash
+orch --json mission attempts --id M
+request=$(orch --json mission redirect --id M --run "$run_id" --prompt-file "$next")
+redirect_id=$(jq -er '.result.id' <<<"$request")
+orch mission redirect --id M --history
+```
+
+The redirect record stores a digest, timestamps, run binding and state.
+It excludes the instruction text and file path. Scheduling a redirect
+does not start a provider or reserve money. A pending redirect prevents
+unrelated launches, verification and approval. To release this constraint
+without launching, use `orch mission redirect --id M --withdraw "$redirect_id"`.
+Queue a new request to change the instruction. IDs are single-use.
+
+After the current turn succeeds, review the workspace and remaining
+budget. Only run the following command with provider authorization.
+It can incur charges.
+
+```bash
+orch --json mission run "${common[@]}" --resume-from "$run_id" \
+  --redirect "$redirect_id" --prompt-file "$next"
+```
+
+A different file path with identical bytes is accepted. Changing a newline
+changes the digest. Approval-bound launches include the redirect ID.
+A failed budget or policy check leaves the request pending. Admission is
+atomic with the next turn's reservation. The state `admitted` identifies
+that attempt, even if the provider never starts. Consult attempts and
+reconcile any unknown effect before taking further action. Withdrawing
+a request cannot undo admission or stop an active worker.
+
+For a compiled instruction, preview after the previous turn succeeds
+so the mission revision is current. The preview is an alternative to
+the file-based request above.
+
+```bash
+preview=$(orch --json mission context --id M --scope project --query routing --format toon)
+digest=$(jq -er '.result.digest' <<<"$preview")
+request=$(orch --json mission redirect --id M --run "$run_id" --context-digest "$digest")
+redirect_id=$(jq -er '.result.id' <<<"$request")
+# This resume can incur charges.
+orch --json mission run "${common[@]}" --resume-from "$run_id" --redirect "$redirect_id" \
+  --context-digest "$digest" --context-scope project --context-query routing --context-format toon
+```
+
+The same procedure supports Markdown and JSON. History prefixes these
+digests with `context:`. Recompilation must reproduce the preview with
+current sources. Passing the rendered text as a raw file is rejected.
+The operator must withdraw stale instructions before replacing them.
+Older Codex checkpoints whose transcript was overwritten during finalization
+cannot be restored from that copy. Keep the affected attempt for reconciliation.
+
 ### Native billing reconciliation
 
-Back up the project database before opening it with schema v15.
-Schema v14 added final charges keyed by native operation and v15 adds
-[workflow events](#workflow-events). Older executables
+Back up the project database before opening it with schema v16.
+Schema v14 added final charges keyed by native operation, v15 added
+[workflow events](#workflow-events) and v16 records [redirects](#redirecting-a-native-mission).
+Older executables
 reject the upgraded database. Inspect one mission with
 
 ```bash
@@ -1479,7 +1546,7 @@ cannot launch commands, read raw inputs or transfer worker leases.
 Read one single-use workflow session locally or over the same mTLS
 control channel. Use the cursor only with the same controller, database,
 contract and session. Back up the database before upgrading. Older
-executables cannot read v15.
+executables without v16 support cannot read an upgraded database.
 
 ```bash
 orch --db scheduler.db workflow events --session daily.1 --follow
@@ -1822,7 +1889,7 @@ A Codex warning about helper aliases under /tmp does not affect this test.
 ## Agent Zero browser capture
 
 This optional provider uses the local Go SDK in a sibling checkout named
-`7orchbridge` at `8e3ee7d`. The default build stays independent of that
+`7orchbridge` at `10d6acd` (local integration branch). The default build stays independent of that
 checkout. The native fixture needs a dedicated offline instance with plugin
 0.4.0, the tokenizer cache, Docker CLI, Chromium and Bubblewrap. See
 the bridge's `docs/verification/browser.md`. Use an idle fixture only.

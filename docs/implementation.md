@@ -159,12 +159,12 @@ still requires operator review.
 
 | Boundary | Observed path | Consequence |
 | --- | --- | --- |
-| Mission lifecycle | [CLI launch](../internal/cli/hostrun.go) and [SQLite reconciliation](../internal/cli/reconcile.go) run separately from the [native restart harness](../evals/native/restart.go). | An adapter resume or recovered checkpoint does not advance a CLI mission. Preserve approval, cancellation, generation and attempt identity when connecting them. |
-| Durable state | [Encrypted snapshots](../internal/continuity/state.go) and the [cost ledger](../internal/contextpack/record.go) use separate atomic files. | Neither participates in a SQLite transaction. A stop between publications can leave a verified result without its cost. Exercise each boundary and recover by attempt ID. |
+| Mission lifecycle | [Managed turns](CLI.md#managed-native-turns) bind an attempt to a workspace, session and budget. A [redirect](CLI.md#redirecting-a-native-mission) targets one successor. | The restart experiments run separately. Qualify provider interruption on the managed CLI before claiming live recovery. |
+| Durable state | [Encrypted snapshots](../internal/continuity/state.go) use the filesystem. SQLite owns the managed reservation, cost and terminal event. | A crash can separate these writes. [Recover a staged result](CLI.md#recovering-a-staged-terminal-result) against the original attempt and keep uncertain spend reserved. |
 | Worker isolation | [Native host isolation](../internal/host/isolation) confines writes. The host root can remain readable and the network available. | File mode 0600 cannot isolate a worker with the same UID. Exclude key and checkpoint paths from its mounts or use a separate identity before allowing untrusted workers. |
-| Cost learning | [CLI context](../internal/cli/context.go) consumes reviewed history. The restart harness records observations. | Automatic recording is scoped to an experiment. Report estimates separately and compare initial turns with initial turns and resumes with resumes. |
+| Cost learning | [CLI context](CLI.md#managed-native-turns) can select charged SQLite attempts or a reviewed history file. | Separate reported and estimated costs, initial turns and resumes. Independent verification determines success. Matching metadata alone cannot prove a general saving. |
 | Workflow composition | [Workflow steps](../internal/workflow/workflow.go), [batch tasks](../internal/coordination) and mission gates have distinct execution paths. | The v1 step format covers a bounded pipeline. ADR-004 remains open for the general workflow representation. |
-| External provider | [Reference process](../providers/reference.sh) implements deterministic delegation and direct hashing. | The local [bridge adapter](CLI.md#agent-zero-browser-capture) now covers one direct capture. Qualify delegation, mixed execution and cancellation before advertising broader support. |
+| External provider | [7orchbridge](https://github.com/Y4NN777/7orchbridge) connects the [MCP adapter](CLI.md#agent-zero-browser-capture) to the native Agent Zero browser. | Offline capture and cooperative cancellation passed. Model-backed delegation and a combined live mission remain open. |
 
 ## Requirement map
 
@@ -173,7 +173,7 @@ still requires operator review.
 | ID | Implemented scope and evidence | Remaining acceptance or limit |
 | --- | --- | --- |
 | FR01 | [Mission state](../internal/mission/mission.go) and SQLite revision guards | Recheck approved scope across native controller replacement. |
-| FR02 | [Run and reconcile](CLI.md#run-a-local-fixture) with interrupted attempt state | Resume a native mission from the CLI. |
+| FR02 | [Run and reconcile](CLI.md#run-a-local-fixture) with interrupted attempt state | Qualify [managed resumes](CLI.md#managed-native-turns) against live provider interruption. |
 | FR03 | [Task DAG](../internal/mission/task.go) and verified batch dependencies | Exercise dependencies across heterogeneous native workers. |
 | FR04 | [Parallel assignments](CLI.md#coordinated-local-assignments) and sequential workflows | General branching and bounded iteration with stop conditions. |
 | FR05 | [Portable discovery](CLI.md#portable-skill-discovery) and host probes | Unified role, tool and plugin discovery. |
@@ -200,7 +200,7 @@ still requires operator review.
 | FR21 | [Typed profiles](../internal/policy/policy.go) and workload-specific format selection | Model fallback and role configuration. |
 | FR22 | [Scoped notes and session search](CLI.md#scoped-mission-memory), on-demand extractive summaries and revocation across resume, graph, feedback and economic samples | [Managed resumes](CLI.md#adaptive-context) can insert summaries of prior selected notes. Raw transcript search remains outside this path. |
 | FR23 | [Recurring workflows and timer ticks](CLI.md#recurring-local-workflows), allowances and mTLS delivery | Separate physical hosts and automated invoice ingestion. |
-| FR24 | [Resumable workflow events](CLI.md#workflow-events), status, history, interruption and [remote status and cancellation](CLI.md#remote-supervision) | Interactive redirection. |
+| FR24 | [Resumable workflow events](CLI.md#workflow-events), status, history, interruption and [remote status and cancellation](CLI.md#remote-supervision) | [Next-turn direction](CLI.md#redirecting-a-native-mission) is local. Mid-turn steering and remote redirects remain open. |
 | FR25 | [Local execution](../internal/execution) | Container and SSH backend conformance. A development container is a separate concern. |
 | FR26 | [Local tools](../internal/workflow), explicit grants and [offline MCP registration](CLI.md#offline-client-registration) | Model-selected use and plugin configuration. |
 | FR27 | [Batch ownership and fan-in](../internal/coordination), [approved multi-file integration](CLI.md#integrating-approved-batch-results) | General worker messaging and non-regular files. |

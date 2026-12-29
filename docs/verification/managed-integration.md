@@ -249,3 +249,85 @@ initially printed a Go map. On `a35cd02`, all CLI tests passed in
 131.946 s from the staged archive using the same clean environment
 with `ORCH_VERIFY_BROWSER=1 ORCH_VERIFY_ISOLATION=1 go test -race -count=1 ./internal/cli`.
 The subsequent documentation changes do not alter the executable.
+
+## Native redirects and checkpoint ownership · FR02, FR24
+
+The [operator procedure](../CLI.md#redirecting-a-native-mission) queues
+a reviewed instruction for the next native turn. The tests below used
+disposable SQLite databases, synthetic usage and offline host fixtures.
+No native provider account or paid inference was used.
+
+| Revision | Observed failure and staged verification |
+| --- | --- |
+| `91a3dba` | The first store prototype let verification proceed and accepted an unrelated local attempt. `TestNativeRedirect` now checks the pending guard, two competing writers, reopen, changed bytes, withdrawal, replacement, a refused reservation, atomic admission and duplicate prevention. |
+| `3b95d4d` | The CLI initially rejected the subcommand. `TestMissionRedirect` queues from another connection during a scripted Claude turn. Missing ID and modified file both fail before a second host call. Exact bytes reach one resume. |
+| `75676be` | `TestStageOwnsSnapshotUntilFinish` reproduced the controller clearing the exported Codex transcript before finalization rewrote the checkpoint. The lease now owns its staged bytes and clears them on close. Recovery and checkpoint race tests passed. |
+| `933ba71` | `TestCodexCompiledRedirect` first rejected the preview flag and then exposed the lost transcript in all three formats. Fresh scripted Codex instances now restore the previous transcript for Markdown, JSON and TOON. A raw copy of the same rendering cannot replace a reviewed context. |
+| `39d2722` | The real Go Codex adapter with a local subprocess fixture rejected a restored transcript on `3b95d4d` with invalid spec. The direct and two-phase checkpoint paths now both resume successfully. |
+
+Reproduce the focused checks from the repository root with test files
+under the normal Linux `/tmp` boundary.
+
+```bash
+go test -race -count=1 ./internal/store/sqlite ./internal/cli ./internal/continuity ./internal/host/codex \
+  -run 'TestNativeRedirect|TestMissionRedirect|TestCodexCompiledRedirect|TestStageOwnsSnapshotUntilFinish|TestPersistRollout'
+```
+
+A disposable v15 database created by the `49edc18` executable held a
+15 nUSD series with one completed occurrence. The v16 candidate returned
+byte-identical workflow events, 10 held and 5 remaining. SQLite reported
+user version 16, zero redirect rows, no foreign key violations and a
+successful integrity check. The old binary rejected the upgrade.
+
+A redirect is local operator intent. A pending row provides no authority
+to execute, replace a running provider's input or retry an uncertain
+operation. Admission records the successor reservation. It does not prove
+that the provider read the instruction. Previously overwritten transcripts
+cannot be reconstructed from a cleared checkpoint.
+
+On `d5a1b2b`, the human history that previously printed a Go map
+showed state, predecessor and admitted successor. Both output modes
+passed the focused CLI race checks. The first root run at `39d2722`
+found a separate timing assumption in `TestDeadlineTerminatesRun`.
+The 250 ms timeout sent SIGTERM before the stub announced a session.
+The adapter correctly reported a timeout. The test expected SIGKILL
+even before the stub had installed its signal handler. At `f375fb4`
+five race-enabled repetitions of the deadline and process-group tests
+passed. After session startup the tests still require SIGKILL.
+
+## Offline bridge recheck on schema v16
+
+The first archive build needed `GOFLAGS=-buildvcs=false` outside a Git
+checkout. With the existing local bridge executable, `d5a1b2b` received
+a verified 12,033-byte JPEG and a separate native cancellation receipt.
+That executable rejected the newer route diagnostic. To avoid depending
+on its provenance, we rebuilt the bridge from an archive of `10d6acd`
+with `make build`. Its authenticated `local-text-routes` diagnostic
+returned `global_text_routes_match=false`. This only establishes that the
+two global text routes did not both match the expected loopback profile.
+It does not identify a provider or establish its price.
+
+We ran [the pairing procedure](../CLI.md#agent-zero-browser-capture)
+on archives of orchestrator `f375fb4` and bridge `10d6acd`, using the
+rebuilt executable and SDK on the same network-disabled instance.
+The first capture yielded no JPEG after 56.93 s. Its cause remains
+undetermined. Cancellation passed separately in 29.32 s. A fresh test
+with new operation IDs and unchanged timeouts passed in 44.97 s.
+
+- Capture took 19.22 s and verified 11,955 bytes against SHA-256
+  `e03843678cbaae8d2bd6727923f081d74f46a1882bf5445868db130fc17f8ec2`.
+  The broker rejected a different input and a replay.
+- Cancellation took 17.79 s. Agent Zero acknowledged the stop, no JPEG
+  appeared for that request and the controller kept its reservation.
+- The stdio and mixed fixture tests passed. The pair skipped host
+  registration, which runs separately in the root suite. No model
+  received a delegated message.
+
+## Root verification on schema v16
+
+The six-option root run passed from the clean archive of `f375fb4`,
+tree `d1bea9ea5d779baf4892ca3b15610f486adf9118`. It covered the
+race suite, isolation and browser checks, offline client registration,
+MCP relay, delivery and two Docker peers on the same host. The host
+registration test uses disposable profiles and a reference provider.
+It does not establish model-selected use of Agent Zero.
