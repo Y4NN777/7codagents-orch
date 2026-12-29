@@ -363,3 +363,21 @@ func TestRunBoundsHookAfterChildExit(t *testing.T) {
 		t.Fatal("exited child left supervisor waiting for OnStart")
 	}
 }
+
+func TestObservedExitBeforeWaitPublication(t *testing.T) {
+	cmd := exec.Command("sh", "-c", "exit 7")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	status := cmd.Wait()
+	if status == nil {
+		t.Fatal("missing failure status")
+	}
+	// Delay the result after the kernel has already reaped the child.
+	published := make(chan error, 1)
+	timer := time.AfterFunc(20*time.Millisecond, func() { published <- status })
+	defer timer.Stop()
+	if got, done := observedExit(cmd.Process, published); !done || got != status {
+		t.Fatal(got, done)
+	}
+}

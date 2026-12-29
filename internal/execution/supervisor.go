@@ -121,11 +121,10 @@ loop:
 			if processDone {
 				break loop
 			}
-			select {
-			case waitErr = <-waitCh:
+			if observed, exited := observedExit(cmd.Process, waitCh); exited {
+				waitErr = observed
 				_ = syscall.Kill(-result.PID, syscall.SIGKILL)
 				break loop
-			default:
 			}
 			result.Outcome = Cancelled
 			if context.Cause(hookCtx) == timeoutCause {
@@ -159,6 +158,28 @@ loop:
 const killReapTimeout = time.Second
 
 var errProcessNotReaped = errors.New("process not reaped after SIGKILL")
+
+// Wait can reap the child before its goroutine publishes the exit status.
+// Probe the original process handle before attributing an exit to a stop.
+// A live child still takes the normal termination path, even if its TERM
+// handler later exits successfully.
+func observedExit(process *os.Process, waitCh <-chan error) (error, bool) {
+	select {
+	case err := <-waitCh:
+		return err, true
+	default:
+	}
+	err := process.Signal(syscall.Signal(0))
+	if !errors.Is(err, os.ErrProcessDone) && !errors.Is(err, syscall.ESRCH) {
+		return nil, false
+	}
+	select {
+	case err := <-waitCh:
+		return err, true
+	case <-time.After(killReapTimeout):
+		return fmt.Errorf("%w: pid %d", errProcessNotReaped, process.Pid), true
+	}
+}
 
 // terminateGroup signals the process group and the direct child, waits up to
 // grace, then forces both. Signalling the direct PID too covers a child that
