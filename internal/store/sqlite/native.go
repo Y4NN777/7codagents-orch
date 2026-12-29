@@ -8,11 +8,16 @@ import (
 )
 
 const turnQuery = `SELECT n.operation,n.generation,n.assignment,n.model,n.ceiling,n.reserved,n.charged,n.artifact,
- a.run_id,a.host,a.workspace,a.native_session_id,a.outcome FROM native_turns n
+ a.run_id,a.host,a.workspace,a.native_session_id,a.outcome,c.amount,c.source_digest,c.settled FROM native_turns n LEFT JOIN native_charges c USING(operation)
  JOIN attempts a USING(mission_id,attempt) WHERE n.mission_id=? ORDER BY n.generation`
 
 func (s *DB) NativeTurns(ctx context.Context, id string) ([]store.NativeTurn, error) {
-	rows, e := s.db.QueryContext(ctx, turnQuery, id)
+	return nativeTurns(ctx, s.db, id)
+}
+func nativeTurns(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, id string) ([]store.NativeTurn, error) {
+	rows, e := q.QueryContext(ctx, turnQuery, id)
 	if e != nil {
 		return nil, e
 	}
@@ -20,8 +25,13 @@ func (s *DB) NativeTurns(ctx context.Context, id string) ([]store.NativeTurn, er
 	var out []store.NativeTurn
 	for rows.Next() {
 		var r store.NativeTurn
-		if e = rows.Scan(&r.Operation, &r.Generation, &r.Assignment, &r.Model, &r.Limit, &r.Reserve, &r.Cost, &r.Artifact, &r.RunID, &r.Host, &r.Workspace, &r.Session, &r.Outcome); e != nil {
+		var amount *int64
+		var source, settled *string
+		if e = rows.Scan(&r.Operation, &r.Generation, &r.Assignment, &r.Model, &r.Limit, &r.Reserve, &r.Cost, &r.Artifact, &r.RunID, &r.Host, &r.Workspace, &r.Session, &r.Outcome, &amount, &source, &settled); e != nil {
 			return nil, e
+		}
+		if amount != nil {
+			r.Bill = &store.NativeBill{Amount: *amount, Source: *source, Settled: *settled}
 		}
 		out = append(out, r)
 	}
@@ -31,7 +41,7 @@ func (s *DB) NativeTurns(ctx context.Context, id string) ([]store.NativeTurn, er
 func reserveNative(ctx context.Context, tx *sql.Tx, id string, attempt int, host string, w store.HostWorkspace) error {
 	var count int
 	var used int64
-	if e := tx.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(coalesce(charged,reserved)),0) FROM native_turns WHERE mission_id=?`, id).Scan(&count, &used); e != nil {
+	if e := tx.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(coalesce(c.amount,n.charged,n.reserved)),0) FROM native_turns n LEFT JOIN native_charges c USING(operation) WHERE mission_id=?`, id).Scan(&count, &used); e != nil {
 		return e
 	}
 	r := w.Native

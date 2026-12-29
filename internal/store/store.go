@@ -30,6 +30,7 @@ type Store interface {
 	EconomicEvidence(context.Context, string, string, string, bool) ([]EconomicSample, error)
 	CurrentRunMemory(context.Context, string) (map[string]bool, error)
 	NativeTurns(context.Context, string) ([]NativeTurn, error)
+	SettleNative(ctx context.Context, missionID, runID, binding, source string, amount int64) error
 	DispatchHistory(context.Context, int) ([]Dispatch, error)
 	Schedule(context.Context, string, string, int64) error
 	ScheduleBudget(context.Context, string, string, int64, int64, int, int64, int64) ([]Dispatch, error)

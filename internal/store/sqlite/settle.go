@@ -47,6 +47,43 @@ func (s *DB) SettleDispatch(ctx context.Context, c store.Charge) error {
 		if c.Amount > math.MaxInt64-total {
 			return store.ErrBudget
 		}
-		return changed(tx.ExecContext(ctx, `INSERT INTO dispatch_charges VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING`, c.Session, c.Report, c.Source, c.Amount, formatTime(time.Now())))
+		return changed(tx.ExecContext(ctx, `INSERT INTO dispatch_charges SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM native_charges WHERE source_digest=?) ON CONFLICT DO NOTHING`, c.Session, c.Report, c.Source, c.Amount, formatTime(time.Now()), c.Source))
+	})
+}
+
+// SettleNative serializes final billing with launch admission. Never
+// overwrite observed costs or count an operator's receipt more than once.
+func (s *DB) SettleNative(ctx context.Context, missionID, runID, binding, source string, amount int64) error {
+	if amount < 0 || !regexp.MustCompile("^sha256:[0-9a-f]{64}$").MatchString(source) || binding == "" {
+		return store.ErrInvalidRun
+	}
+	return inTx(ctx, s.db, func(tx *sql.Tx) error {
+		turns, err := nativeTurns(ctx, tx, missionID)
+		if err != nil {
+			return err
+		}
+		for i := range turns {
+			n := &turns[i]
+			if n.RunID != runID {
+				continue
+			}
+			if n.Binding(missionID) != binding {
+				return store.ErrStaleRevision
+			}
+			if n.Bill != nil {
+				if n.Bill.Amount == amount && n.Bill.Source == source {
+					return nil
+				}
+				return store.ErrStaleRevision
+			}
+			n.Bill = &store.NativeBill{Amount: amount, Source: source, Settled: formatTime(time.Now())}
+			if _, err := store.ProjectNativeBudget(missionID, turns, false); err != nil {
+				return err
+			}
+			return changed(tx.ExecContext(ctx, `INSERT INTO native_charges(operation,binding,source_digest,amount,settled)
+ SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM dispatch_charges WHERE source_digest=?) ON CONFLICT DO NOTHING`,
+				n.Operation, binding, source, amount, n.Bill.Settled, source))
+		}
+		return store.ErrStaleRevision
 	})
 }
