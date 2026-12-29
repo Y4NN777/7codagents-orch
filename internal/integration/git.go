@@ -455,3 +455,32 @@ func Status(ctx context.Context, p Plan) (Observation, error) {
 }
 
 func rollbackMessage(p Plan) string { return "Rollback " + p.ID + " to " + p.Base }
+
+// MatchOutputs binds the one-file output of every batch task to the
+// non-executable Git blob it owns. Preview separately checks the full diff.
+func MatchOutputs(ctx context.Context, p Plan, outputs map[string]string) error {
+	if !filepath.IsAbs(p.Repo) || len(outputs) != len(p.Changes) || len(outputs) < 2 || len(outputs) > 32 {
+		return ErrConflict
+	}
+	r := repo{ctx, p.Repo}
+	seen := map[string]bool{}
+	for _, change := range p.Changes {
+		if seen[change.Task] || outputs[change.Task] == "" || !oid.MatchString(change.Commit) || len(change.Paths) != 1 || !validPath(change.Paths[0]) {
+			return ErrConflict
+		}
+		seen[change.Task] = true
+		files, err := r.files(change.Commit)
+		if err != nil {
+			return err
+		}
+		blob, ok := strings.CutPrefix(files[change.Paths[0]], "100644 blob ")
+		if !ok || !oid.MatchString(blob) {
+			return ErrConflict
+		}
+		data, err := r.git("", "cat-file", "blob", blob)
+		if err != nil || fmt.Sprintf("%x", sha256.Sum256([]byte(data))) != outputs[change.Task] {
+			return ErrConflict
+		}
+	}
+	return nil
+}

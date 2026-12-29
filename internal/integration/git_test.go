@@ -2,6 +2,8 @@ package integration
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,6 +65,14 @@ func TestIntegrate(t *testing.T) {
 		t.Fatal("outside scope")
 	}
 	p.Changes[1].Paths = []string{"b"}
+	outputs := map[string]string{"left": fmt.Sprintf("%x", sha256.Sum256([]byte("A"))), "right": fmt.Sprintf("%x", sha256.Sum256([]byte("B")))}
+	if e := MatchOutputs(ctx, p, outputs); e != nil {
+		t.Fatal(e)
+	}
+	outputs["left"] = outputs["right"]
+	if e := MatchOutputs(ctx, p, outputs); e == nil {
+		t.Fatal("wrong output")
+	}
 	review, e := Preview(ctx, p)
 	if e != nil {
 		t.Fatal(e)
