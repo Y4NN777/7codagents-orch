@@ -77,6 +77,27 @@ redispatch the original operation. This does not establish termination
 after a hard crash. Model-backed delegation, arbitrary external navigation,
 registration with live hosts and a combined A+B mission remain open.
 
+### Paired MCP qualification on 29 December 2026
+
+The orchestrator archive at `3776ae2` (code `126cebf`) used
+[7orchbridge](https://github.com/Y4NN777/7orchbridge) at `8e3ee7d`.
+Docker reported network mode `none` and no host port bindings on the
+dedicated instance. The image and plugin were unchanged from the
+0.4.0 test above. After rebuilding the bridge with `make build`, we
+ran its `tests/message-auth.sh` and the [paired MCP helper](CLI.md#agent-zero-browser-capture)
+with the inspected generation and the bridge binary.
+
+| Check | Observation |
+|---|---|
+| Mode A authentication | The empty request returned 401 without credentials and 400 with credentials. No model received a message. |
+| Mode B via isolated MCP | `TestNativeMCP` passed in 25.18 seconds. The client verified 12,198 bytes against SHA-256 `0be659a0f7a5c3d61dd119cdf70651804f9da42c9156d36c015243bde930011b` and rejected changed input and replay. |
+| Mode B cancellation | `TestNativeMCPCancel` passed in 21.54 seconds. Native acknowledgement arrived, no file was published and SQLite retained the reservation. |
+| Combined dispatch | `TestMixedAgentZero` passed with simulated bridge responses. The live tests used an SDK client in place of a coding agent. |
+
+The durations cover entire test cases. No paid provider was configured
+for this fixture. A real combined mission still needs a configured model
+and separately authorized usage.
+
 ## Where the design holds
 
 - The [entry point](../cmd/orch/main.go) constructs the [CLI](../internal/cli/cli.go).
