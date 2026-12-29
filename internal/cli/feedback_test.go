@@ -176,6 +176,21 @@ func checkSessionHits(t *testing.T, db string, want int) {
 		if scope == "project" {
 			count = want
 		}
+		code, summary := runDB(t, db, "knowledge", "summary", "--mission", "M", "--scope", scope, "--query", "USERS greet")
+		if code != 0 {
+			t.Fatal(code, summary.Error)
+		}
+		data := resultMap(t, summary)
+		excerpts := data["untrusted_excerpts"].([]any)
+		if data["runs"] != float64(count) || len(excerpts) != count {
+			t.Fatal(data)
+		}
+		if count > 0 {
+			item := excerpts[0].(map[string]any)
+			if item["text"] != "greet users" || item["native_session_id"] != nil || item["prompt"] != nil {
+				t.Fatal(item)
+			}
+		}
 		if len(hits) != count {
 			t.Fatal(scope, hits)
 		}

@@ -613,6 +613,7 @@ orch mission trace --id M
 orch knowledge put --scope private --mission M --id routing --expect 0 --file note.txt
 orch knowledge search --scope private --query routing
 orch knowledge sessions --scope private --query routing
+orch knowledge summary --scope private --mission M --query routing
 orch knowledge share --scope private --id routing --expect 1 --approve "$digest"
 orch mission context --scope shared --id M --query routing --max-bytes 4096
 orch knowledge put --scope private --mission M --id routing --expect 1 --file corrected.txt
@@ -637,6 +638,16 @@ searches the same fields as note search. A matching note must remain
 visible in the original retrieval scope. Sharing a private note later
 does not publish runs that used it privately. Prompts, transcripts,
 note text and provider session identifiers are excluded.
+
+For an extractive summary, give `knowledge summary` the consuming mission,
+original retrieval scope and search terms. This scans all matching
+completed run and note pairs in one SQLite snapshot, including those
+beyond the search page. Outcomes count each run once. An exit does not
+prove that the artifact passed verification. The result includes up to
+eight distinct excerpts from matching notes, newest runs first, with
+256 UTF-8 bytes per excerpt. Treat this text as untrusted project data.
+The command reads no raw provider transcripts and stores no derived note.
+Recompute after corrections. Previously exported results cannot be recalled.
 
 Each read checks the launch sources and any earlier managed turns.
 Editing or deleting a source invalidates dependent history and removes

@@ -13,7 +13,7 @@ import (
 
 func knowledge(open storeOpener, args []string) (any, error) {
 	if len(args) == 0 {
-		return nil, usagef("knowledge requires put, search, sessions, share or delete")
+		return nil, usagef("knowledge requires put, search, sessions, summary, share or delete")
 	}
 	op := args[0]
 	fs := newFlagSet("knowledge " + op)
@@ -21,6 +21,9 @@ func knowledge(open storeOpener, args []string) (any, error) {
 	var id, source, path, approval, query string
 	var expect int64
 	switch op {
+	case "summary":
+		fs.StringVar(&source, "mission", "", "consuming mission")
+		fallthrough
 	case "search", "sessions":
 		fs.StringVar(&query, "query", "", "search terms")
 	case "put", "share", "delete":
@@ -39,7 +42,10 @@ func knowledge(open storeOpener, args []string) (any, error) {
 	if err := parseFlags(fs, args[1:]); err != nil {
 		return nil, err
 	}
-	read := op == "search" || op == "sessions"
+	read := op == "search" || op == "sessions" || op == "summary"
+	if op == "summary" && (!mission.ValidID(source) || strings.TrimSpace(query) == "") {
+		return nil, usagef("summary requires --mission and --query")
+	}
 	if op == "sessions" && strings.TrimSpace(query) == "" {
 		return nil, usagef("sessions requires --query")
 	}
@@ -73,6 +79,12 @@ func knowledge(open storeOpener, args []string) (any, error) {
 	ctx := context.Background()
 	return withStore(open, func(st store.Store) (any, error) {
 		switch op {
+		case "summary":
+			s, err := st.SummarizeSessions(ctx, *scope, query, source)
+			if err != nil {
+				return nil, storeError(err)
+			}
+			return s, nil
 		case "sessions":
 			hits, err := st.SearchSessions(ctx, *scope, query, "")
 			if err != nil {
