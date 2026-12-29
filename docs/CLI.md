@@ -639,6 +639,55 @@ receipts by run ID. Content compares current filesystem bytes and modes
 using the existing artifact digest exclusions. Missing or unreadable trees
 yield unavailable. A match grants no authority. Use readiness for approval.
 
+## Adaptive context
+
+For a Ready mission with a matching project note, preview before dispatch.
+
+```bash
+orch --json mission context --id M --scope project --query routing \
+  --format auto --require-note routing --max-bytes 65536
+```
+
+Read the entire returned `text`, including policy constraints that can contain
+the local UID and workspace root. Review note contents for disclosure to
+the selected host. Treat them as untrusted even when shared. Set `digest`
+to the reviewed `digest` field. With a configured native host, an authorized
+source checkout and an unused workspace path, explicitly opt in to send it.
+
+```bash
+orch mission run --id M --native-opt-in --host codex --source "$source" \
+  --workspace "$workspace" --timeout 90s --context-scope project \
+  --context-query routing --context-format auto --context-require-note routing \
+  --context-max-bytes 65536 --context-digest "$digest"
+```
+
+Use `claude-code` for Claude Code. Do not combine these options with another
+prompt. Launch recompiles the preview and checks the exact message digest.
+The transaction opening the attempt checks the selected notes, access and
+source revisions again. Its `run.started` context manifest stores metadata
+and digests without copying note bodies or the search query.
+
+Omitting `--format` keeps the original JSON context behavior above. With
+`auto`, `markdown`, `json` or `toon`, the limit applies to the exact UTF-8
+message before host framing, excluding CLI metadata. Default 16384 bytes,
+maximum 1048576 for preview and 65536 for launch. The compiler keeps the
+whole goal, policies, criteria and every repeated `--require-note` selection.
+A missing, ambiguous, stale or oversized required input blocks compilation.
+The same 100-match search window applies. Optional notes follow in current
+mission then newest-first order. Duplicate bodies and stale notes are
+skipped. Optional notes fit whole or are omitted.
+
+Auto compares which ranked notes survive, starting with the highest
+priority. At equal coverage it prefers Markdown below four retained notes
+and TOON otherwise if within 15% of the shortest candidate. Use
+`--prefer json` and `--context-prefer json` to override that preference
+in auto mode. Explicit formats skip competition. Inspect `choices`,
+`reason`, `sources`, `bytes` and `canonical_digest` (compact JSON of the
+selected data). The cache holds one rendering per controller in memory,
+keyed by renderer version, UID, mission, authorized search results and
+options. Every request checks access again. Separate CLI processes do
+not share a cache. See the [long trials](verification/adaptive-context.md).
+
 ## Matched skill evaluation
 
 ```bash
