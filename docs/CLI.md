@@ -1122,9 +1122,8 @@ remaining balance inside its SQLite write transaction, including when
 invoked via `workflow run` for a due ID. A rejected occurrence remains
 scheduled. Inspect `workflow status` or `workflow history` for amounts.
 
-The workflow protocol has no trusted price receipt. Every claimed run
-therefore holds its full reservation, including after success, interruption
-or an uncertain outcome. Cancellation before a claim costs no reservation.
+Every claim holds its full reservation until an operator completes
+[billing reconciliation](#workflow-billing-reconciliation). Cancellation before a claim costs no reservation.
 These amounts control admission only. They cannot enforce provider invoices.
 The waiter compares the profile bytes while waiting, before reserving,
 periodically during execution and before publishing a result. Removing or
@@ -1156,7 +1155,8 @@ Empty identifiers mean there was no such occurrence. The next due time
 is a snapshot. A concurrent trigger can win the reservation. Unknown,
 failed and active claims block advancement until reconciled. Neither
 scheduling nor ticking installs a background service. SQLite here
-coordinates local processes on trusted storage. Cross-host worker leases remain open.
+coordinates local processes on trusted storage. For a separate worker,
+use [distributed workflow leases](#distributed-workflow-leases).
 
 ## Result delivery
 
@@ -1255,6 +1255,120 @@ can become `cancelled`. For active work, `stop_requested` records intent
 and prevents late publication. Query status after an uncertain response.
 Repeating cancellation returns the existing stop state. The endpoint
 cannot launch commands, read raw inputs or transfer worker leases.
+
+## Distributed workflow leases
+
+A trusted worker runs a locally provisioned workflow on behalf of a
+scheduler. Use two independent SQLite databases, synchronized clocks
+and the same reviewed profile, workflow and optional provider on both
+machines. The absolute workspace root in the profile must exist at
+the same path on each host. No script, command, input or credential
+travels in the work request. Keep both databases outside worker
+sandboxes.
+
+### Schedule and grant
+
+On the scheduler, set an explicit budget and mark the schedule for
+remote execution. For a series, add the usual interval and count.
+Grant each numbered occurrence separately in the session list.
+
+```bash
+orch --json --db scheduler.db workflow schedule --worker --session audit \
+  --at 2027-01-01T12:00:00Z --profile policy.json --spec workflow.json \
+  --budget-nusd 1000000000 --reserve-nusd 400000000
+```
+
+Use the [channel configuration](#result-delivery) with
+`"mode":"worker"` on both sides. Bind the exact contract digest from
+the schedule, session IDs, channel and peer certificate fingerprints.
+Give the scheduler the server certificate and the worker the client
+certificate. Use a dedicated listener per peer and grant. Keep observe,
+supervise, worker and delivery grants separate.
+
+```bash
+# Scheduler. Bind a private interface reachable by the worker.
+orch --json --db scheduler.db workflow receive --channel scheduler.json \
+  --listen 127.0.0.1:9443
+
+# Worker. Invoke at or after the due time.
+orch --json --db worker.db workflow work --channel worker.json \
+  --session audit --profile policy.json --spec workflow.json
+```
+
+The loopback address above is suitable for the local fixture. Across
+hosts, bind the chosen private address and use a matching certificate
+and endpoint. Supply the same `--provider` on schedule, work and review
+if the workflow uses the optional process provider.
+
+The worker writes intent before claiming. The scheduler grants a
+single-use claim and reserves its budget in one SQLite transaction.
+Local dispatch cannot take a remote occurrence. Each lease binds a
+peer, channel, contract, session and attempt. The worker requests up
+to 20 seconds and renews every three seconds while it runs. The server
+rejects deadlines beyond its grant or more than 30 seconds ahead.
+A late claim never takes ownership from an earlier attempt.
+
+A lost renewal interrupts the local execution context. Cancellation
+on the scheduler records `stop_requested` and prevents publication.
+An expired active lease reads as `unknown`. Both retain the allowance.
+Check the original controller and process evidence before any further
+action. Never treat an expired lease as proof of termination.
+
+### Review and recovery
+
+On a lost acknowledgement, inspect worker history for the local attempt.
+When a durable report exists, add `--resend ATTEMPT` to the original
+work command. This retransmits only the report. The scheduler can
+acknowledge identical bytes after restart. Expiry prevents a first
+publication and the current grant must still authorize retransmission.
+
+The scheduler records incoming evidence as `reported`. Inspect it on
+the scheduler, then verify the exact report and the independently
+expected SHA-256 digest of the final output. Derive the expected value
+from acceptance criteria outside the worker response.
+
+```bash
+orch --json --db scheduler.db workflow result --session audit
+orch --json --db scheduler.db workflow review --session audit \
+  --profile policy.json --spec workflow.json \
+  --report-digest "$REVIEWED_REPORT" --output-digest "$EXPECTED_OUTPUT"
+```
+
+The review checks policy, workflow digest, input chain, tools, provider
+identity, actions and final output. Successful review produces
+`verified`. A worker assertion alone cannot complete a mission.
+For a reported failed step, replace `--output-digest "$EXPECTED_OUTPUT"`
+with `--failed` to record `unverified`. Both reviewed states are
+eligible for delivery. The receiving controller gets digests only.
+No automatic takeover or lease reassignment is implemented.
+
+## Workflow billing reconciliation
+
+A trusted operator on the scheduler can replace a hold on a terminal
+budgeted dispatch with a final charge. Check the provider's individual
+billing line and obtain the contract and report digests from
+`workflow result`. Supply a single record per operation, up to 1 MiB,
+outside worker access.
+
+```bash
+orch --json --db scheduler.db workflow settle --session audit \
+  --contract-digest "$CONTRACT" --report-digest "$REVIEWED_REPORT" \
+  --charged-nusd 235000000 --receipt /private/billing/audit.line
+```
+
+Schema v13 stores the SHA-256 digest of the receipt and the amount in
+billionths of a US dollar. The CLI hashes the bytes locally. It does
+not parse invoices or contact a billing service. The operator is
+responsible for the amount. Zero must be explicit. Identical retries
+are safe. A conflicting charge or reuse of the exact same billing line
+is refused. A different encoding of the same invoice line has a different
+digest. Use the original provider export consistently.
+
+`workflow status` shows the operation charge and series totals.
+Remaining allowance equals the ceiling less outstanding reservations and
+confirmed charges. An overrun can make the balance negative and prevents
+new claims. A timeout, cancellation request or unresolved result cannot
+release a hold. This command never initiates a payment.
 
 ## Concurrent Git integration
 

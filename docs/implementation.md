@@ -24,8 +24,10 @@ summaries over mutual TLS to a SQLite inbox. The [loopback check](../tests/deliv
 covers a recurring schedule, cancellation, receiver restart, duplicate
 delivery and grant withdrawal. An external timer can now invoke `workflow tick` without a long-running waiter.
 [Schedule allowances](CLI.md#recurring-local-workflows) cover local
-concurrent admission and retain uncertain spend. Distributed worker
-leases and settlement against provider charges remain open.
+concurrent admission and retain uncertain spend. [Worker leases](CLI.md#distributed-workflow-leases) now bind one
+attempt to a certificate and contract. [Billing reconciliation](CLI.md#workflow-billing-reconciliation)
+accepts a final amount from a trusted local operator. Automated invoice
+ingestion and qualification across physical hosts remain open.
 [Remote supervision](CLI.md#remote-supervision) adds scoped status and
 cancellation to the TLS listener. The two-process test uses loopback,
 with distinct SQLite files and the same session name on both sides.
@@ -138,7 +140,7 @@ registration with live hosts and a combined A+B mission remain open.
 | --- | --- | --- |
 | FR21 | [Typed profiles](../internal/policy/policy.go) and workload-specific format selection | Model fallback and role configuration. |
 | FR22 | [Scoped notes](../internal/store/sqlite/notes.go) and session fingerprints | Searchable prior transcripts, summaries and deletion propagation. |
-| FR23 | [Recurring workflows and timer ticks](CLI.md#recurring-local-workflows), allowances and mTLS delivery | Cross-host leases and provider settlement. |
+| FR23 | [Recurring workflows and timer ticks](CLI.md#recurring-local-workflows), allowances and mTLS delivery | Separate physical hosts and automated invoice ingestion. |
 | FR24 | [CLI workflow status](../internal/cli/workflow.go), history and interruption | Interactive redirection and authorized remote controls. |
 | FR25 | [Local execution](../internal/execution) | Container and SSH backend conformance. A development container is a separate concern. |
 | FR26 | [Local tools](../internal/workflow) with explicit grants | MCP discovery and plugin configuration. |
@@ -152,7 +154,7 @@ registration with live hosts and a combined A+B mission remain open.
 | FR34 | [Direct digest](../providers/reference.sh) and [offline browser capture](../providers/agentzero/capture.go) | Additional typed actions with independent checks. |
 | FR35 | [Provider v1 header](../internal/provider/provider.go) and optional configuration | Remote version and capability negotiation. |
 | FR36 | Disposable isolated local calls | Project-specific remote environments and credential separation. |
-| FR37 | [Dispatch state](../internal/store/sqlite/dispatch.go), timeouts and local interruption | Cross-host leases, financial reservations and remote stop evidence. |
+| FR37 | [Dispatch state](../internal/store/sqlite/dispatch.go), timeouts and local interruption | Confirm termination externally before resolving uncertain remote work. |
 | FR38 | Bounded provider output and decision IDs | Validate remote inputs and artifact provenance against exact revisions. |
 | FR39 | [Isolated MCP relay](CLI.md#agent-zero-browser-capture) with a grant-bound browser operation | Demonstrate the same grants in embedded and managed modes. |
 | FR40 | Local provider opt-in and status | Provider upgrade, diagnostics and resource accounting. |
@@ -205,3 +207,28 @@ with 401 and an authenticated empty message with 400 at
 `/api/api_message`. No model was called. A model-backed mixed assignment,
 attachment export, nested delegation controls and independent host
 registration remain unqualified.
+
+## Worker and billing evidence
+
+The worker protocol at `50c5c43` uses the existing mutual TLS channel
+with a separate worker grant. Claim ownership and allowance enforcement
+are atomic in SQLite. The CLI at `21d7280` keeps local worker intent
+and digest-only evidence. Review at `58f0e39` requires the owner's expected
+final digest. Negative evidence at `0386db6` has a distinct review path.
+
+The [delivery smoke test](../tests/delivery-smoke.sh) used two databases
+and separate loopback controller processes. It exercised duplicate
+refusal, acknowledgement recovery after restart, a wrong expected digest,
+negative report delivery, a charge below the hold, lease renewal and
+an operator stop during an isolated provider call. The interrupted
+occurrence retained its hold. The test did not contact a billing API,
+use a model or establish behavior across a real network partition.
+
+For migration, a binary built from `3c581eb` scheduled two occurrences
+and completed the first on a disposable schema v11 database. The CLI
+with settlement at `f4f2d38` migrated that database to v13 and preserved
+the first report and 60-unit reservation. After reconciling a synthetic
+15-unit final charge, the next timer tick admitted the second occurrence.
+The 100-unit allowance then showed 60 held, 15 charged and 25 available.
+SQLite integrity and foreign-key checks passed. All amounts in this
+fixture were integer billionths of one US dollar.
