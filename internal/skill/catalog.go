@@ -160,7 +160,7 @@ func (e Entry) Load(requested []string, previous string) (Content, error) {
 			return Content{}, ErrInvalid
 		}
 		if name == "SKILL.md" {
-			if _, err := header(bytes.NewReader(f.data), e.Name); err != nil {
+			if _, err := instructions(f.data, e.Name); err != nil {
 				return Content{}, err
 			}
 		}

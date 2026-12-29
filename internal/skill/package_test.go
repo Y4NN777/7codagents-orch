@@ -1,6 +1,7 @@
 package skill
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,4 +65,33 @@ func TestInvalidPackage(t *testing.T) {
 	if _, err := Inspect(root); err == nil {
 		t.Fatal("symlink accepted")
 	}
+}
+
+func TestPackageBounds(t *testing.T) {
+	t.Run("hard link", func(t *testing.T) {
+		root, other := sample(t), t.TempDir()
+		write(t, other, "private", "outside")
+		if err := os.Link(filepath.Join(other, "private"), filepath.Join(root, "shared")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Inspect(root); err == nil {
+			t.Fatal("accepted multiply linked file")
+		}
+	})
+	t.Run("empty instructions", func(t *testing.T) {
+		root := sample(t)
+		write(t, root, "SKILL.md", "---\nname: greet\ndescription: test\n---\n  \n")
+		if _, err := Inspect(root); err == nil {
+			t.Fatal("accepted empty instructions")
+		}
+	})
+	t.Run("entry count", func(t *testing.T) {
+		root := sample(t)
+		for i := 0; i < maxEntries; i++ {
+			write(t, root, fmt.Sprint(i), "x")
+		}
+		if _, err := Inspect(root); err == nil {
+			t.Fatal("accepted excessive entries")
+		}
+	})
 }

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -28,6 +29,7 @@ const (
 
 var (
 	ErrInvalid  = errors.New("invalid skill package")
+	separator   = regexp.MustCompile(`(?m)^---\r?\n`)
 	envPattern  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 	namePattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 	toolPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$`)
@@ -117,8 +119,8 @@ func openFile(root *os.File, rel string) (*os.File, error) {
 		return nil, fmt.Errorf("%w: cannot open %q: %w", ErrInvalid, rel, err)
 	}
 	f := os.NewFile(uintptr(fd), rel)
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxFile {
+	var stat unix.Stat_t
+	if unix.Fstat(fd, &stat) != nil || stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Nlink != 1 || stat.Size > maxFile {
 		f.Close()
 		return nil, ErrInvalid
 	}
@@ -157,6 +159,53 @@ func fingerprint(files []File) string {
 	return fmt.Sprintf("sha256:%x", h.Sum(nil))
 }
 
+func instructions(data []byte, name string) (Metadata, error) {
+	boundaries := separator.FindAllIndex(data, 2)
+	if len(boundaries) != 2 || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 || len(bytes.TrimSpace(data[boundaries[1][1]:])) == 0 {
+		return Metadata{}, ErrInvalid
+	}
+	return header(bytes.NewReader(data), name)
+}
+
+// Bound directory enumeration itself. WalkDir reads a complete directory
+// before invoking the callback, even if the first few entries exceed limits.
+func paths(dir *os.File, prefix string, remaining *int, depth int) ([]string, error) {
+	entries, err := dir.ReadDir(*remaining + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	*remaining -= len(entries)
+	if *remaining < 0 || depth > 16 {
+		return nil, ErrInvalid
+	}
+	var names []string
+	for _, e := range entries {
+		name := e.Name()
+		if name == ".git" || !utf8.ValidString(name) || strings.ContainsAny(name, "\\\r\n") {
+			return nil, ErrInvalid
+		}
+		rel := filepath.Join(prefix, name)
+		if e.IsDir() {
+			fd, err := unix.Openat2(int(dir.Fd()), name, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
+			if err != nil {
+				return nil, ErrInvalid
+			}
+			child := os.NewFile(uintptr(fd), name)
+			sub, err := paths(child, rel, remaining, depth+1)
+			child.Close()
+			if err != nil {
+				return nil, err
+			}
+			names = append(names, sub...)
+		} else if e.Type().IsRegular() {
+			names = append(names, rel)
+		} else {
+			return nil, ErrInvalid
+		}
+	}
+	return names, nil
+}
+
 // Inspect captures the exact bytes reviewed for later installation. JSON
 // exposes the manifest only. Directory order and timestamps are irrelevant.
 func Inspect(path string) (Package, error) {
@@ -166,48 +215,30 @@ func Inspect(path string) (Package, error) {
 		return Package{}, err
 	}
 	defer root.Close()
+	remaining := maxEntries
+	names, err := paths(root, "", &remaining, 0)
+	if err != nil {
+		return Package{}, err
+	}
+	sort.Strings(names)
 	var p Package
-	total, entries := 0, 0
-	err = filepath.WalkDir(path, func(file string, e fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if path == file {
-			return nil
-		}
-		entries++
-		rel, err := filepath.Rel(path, file)
-		if err != nil || entries > maxEntries || strings.Count(rel, "/") > 16 || e.Name() == ".git" || e.Type()&os.ModeSymlink != 0 {
-			return ErrInvalid
-		}
-		if e.IsDir() {
-			return nil
-		}
-		if !e.Type().IsRegular() {
-			return ErrInvalid
-		}
+	total := 0
+	for _, rel := range names {
 		f, err := readFile(root, rel)
 		if err != nil {
-			return err
+			return Package{}, err
 		}
 		total += f.Size
 		if total > maxTotal {
-			return ErrInvalid
+			return Package{}, ErrInvalid
 		}
 		if rel == "SKILL.md" {
-			if !utf8.Valid(f.data) {
-				return ErrInvalid
-			}
-			p.Metadata, err = header(bytes.NewReader(f.data), filepath.Base(path))
+			p.Metadata, err = instructions(f.data, filepath.Base(path))
 			if err != nil {
-				return err
+				return Package{}, err
 			}
 		}
 		p.Files = append(p.Files, f)
-		return nil
-	})
-	if err != nil {
-		return Package{}, err
 	}
 	if p.Name == "" {
 		return Package{}, fmt.Errorf("%w: missing SKILL.md", ErrInvalid)
