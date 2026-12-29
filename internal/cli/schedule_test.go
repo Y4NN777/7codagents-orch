@@ -85,7 +85,10 @@ func TestScheduleCLI(t *testing.T) {
 	}
 }
 
-func TestInterruptProvider(t *testing.T) {
+func TestInterruptProvider(t *testing.T) { interruptProvider(t, false) }
+func TestRevokeProvider(t *testing.T)    { interruptProvider(t, true) }
+
+func interruptProvider(t *testing.T, revoke bool) {
 	if os.Getenv("ORCH_VERIFY_ISOLATION") != "1" {
 		t.Skip("requires bwrap")
 	}
@@ -119,7 +122,11 @@ func TestInterruptProvider(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	time.Sleep(250 * time.Millisecond)
-	if code, e := runDB(t, db, "workflow", "cancel", "--session", "S"); code != 0 || resultMap(t, e)["state"] != "stop_requested" {
+	if revoke {
+		if err := os.Remove(profile); err != nil {
+			t.Fatal(err)
+		}
+	} else if code, e := runDB(t, db, "workflow", "cancel", "--session", "S"); code != 0 || resultMap(t, e)["state"] != "stop_requested" {
 		t.Fatal(code, e)
 	}
 	select {
@@ -130,5 +137,11 @@ func TestInterruptProvider(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		<-done
 		t.Fatal("cancellation did not interrupt execution")
+	}
+	if revoke {
+		code, e := runDB(t, db, "workflow", "status", "--session", "S")
+		if code != 0 || resultMap(t, e)["state"] != "stop_requested" {
+			t.Fatal(code, e)
+		}
 	}
 }

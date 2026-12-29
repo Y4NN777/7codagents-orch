@@ -129,6 +129,11 @@ func (a *App) workflowCommand(args []string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	reviewed := sha256.Sum256(raw)
+	authorized := func() bool {
+		current, readErr := contractFile(*profile, 65536)
+		return readErr == nil && sha256.Sum256(current) == reviewed
+	}
 	p, err := policy.Parse(raw)
 	if err != nil {
 		return nil, usagef("invalid profile")
@@ -207,13 +212,13 @@ func (a *App) workflowCommand(args []string) (any, error) {
 				return st.Dispatch(ctx, *session)
 			case "wait":
 				if count != 1 {
-					return waitSeries(ctx, st, *session, contract, count, p, w, adapter)
+					return waitSeries(ctx, st, *session, contract, count, p, w, adapter, authorized)
 				}
-				if err := awaitDispatch(ctx, st, *session, contract); err != nil {
+				if err := awaitDispatch(ctx, st, *session, contract, authorized); err != nil {
 					return nil, storeError(err)
 				}
 			}
-			return executeClaim(ctx, st, *session, contract, p, w, adapter)
+			return executeClaim(ctx, st, *session, contract, p, w, adapter, authorized)
 		})
 	}
 	return workflowResult(workflow.Run(context.Background(), p, w))
@@ -234,9 +239,12 @@ func workflowResult(report workflow.Report, err error) (any, error) {
 }
 
 // Waiters have no lease. The database arbitrates the actual dispatch after
-// the deadline and the caller rechecks policy on its in-memory snapshot.
-func awaitDispatch(ctx context.Context, st store.Store, id, contract string) error {
+// the deadline. A changed or missing profile invalidates the current waiter.
+func awaitDispatch(ctx context.Context, st store.Store, id, contract string, authorized func() bool) error {
 	for {
+		if !authorized() {
+			return policy.ErrDenied
+		}
 		d, err := st.Dispatch(ctx, id)
 		if err != nil {
 			return err
@@ -261,7 +269,7 @@ func awaitDispatch(ctx context.Context, st store.Store, id, contract string) err
 
 // Stop work on lost authority or an unreadable reservation. A successful
 // stop request alone never claims that all external effects have ceased.
-func supervise(ctx context.Context, stop context.CancelFunc, st store.Store, id string) {
+func supervise(ctx context.Context, stop context.CancelFunc, st store.Store, id string, authorized func() bool) {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -269,6 +277,11 @@ func supervise(ctx context.Context, stop context.CancelFunc, st store.Store, id 
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if !authorized() {
+				stop()
+				_ = st.CancelDispatch(context.Background(), id)
+				return
+			}
 			d, err := st.Dispatch(ctx, id)
 			if err != nil || d.State != "reserved" {
 				stop()
@@ -322,25 +335,33 @@ func capabilities(p policy.Profile, adapter *provider.Adapter) map[string]any {
 	return map[string]any{"backend": "local", "timeout_seconds": p.TimeoutSeconds, "tools": tools, "executed": false}
 }
 
-func executeClaim(ctx context.Context, st store.Store, id, contract string, p policy.Profile, w workflow.Spec, adapter *provider.Adapter) (any, error) {
+func executeClaim(ctx context.Context, st store.Store, id, contract string, p policy.Profile, w workflow.Spec, adapter *provider.Adapter, authorized func() bool) (any, error) {
 	reserved := false
 	live, stop := context.WithCancel(ctx)
 	defer stop()
 	joined := make(chan struct{})
 	report, err := workflow.RunWithProvider(live, p, w, adapter, func() error {
+		if !authorized() {
+			return policy.ErrDenied
+		}
 		if err := st.Reserve(ctx, id, contract); err != nil {
 			return storeError(err)
 		}
 		reserved = true
 		go func() {
 			defer close(joined)
-			supervise(live, stop, st, id)
+			supervise(live, stop, st, id, authorized)
 		}()
 		return nil
 	})
 	if reserved {
 		stop()
 		<-joined
+		if !authorized() {
+			_ = st.CancelDispatch(ctx, id)
+			report.Passed = false
+			return report, storeError(policy.ErrDenied)
+		}
 		report.Passed = err == nil && report.Passed
 		data, mErr := json.Marshal(report)
 		if mErr != nil {
@@ -358,7 +379,7 @@ func executeClaim(ctx context.Context, st store.Store, id, contract string, p po
 	return workflowResult(report, err)
 }
 
-func waitSeries(ctx context.Context, st store.Store, prefix, contract string, count int, p policy.Profile, w workflow.Spec, adapter *provider.Adapter) (any, error) {
+func waitSeries(ctx context.Context, st store.Store, prefix, contract string, count int, p policy.Profile, w workflow.Spec, adapter *provider.Adapter, authorized func() bool) (any, error) {
 	if count < 2 || count > 1000 || !mission.ValidID(fmt.Sprintf("%s.%d", prefix, count)) {
 		return nil, usagef("wait requires a bounded series of 2 to 1000 occurrences")
 	}
@@ -377,10 +398,10 @@ func waitSeries(ctx context.Context, st store.Store, prefix, contract string, co
 		if d.State == "verified" || d.State == "cancelled" {
 			continue
 		}
-		if e := awaitDispatch(ctx, st, d.Session, contract); e != nil {
+		if e := awaitDispatch(ctx, st, d.Session, contract, authorized); e != nil {
 			return nil, storeError(e)
 		}
-		if result, e := executeClaim(ctx, st, d.Session, contract, p, w, adapter); e != nil {
+		if result, e := executeClaim(ctx, st, d.Session, contract, p, w, adapter, authorized); e != nil {
 			return result, e
 		}
 		finished, e := st.Dispatch(ctx, d.Session)
