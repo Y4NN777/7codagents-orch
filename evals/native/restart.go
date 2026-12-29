@@ -21,6 +21,10 @@ type restartRecord struct {
 	Started, Finished time.Time
 	Process           int
 	WorkspaceDigest   string
+	Strategy          string                `json:",omitempty"`
+	Recovered         bool                  `json:",omitempty"`
+	Staged            bool                  `json:",omitempty"`
+	Estimate          *contextpack.Estimate `json:",omitempty"`
 }
 type dispatchTurn func(*sessionRecord, string, string, []byte) ([]byte, error)
 
@@ -101,14 +105,29 @@ func runRestart(root, provider string, turn int, out io.Writer, dispatch dispatc
 		}
 		mode = "restart-focused"
 	}
-	t, name, want, e := f.compile(turn-1, model, cp, prev.Session, prev.Used, mode)
+	format, path := os.Getenv("ORCH_EVAL_FORMAT"), os.Getenv("ORCH_EVAL_LEDGER")
+	basis := "reported"
+	if provider == "codex" {
+		basis = "estimated"
+	}
+	var history *contextpack.History
+	strategy := format
+	if format == "" {
+		format = "auto"
+	} else if format == "auto" {
+		history, e = contextpack.ReadHistory(path, "release", basis)
+		if e != nil {
+			return e
+		}
+	}
+	t, name, want, e := f.render(turn-1, model, cp, prev.Session, prev.Used, mode, format, history)
 	if e != nil {
 		return e
 	}
 	if len(t.Sources)+t.Reused != records || f.verify(name, want) == nil {
 		return continuity.ErrState
 	}
-	s := restartRecord{Started: time.Now().UTC(), Process: os.Getpid(), sessionRecord: sessionRecord{trial: trial{Provider: provider, Arm: mode, Status: "failed"}, id: prev.Session, Turn: turn, Sent: len(t.Sources), Reused: t.Reused, PromptTokens: t.Tokens, PromptDigest: t.Digest, Format: t.Format, Remaining: t.TokenLimit}}
+	s := restartRecord{Strategy: strategy, Recovered: lease.Recovered, Estimate: t.Economy, Started: time.Now().UTC(), Process: os.Getpid(), sessionRecord: sessionRecord{trial: trial{Provider: provider, Arm: mode, Status: "failed"}, id: prev.Session, Turn: turn, Sent: len(t.Sources), Reused: t.Reused, PromptTokens: t.Tokens, PromptDigest: t.Digest, Format: t.Format, Remaining: t.TokenLimit}}
 	rollout, e := dispatch(&s.sessionRecord, f.work, t.Text, prev.Rollout)
 	defer clear(rollout)
 	if s.Results == 1 {
@@ -133,10 +152,32 @@ func runRestart(root, provider string, turn int, out io.Writer, dispatch dispatc
 		s.WorkspaceDigest, e = workspace.ArtifactDigest(f.work)
 	}
 	if e == nil {
-		e = lease.Commit(continuity.Snapshot{Session: s.id, Artifact: s.WorkspaceDigest, Used: prev.Used + t.Tokens + int(*s.Tokens.Output), Context: data, Rollout: rollout})
+		e = lease.Stage(continuity.Snapshot{Session: s.id, Artifact: s.WorkspaceDigest, Used: prev.Used + t.Tokens + int(*s.Tokens.Output), Context: data, Rollout: rollout})
 	}
 	if e == nil {
 		s.Status, s.Decision, s.Digest = "passed", "READY", sum([]byte(want))
+	}
+	if path != "" && s.Results == 1 && s.SessionHash != "" {
+		cost := s.ReportedUSD
+		if provider == "codex" {
+			cost = s.EstimatedUSD
+		}
+		if cost != nil {
+			kind := "focused"
+			if turn == 1 || s.Sent == records {
+				kind = "full"
+			}
+			obs := contextpack.Observation{ID: s.SessionHash + "-" + strconv.Itoa(turn), Workload: "release", Basis: basis, Model: model, Format: s.Format, Mode: kind, USD: *cost, Verified: e == nil}
+			if err := contextpack.Record(path, obs); err != nil {
+				return err
+			}
+		}
+	}
+	if e == nil {
+		s.Staged = os.Getenv("ORCH_EVAL_STOP_AFTER_STAGE") == strconv.Itoa(turn)
+		if !s.Staged {
+			e = lease.Finish()
+		}
 	}
 	s.Finished = time.Now().UTC()
 	if writeErr := json.NewEncoder(out).Encode(s); writeErr != nil {
