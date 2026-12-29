@@ -99,17 +99,26 @@ func unique(d *json.Decoder, depth int) error {
 	return err
 }
 
-func Parse(data []byte) (Profile, error) {
-	var p Profile
-	if len(data) > 65536 || !utf8.Valid(data) || !json.Valid(data) {
-		return p, errors.New("invalid policy JSON or size")
+// DecodeContract rejects ambiguous keys, nulls and unknown fields in
+// shallow, lower-case policy and tool contracts.
+func DecodeContract(data []byte, target any) error {
+	if !utf8.Valid(data) || !json.Valid(data) {
+		return errors.New("invalid JSON")
 	}
 	if err := unique(json.NewDecoder(bytes.NewReader(data)), 0); err != nil {
-		return p, err
+		return err
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	if err := d.Decode(&p); err != nil {
+	return d.Decode(target)
+}
+
+func Parse(data []byte) (Profile, error) {
+	var p Profile
+	if len(data) > 65536 {
+		return Profile{}, errors.New("invalid policy size")
+	}
+	if err := DecodeContract(data, &p); err != nil {
 		return Profile{}, err
 	}
 	if p.Version != 1 || p.MaxAttempts < 1 || p.TimeoutSeconds < 1 || p.TimeoutSeconds > 86400 || !filepath.IsAbs(p.WorkspaceRoot) || filepath.Clean(p.WorkspaceRoot) != p.WorkspaceRoot || len(p.Rules) == 0 {
