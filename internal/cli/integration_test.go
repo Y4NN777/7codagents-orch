@@ -151,3 +151,23 @@ func TestIntegrationRecoveryCLI(t *testing.T) {
 		t.Fatal("inspection changed refs")
 	}
 }
+
+func TestIntegrationPlanAmbiguity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "plan")
+	for _, body := range []string{
+		`{"version":1,"id":"x","ID":"y"}`,
+		`{"version":1,"version":1}`,
+		`{"version":1,"batch":null}`,
+		`{"version":2,"batch":{"mission":"M","mission":"N"}}`,
+		`{"version":2,"batch":{},"Changes":[{"format":"bundle-v2","Format":""}]}`,
+		`{"version":2,"batch":{},"Changes":[{"Paths":["a"],"paths":["b"]}]}`,
+		`{"version":1,"checK":"x"}`,
+	} {
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if code, _ := runDB(t, dbPath(t), "integration", "preview", "--plan", path); code != ExitUsage {
+			t.Errorf("accepted ambiguous plan %s (exit %d)", body, code)
+		}
+	}
+}

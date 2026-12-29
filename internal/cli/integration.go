@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"os"
 	"strings"
@@ -11,6 +9,7 @@ import (
 
 	"github.com/Y4NN777/7codagents-orch/internal/integration"
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
+	"github.com/Y4NN777/7codagents-orch/internal/policy"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
@@ -50,9 +49,7 @@ func integrationCommand(open storeOpener, args []string) (any, error) {
 		Version int `json:"version"`
 		integration.Plan
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&p) != nil || dec.Decode(new(any)) != io.EOF || !((p.Version == 1 && p.Batch == nil) || (p.Version == 2 && p.Batch != nil)) {
+	if policy.DecodeLegacyContract(raw, &p) != nil || !((p.Version == 1 && p.Batch == nil) || (p.Version == 2 && p.Batch != nil)) {
 		return nil, usagef("invalid integration plan")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

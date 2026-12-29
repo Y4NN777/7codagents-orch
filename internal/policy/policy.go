@@ -64,7 +64,7 @@ type Decision struct {
 
 // Reject ambiguity before decoding into structs (encoding/json folds case
 // and replaces earlier occurrences of duplicate keys).
-func unique(d *json.Decoder, depth int) error {
+func unique(d *json.Decoder, depth int, mixedCase bool) error {
 	if depth > 4 {
 		return errors.New("invalid nesting")
 	}
@@ -86,12 +86,18 @@ func unique(d *json.Decoder, depth int) error {
 				return err
 			}
 			key, ok := k.(string)
+			if mixedCase {
+				if strings.Trim(key, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_") != "" {
+					return errors.New("invalid field")
+				}
+				key = strings.ToLower(key)
+			}
 			if !ok || seen[key] || strings.Trim(key, "abcdefghijklmnopqrstuvwxyz_") != "" {
 				return errors.New("duplicate or invalid field")
 			}
 			seen[key] = true
 		}
-		if err := unique(d, depth+1); err != nil {
+		if err := unique(d, depth+1, mixedCase); err != nil {
 			return err
 		}
 	}
@@ -102,10 +108,21 @@ func unique(d *json.Decoder, depth int) error {
 // DecodeContract rejects ambiguous keys, nulls and unknown fields in
 // shallow, lower-case policy and tool contracts.
 func DecodeContract(data []byte, target any) error {
+	return decodeContract(data, target, false)
+}
+
+// DecodeLegacyContract accepts ASCII field names emitted by older Go
+// serializers. Reject duplicate keys even when their casing differs.
+// New policy and tool formats should use DecodeContract.
+func DecodeLegacyContract(data []byte, target any) error {
+	return decodeContract(data, target, true)
+}
+
+func decodeContract(data []byte, target any, mixedCase bool) error {
 	if !utf8.Valid(data) || !json.Valid(data) {
 		return errors.New("invalid JSON")
 	}
-	if err := unique(json.NewDecoder(bytes.NewReader(data)), 0); err != nil {
+	if err := unique(json.NewDecoder(bytes.NewReader(data)), 0, mixedCase); err != nil {
 		return err
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
