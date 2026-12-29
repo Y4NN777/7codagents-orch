@@ -539,3 +539,66 @@ directory as --source to review and import it into another profile.
 Compare the preview digest to the exported digest. The recipient records
 the local import path as origin. Private profile history and controls stay
 with the sender. Review package content for sensitive files before sharing.
+
+### Coordinated local assignments
+
+Use `mission run --host batch --parallel 2 --timeout 30s` with the normal
+mission ID, source and new workspace. The controller runs up to eight
+independent workers concurrently. Each reads its own pinned Bash script
+and verified outputs of direct prerequisites. The controller publishes a
+new results/ directory only after all tasks pass. The mission still requires
+its independent checks and explicit approval.
+
+The following rules belong in a [version 1 policy](../policies/README.md)
+with a private workspace root, a positive attempt budget and a timeout of
+at least 30 seconds. Both require_isolation and no_network can be enabled.
+
+```json
+[
+  {"actor":"operator","action":"launch","resource":"batch","effect":"approve"},
+  {"actor":"controller","action":"delegate","resource":"isolated-bash","effect":"allow"},
+  {"actor":"operator","action":"verify","resource":"batch","effect":"allow"},
+  {"actor":"operator","action":"approve","resource":"batch","effect":"allow"}
+]
+```
+
+Each task contract is `v1:OUTPUT:SCRIPT_SHA256:OUTPUT_SHA256`. Use plain
+lowercase hex for both digests. File names use the task identifier syntax.
+The script lives at tasks/ID.sh in the source. For example, given a mission
+M in Draft or Ready and a source at $src, create two producers and a consumer.
+
+```bash
+mkdir -p "$src/tasks"
+printf '%s\n' 'printf A' > "$src/tasks/A.sh"
+printf '%s\n' 'printf B' > "$src/tasks/B.sh"
+printf '%s\n' 'cat one two' > "$src/tasks/C.sh"
+add_assignment() {
+  local task="$1" output="$2" expected="$3" script_hash output_hash
+  shift 3
+  script_hash=$(sha256sum < "$src/tasks/$task.sh" | cut -d' ' -f1)
+  output_hash=$(printf '%s' "$expected" | sha256sum | cut -d' ' -f1)
+  orch mission task add --id M --task "$task" \
+    --contract "v1:$output:$script_hash:$output_hash" "$@"
+}
+add_assignment A one A
+add_assignment B two B
+add_assignment C both AB --needs A=one --needs B=two
+```
+
+Pin a separate check at creation for the integrated output results/both.
+After launch authorization, inspect assignment.started, assignment.verified
+and assignment.failed in the run journal. A change to the graph or
+parallelism invalidates the earlier launch digest. The current batch host
+supports 1–32 tasks, 64 KiB scripts and 1 MiB stdout per task. It requires
+Linux and system bubblewrap. Standard error is discarded. Scripts receive a
+private temporary filesystem and read-only inputs. Use trusted scripts only.
+No CPU or memory quota is provided. A missing prerequisite, execution failure,
+output mismatch or publication conflict prevents a successful batch.
+
+### Readiness before approval
+
+Run `orch mission readiness --id M --expect REV --receipt RECEIPT` to
+check the latest READY receipt against the current workspace. This operation
+uses the same review grant as approve and returns the checked receipt without
+advancing the mission. Approval always repeats the validation. A successful
+preview grants no authority to publish, deploy or merge.
