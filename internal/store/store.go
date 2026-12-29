@@ -41,6 +41,7 @@ type Store interface {
 	Dispatch(context.Context, string) (Dispatch, error)
 	PutNote(context.Context, Note, int64) (Note, error)
 	ChangeNote(context.Context, string, string, int64, string, string) error
+	SummarizeSessions(context.Context, string, string, string) (SessionSummary, error)
 	SearchSessions(context.Context, string, string, string) ([]SessionMatch, error)
 	SearchNotes(context.Context, string, string) ([]Note, error)
 	Verify(context.Context, string, int64) (mission.Event, error)
@@ -178,4 +179,22 @@ type SessionMatch struct {
 	Note     string `json:"note_id"`
 	Revision int64  `json:"note_revision"`
 	Digest   string `json:"note_digest"`
+}
+
+// SessionSummary is recomputed from visible inputs. It must not be persisted
+// as an independent note that outlives corrections or revocations.
+type SessionSummary struct {
+	Mission       string           `json:"mission_id"`
+	Scope         string           `json:"scope"`
+	MatchedPairs  int              `json:"matched_pairs"`
+	Runs          int              `json:"runs"`
+	Outcomes      map[string]int   `json:"outcomes"`
+	LatestRun     string           `json:"latest_run,omitempty"`
+	LatestOutcome string           `json:"latest_outcome,omitempty"`
+	Excerpts      []SessionExcerpt `json:"untrusted_excerpts"`
+}
+type SessionExcerpt struct {
+	SessionMatch
+	Text      string `json:"text"`
+	Truncated bool   `json:"truncated"`
 }

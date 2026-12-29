@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestManagedBudget(t *testing.T) {
@@ -333,5 +335,60 @@ func TestReconcileBeforeRegistration(t *testing.T) {
 	}
 	if err := db.RecordProcess(ctx, "M", a.RunID, 813, "boot:8"); !errors.Is(err, store.ErrAttemptNotActive) {
 		t.Fatal(err)
+	}
+}
+
+func TestSessionSummaryBeyondSearchPage(t *testing.T) {
+	db, _ := openTemp(t)
+	ctx := context.Background()
+	readyMission(t, db, "M")
+	readyMission(t, db, "Origin")
+	manifest := store.ContextManifest{Scope: "private", Revision: 2}
+	for i := 0; i < 105; i++ {
+		n, err := db.PutNote(ctx, store.Note{Scope: "private", ID: fmt.Sprintf("n%d", i), Body: fmt.Sprintf("Résumé %d ", i%10) + strings.Repeat("界", 150), Mission: "Origin"}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest.Sources = append(manifest.Sources, store.ContextSource{Scope: n.Scope, ID: n.ID, Mission: n.Mission, Revision: n.Revision, SourceRevision: n.SourceRevision, Digest: n.Digest})
+	}
+	_, a, _, err := db.BeginHostRun(ctx, "M", 2, store.HostWorkspace{Root: "/work", Context: &manifest}, nil, "codex", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err = db.FinishRun(ctx, "M", a.RunID, store.RunResult{Outcome: store.RunExited}, at); err != nil {
+		t.Fatal(err)
+	}
+	read := func(scope string) store.SessionSummary {
+		t.Helper()
+		s, err := db.SummarizeSessions(ctx, scope, "résumé", "M")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := read("private")
+	if s.MatchedPairs != 105 || s.Runs != 1 || s.Outcomes[string(store.RunExited)] != 1 || s.LatestRun != a.RunID || len(s.Excerpts) != 8 {
+		t.Fatal(s)
+	}
+	for _, e := range s.Excerpts {
+		if !utf8.ValidString(e.Text) || !e.Truncated || len(e.Text) > 256 || !strings.HasPrefix(e.Text, "Résumé") {
+			t.Fatal(e)
+		}
+	}
+	if read("shared").Runs != 0 || read("project").Runs != 0 {
+		t.Fatal("scope leak")
+	}
+	if err := db.ChangeNote(ctx, "private", "n104", 1, "delete", ""); err != nil {
+		t.Fatal(err)
+	}
+	if after := read("private"); after.Runs != 0 || len(after.Excerpts) != 0 {
+		t.Fatal(after)
+	}
+}
+
+func TestSessionSummaryFocus(t *testing.T) {
+	text, cut := focusedExcerpt(strings.Repeat("界", 300)+"\nRésumé  relevant", []string{"résumé"})
+	if !cut || !strings.Contains(text, "Résumé relevant") || len(text) > 256 || !utf8.ValidString(text) {
+		t.Fatal(text)
 	}
 }
