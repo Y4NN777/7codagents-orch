@@ -47,6 +47,18 @@ else
   bad "mission smoke"
 fi
 
+if [[ ${ORCH_VERIFY_MCP:-0} == 1 ]]; then
+  if (cd cmd/orch-mcp && go mod verify && go vet ./... &&
+      go build -o ../../var/bin/orch-mcp . &&
+      ORCH_MCP_BINARY="$root/var/bin/orch-mcp" go test -race -count=1 ./...); then
+    note "MCP stdio and isolated relay ok"
+  else
+    bad "MCP server"
+  fi
+else
+  note "MCP skipped (set ORCH_VERIFY_MCP=1)"
+fi
+
 if [[ ${ORCH_VERIFY_DELIVERY:-0} == 1 ]]; then
   if tests/delivery-smoke.sh; then note "delivery smoke ok"; else bad "delivery smoke"; fi
 else
