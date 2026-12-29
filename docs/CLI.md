@@ -1415,9 +1415,15 @@ of the contract, workflow and report. Raw reports stay local. Cancelled
 occurrences are skipped. Use `--follow` to wait for pending occurrences.
 For a timer, run `workflow deliver --channel sender.json --ready`
 after each tick. This sends available summaries in one pass and returns
-`receipts` alongside a `pending` list. An empty receipts object with
-pending IDs does not establish delivery. Acknowledgements refer only to
-the listed terminal reports. Transport or authorization errors still
+three fields. `receipts` maps delivered IDs to acknowledgement digests
+and skipped cancellations to the literal `cancelled`. `pending` lists
+scheduled, reserved, leased or reported IDs. `unresolved` maps expired
+leases to `unknown` and active stop requests to `stop_requested`.
+These unresolved IDs retain their budget holds and produce no message.
+Inspect them separately even when the scan succeeds. A series is fully
+accounted for only when both `pending` and `unresolved` are empty.
+Default delivery and `--follow` still fail on unresolved operations.
+Transport or authorization errors still
 fail the command. Use either `--ready` or `--follow` per invocation.
 On interruption or uncertain delivery, rerun the same delivery command.
 The inbox accepts identical retries and rejects changed data under the

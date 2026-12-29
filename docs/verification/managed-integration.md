@@ -139,3 +139,28 @@ The full root command above passed on tree
 `fdfbb3bc054674411b34ddefb77451cee0c3a4fc` (`468110c`) with all six
 optional switches enabled, including host registration and distributed
 delivery. This was a local archive run.
+
+## Recurring delivery after interruption
+
+On `967b9b7`, `TestReadyDeliverySeparatesUnresolved` reproduced
+`delivery_refused` when a reopened SQLite series contained an expired
+lease, an active stop request, a cancellation and a scheduled occurrence.
+At `a2d9165`, the ready scan classified all four while preserving 20 of
+30 synthetic nUSD on hold. Strict and follow modes continued to refuse.
+The targeted race tests also covered competing claims and budget limits.
+
+At `ec1d2bd` the staged build passed
+`ORCH_VERIFY_ISOLATION=1 tests/delivery-smoke.sh`. A stopped remote
+worker was first in the grant. The local result following it reached the
+other inbox over mTLS. Recreating the listener and resending returned
+identical acknowledgements. The stopped session produced no inbox row
+and retained its 10 nUSD reservation.
+
+At `30a2f8d`, the staged static binary passed `TestDistributedPeers` in
+43.330 s. With the controller offline and worker recreated, a 15 nUSD
+series refused a second 10 nUSD claim. Settling the first occurrence
+at 5 nUSD twice across another worker replacement left exactly 10 nUSD
+available. After the second tick and duplicate delivery the ledger
+contained 5 charged, 10 held and zero remaining. These are fixture
+amounts. Both container filesystems used persistent local bind mounts.
+This exercise covers process and container loss on one host.
