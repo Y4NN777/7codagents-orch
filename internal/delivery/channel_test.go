@@ -442,3 +442,57 @@ func TestDeliveryRevokedDuringAck(t *testing.T) {
 		t.Fatal("original message lost", err)
 	}
 }
+
+// Remove the client grant after the receiver reads the requested state.
+// A cancellation can have committed even when the caller loses authority.
+type revokeOnRead struct {
+	store.Store
+	path <-chan string
+}
+
+func (s revokeOnRead) Dispatch(ctx context.Context, id string) (store.Dispatch, error) {
+	d, err := s.Store.Dispatch(ctx, id)
+	select {
+	case path := <-s.path:
+		if e := os.Remove(path); e != nil {
+			return store.Dispatch{}, e
+		}
+	default:
+	}
+	return d, err
+}
+
+func TestControlRevokedDuringReply(t *testing.T) {
+	for _, action := range []string{"status", "cancel"} {
+		t.Run(action, func(t *testing.T) {
+			remove := make(chan string, 1)
+			ctx, db, server, client, config := channelWithStore(t, func(db store.Store) store.Store {
+				return revokeOnRead{db, remove}
+			})
+			server.Mode, client.Mode = "supervise", "supervise"
+			if err := os.Rename(config("next", server), filepath.Join(filepath.Dir(server.Cert), "server")); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Schedule(ctx, "S", client.Contract, 1); err != nil {
+				t.Fatal(err)
+			}
+			path := config("operator", client)
+			remove <- path
+			got, err := client.Control(ctx, path, action, "S")
+			wantErr, wantState := ErrDenied, "scheduled"
+			if action == "cancel" {
+				wantErr, wantState = ErrUnknown, "cancelled"
+			}
+			if err != wantErr || got.Session != "" {
+				t.Errorf("revoked client received %q, %v", got.State, err)
+			}
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatal("grant was not removed", err)
+			}
+			current, err := client.Control(ctx, config("new-operator", client), "status", "S")
+			if err != nil || current.State != wantState {
+				t.Fatal(current, err)
+			}
+		})
+	}
+}

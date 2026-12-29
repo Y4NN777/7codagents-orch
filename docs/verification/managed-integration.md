@@ -584,3 +584,12 @@ sender accepted a digest after revocation. It now reports unconfirmed
 delivery. Only the identical authorized replay receives a digest and
 the original inbox bytes stay intact. Run
 `go test -race ./internal/delivery -run TestDeliveryRevokedDuringAck`.
+
+## Operator revocation during a response
+
+`TestControlRevokedDuringReply` removes the operator grant after a real
+dispatch read. The fixture now replaces the server grant by rename to
+avoid a partial read during startup. Before the fix both status and
+cancel returned state to the revoked operator. Status is now refused,
+and cancellation is unconfirmed. A fresh authorized status request
+observes scheduled and cancelled respectively.

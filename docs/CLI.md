@@ -1712,7 +1712,10 @@ orch --json workflow cancel --remote operator.json --session daily.1
 ```
 
 The listener reloads grants on each `POST /v1/control`. The operator
-requires a matching remote session and contract in the response. It never
+checks its grant again before accepting the response and requires a
+matching session and contract. Revocation during a status request suppresses
+the response. During cancellation it returns `delivery_unconfirmed` because
+the stop may have committed. Check status with a current grant. It never
 falls back to the local database when the endpoint fails. A pending timer
 can become `cancelled`. For active work, `stop_requested` records intent
 and prevents late publication. Query status after an uncertain response.

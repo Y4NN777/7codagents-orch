@@ -37,6 +37,14 @@ func (c Config) Control(ctx context.Context, path, action, id string) (store.Dis
 	if e != nil {
 		return store.Dispatch{}, e
 	}
+	if !c.Current(path) {
+		// The controller may have committed a cancellation before the
+		// grant changed. Only a fresh authorized observation can tell.
+		if action == "cancel" {
+			return store.Dispatch{}, ErrUnknown
+		}
+		return store.Dispatch{}, ErrDenied
+	}
 	var d store.Dispatch
 	if policy.DecodeContract([]byte(raw), &d) != nil || d.Contract != c.Contract || d.Session != id || d.State == "" || action == "cancel" && !stopping(d.State) {
 		return store.Dispatch{}, ErrUnknown
