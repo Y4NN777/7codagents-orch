@@ -42,6 +42,8 @@ func (a *App) missionCmd(args []string) (any, error) {
 		return missionCreate(open, args[1:])
 	case "context":
 		return a.missionContext(open, args[1:])
+	case "feedback":
+		return missionFeedback(open, args[1:])
 	case "graph":
 		return missionGraph(open, args[1:])
 	case "trace":

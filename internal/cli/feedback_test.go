@@ -1,0 +1,75 @@
+package cli
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"fmt"
+	"github.com/Y4NN777/7codagents-orch/internal/host"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestSkillFeedback(t *testing.T) {
+	db := dbPath(t)
+	src, ws := newSource(t), filepath.Join(t.TempDir(), "work")
+	script := "test -f done\n"
+	if err := os.WriteFile(filepath.Join(src, "test.sh"), []byte(script), 0600); err != nil {
+		t.Fatal(err)
+	}
+	call := func(want int, args ...string) map[string]any {
+		t.Helper()
+		code, env := runDB(t, db, append([]string{"mission"}, args...)...)
+		if code != want {
+			t.Fatalf("%v: %d %+v", args, code, env.Error)
+		}
+		if want != 0 {
+			return nil
+		}
+		return resultMap(t, env)
+	}
+	call(0, "create", "--id", "M", "--goal", "greet", "--criterion", "C:write marker", "--constraint", fmt.Sprintf("check:C:%x:test.sh", sha256.Sum256([]byte(script))), "--constraint", "skill:skill-greet:C")
+	call(0, "transition", "--id", "M", "--to", "Ready")
+	root := skillFixture(t)
+	m := call(0, "context", "--id", "M", "--scope", "project", "--query", "greet", "--format", "auto", "--skills", root)
+	digest := m["inputs"].(map[string]any)["skill-greet"]
+	app := newTestApp(&bytes.Buffer{}, &bytes.Buffer{})
+	app.DBPath = db
+	app.Codex = scriptedHost{name: "codex", events: func(spec host.LaunchSpec) []host.Event {
+		if spec.Prompt != m["text"] {
+			t.Fatal("wrong prompt")
+		}
+		return []host.Event{
+			scriptEvent(spec, 1, "one", "run.started", map[string]any{"session_id": "s"}),
+			scriptEvent(spec, 2, "two", "run.terminated", map[string]any{"outcome": "exited", "exit_code": 0, "session_id": "s"}),
+		}
+	}}
+	if code, e := runApp(t, app, "mission", "run", "--id", "M", "--source", src, "--workspace", ws, "--host", "codex", "--timeout", "15s", "--native-opt-in", "--context-digest", m["digest"].(string), "--context-format", "auto", "--context-scope", "project", "--context-query", "greet", "--context-skills", root); code != 0 {
+		t.Fatal(code, e.Error)
+	}
+	report := func(status string) map[string]any {
+		t.Helper()
+		entries := call(0, "feedback", "--id", "M")["skills"].([]any)
+		if len(entries) != 1 {
+			t.Fatal(entries)
+		}
+		entry := entries[0].(map[string]any)
+		if entry["status"] != status || entry["instructions"] != digest {
+			t.Fatal(entry)
+		}
+		return entry
+	}
+	report("loaded")
+	call(ExitBlocked, "verify", "--id", "M", "--expect", "4")
+	if report("failed")["proposal"] == nil {
+		t.Fatal("missing review proposal")
+	}
+	if err := os.WriteFile(filepath.Join(ws, "done"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if report("stale")["proposal"] != nil {
+		t.Fatal("obsolete suggestion")
+	}
+	call(0, "verify", "--id", "M", "--expect", "4")
+	report("verified")
+}
