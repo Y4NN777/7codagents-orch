@@ -15,6 +15,7 @@ import (
 var ErrConflict = errors.New("skill profile conflict")
 
 type Request struct {
+	Peer                                             string
 	Instructions                                     string
 	Suite                                            Suite
 	Evidence                                         string
@@ -27,9 +28,13 @@ type Controls struct {
 }
 
 type Record struct {
-	Instructions string `json:"instructions,omitempty"`
-	Evidence     string `json:"evidence,omitempty"`
-	SuiteDigest  string `json:"suite_digest,omitempty"`
+	Peer           string `json:"peer,omitempty"`
+	PeerDigest     string `json:"peer_digest,omitempty"`
+	PeerSequence   int    `json:"peer_sequence,omitempty"`
+	ApprovalDigest string `json:"approval_digest,omitempty"`
+	Instructions   string `json:"instructions,omitempty"`
+	Evidence       string `json:"evidence,omitempty"`
+	SuiteDigest    string `json:"suite_digest,omitempty"`
 	Controls
 	Sequence int       `json:"sequence"`
 	Action   string    `json:"action"`
@@ -41,6 +46,7 @@ type Record struct {
 	At       time.Time `json:"at"`
 }
 type Preview struct {
+	Comparison *Evaluation `json:"comparison,omitempty"`
 	Record
 	Files    []File `json:"files,omitempty"`
 	Approval string `json:"approval"`
@@ -71,18 +77,30 @@ func lockProfile(path, name string) (profile, func(), error) {
 		f.Close()
 		return p, nil, fmt.Errorf("%w: busy profile", ErrConflict)
 	}
-	p = profile{root: root, name: name, active: filepath.Join(root, "skills", name), state: filepath.Join(root, ".orch-skills", name)}
+	p, err = profileAt(root, name)
+	if err != nil {
+		f.Close()
+		return p, nil, err
+	}
+	return p, func() { f.Close() }, nil
+}
+
+// Caller holds the common profile lock across both histories.
+func profileAt(root, name string) (profile, error) {
+	if !validName(name) {
+		return profile{}, ErrInvalid
+	}
+	p := profile{root: root, name: name, active: filepath.Join(root, "skills", name), state: filepath.Join(root, ".orch-skills", name)}
 	for _, dir := range []string{filepath.Dir(p.active), filepath.Dir(p.state), p.state} {
 		info, err := os.Lstat(dir)
 		if os.IsNotExist(err) {
 			continue
 		}
 		if err != nil || !info.IsDir() {
-			f.Close()
-			return p, nil, fmt.Errorf("%w: unsafe profile directory", ErrConflict)
+			return p, fmt.Errorf("%w: unsafe profile directory", ErrConflict)
 		}
 	}
-	return p, func() { f.Close() }, nil
+	return p, nil
 }
 func (p profile) revision(n int) string { return filepath.Join(p.state, fmt.Sprintf("%09d", n)) }
 
@@ -228,6 +246,11 @@ func Change(r Request) (Preview, error) {
 			return v, ErrConflict
 		}
 		v.Pin = ""
+	case "consolidate", "archive":
+		pkg, err = p.consolidate(r, &v, history)
+		if err != nil {
+			return Preview{}, err
+		}
 	case "disable":
 		if current == "" {
 			return v, ErrConflict
@@ -292,6 +315,7 @@ func Change(r Request) (Preview, error) {
 	if v.Approval != r.Approval {
 		return Preview{}, fmt.Errorf("%w: stale approval", ErrConflict)
 	}
+	v.ApprovalDigest = v.Approval
 	v.At = time.Now().UTC()
 	if err := p.activate(v.Record, pkg); err != nil {
 		return Preview{}, err

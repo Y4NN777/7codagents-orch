@@ -54,6 +54,13 @@ func Evaluate(previous, candidate string, s Suite) (Evaluation, error) {
 	if old.Name != next.Name || old.Digest == next.Digest {
 		return Evaluation{}, ErrInvalid
 	}
+	return comparePackages(old, next, s)
+}
+
+func comparePackages(old, next Package, s Suite) (Evaluation, error) {
+	if s.Version != "1" || len(s.Cases) == 0 || len(s.Cases) > 128 {
+		return Evaluation{}, ErrInvalid
+	}
 	payload, err := json.Marshal(s)
 	if err != nil {
 		return Evaluation{}, err
