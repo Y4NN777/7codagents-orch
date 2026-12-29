@@ -52,43 +52,30 @@ Both modes are intended to keep the engineer in control of important decisions a
 
 ## Development status
 
-**Early development — P0.4 isolation boundary validated in a Docker dev container; live host preflight available, live success pending**
+**Early development — [P0 complete](docs/socle.md).** The first managed feature mission passed on Linux with Claude Code and Codex.
 
 Currently implemented:
 
 - Mission management and task dependency validation.
+- [Scoped mission policies](policies/README.md) and a [first offline mixed mission](docs/verification/P0.6-mixed.md) with a simulated child and a direct file check.
+- [Matched Claude Code and Codex trials](docs/verification/P0.6-native.md) with independent checks and cost records.
+- [Independent checks and receipt approval](docs/CLI.md#verify-and-approve-a-trusted-local-fixture) for trusted local and simulated missions.
+- [Isolated verification](docs/CLI.md#verify-native-working-files) of native working files on supported Linux hosts.
 - Persistent state and event history using SQLite.
 - Simulated agent execution and fake-host mission runs.
 - Disposable Git workspaces for trusted fixtures.
 - Process supervision, deadlines and cancellation.
 - Persistent execution attempts, crash reconciliation and durable host observations.
 - Bounded host payload policy with digest-by-default content and spooled event delivery.
-- Claude Code and Codex host adapters behind the Host port, requiring a verified isolation boundary and deadline; exercised only against deterministic stubs so far.
-- Opt-in local isolation (`mission run --isolate`) and explicit gated native mission runs (`--native-opt-in`), both requiring a probed isolation boundary.
+- Claude Code and Codex host adapters behind the Host port, requiring a verified isolation boundary and deadline.
+- Opt-in local isolation and gated native mission runs.
 
-Neither native adapter is verified against a live service: `mission run`
-reaches them only through explicit non-default `--native-opt-in` with a
-prompt, deadline and verified isolation boundary, and deterministic
-injected-host tests are the only successful-execution evidence. Earlier
-owner-authorized live smoke attempts failed before a successful turn (expired
-Claude login; Codex usage limit and a read-only `CODEX_HOME` requirement), so
-no live success is claimed. Codex runs now copy a configured state source
-into a fresh disposable per-run writable directory outside the workspace and
-remove it afterward; state is not kept across runs. The live harness offers a
-free local `--check` preflight (observed pass in the Docker dev container with
-temporary fake Codex state; unsupported on the host where `bwrap` cannot map
-uids), and `ORCH_VERIFY_ISOLATION=1 ./scripts/verify-isolation.sh`
-reproducibly checks local `--isolate` boundary behavior where `bwrap` works.
-The repository ships a Docker dev container (`.devcontainer/`) with Go, Git
-and `bubblewrap`; its `runArgs` grant `SYS_ADMIN` and disable the default
-AppArmor/seccomp profiles so nested `bwrap` works, so it is a development
-environment rather than a hardened security boundary. Agent CLIs and
-credentials are operator-provided and not baked into the image. Real
-bubblewrap filesystem-write confinement was validated in that dev container;
-it does not isolate the network and leaves the host root readable. Resume is
-stub-tested only and local workspaces remain file coordination rather than a
-sandbox; external capabilities and independent verification are not yet
-implemented.
+The [Codex](docs/verification/P0.4-codex-live.md) and [Claude Code](docs/verification/P0.4-claude-live.md)
+records each cover one live launch and resume pair. Native mission runs
+still require explicit opt-in. The CLI cannot resume a mission through a
+native adapter. The native worker boundary restricts filesystem writes while leaving the
+network accessible and host root readable. The development container relaxes Docker
+security profiles to enable nested isolation.
 
 Follow the [engineering progress](docs/socle.md) and [verification records](docs/verification/) for details.
 

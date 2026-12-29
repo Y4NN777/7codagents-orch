@@ -244,6 +244,12 @@ func migrateSteps(db *sql.DB) error {
 			tx.Rollback()
 			return fmt.Errorf("read schema version: %w", err)
 		}
+		if version == 2 {
+			if err := prepareV2(tx); err != nil {
+				tx.Rollback()
+				return err
+			}
+		}
 		if version > schemaVersion {
 			tx.Rollback()
 			return fmt.Errorf("state schema version %d is newer than supported %d", version, schemaVersion)
@@ -477,6 +483,9 @@ func (s *DB) Transition(ctx context.Context, id string, expectRevision int64, to
 		if current.Revision != expectRevision {
 			return fmt.Errorf("%w: mission %q is at revision %d, expected %d",
 				store.ErrStaleRevision, id, current.Revision, expectRevision)
+		}
+		if current.State == mission.Verifying && to == mission.Succeeded {
+			return store.ErrVerification
 		}
 		// A generic transition must not strand an active attempt in a state
 		// other than Running. FinishRun and ReconcileAttempt close the attempt

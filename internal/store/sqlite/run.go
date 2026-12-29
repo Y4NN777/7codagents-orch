@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
+	"github.com/Y4NN777/7codagents-orch/internal/policy"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
@@ -65,13 +66,17 @@ func transitionTx(ctx context.Context, tx *sql.Tx, current mission.Mission, to m
 // its mission.transitioned and run.started events in one transaction. Nothing
 // is written when the revision is stale or the transition is refused.
 func (s *DB) BeginRun(ctx context.Context, missionID string, expectRevision int64, workspace string, argv []string, now time.Time) (mission.Mission, store.Attempt, mission.Event, error) {
-	return s.beginRun(ctx, missionID, expectRevision, workspace, argv, "", now)
+	return s.beginRun(ctx, missionID, expectRevision, store.HostWorkspace{Root: workspace}, argv, "", now)
+}
+
+func (s *DB) BeginLocalRun(ctx context.Context, id string, revision int64, input store.HostWorkspace, argv []string, now time.Time) (mission.Mission, store.Attempt, mission.Event, error) {
+	return s.beginRun(ctx, id, revision, input, argv, "", now)
 }
 
 // BeginHostRun is BeginRun for an attempt executed through a host adapter. It
 // records the adapter host name on the attempt and in run.started. argv may be
 // empty for native hosts whose prompt is delivered out of band.
-func (s *DB) BeginHostRun(ctx context.Context, missionID string, expectRevision int64, workspace string, argv []string, hostName string, now time.Time) (mission.Mission, store.Attempt, mission.Event, error) {
+func (s *DB) BeginHostRun(ctx context.Context, missionID string, expectRevision int64, input store.HostWorkspace, argv []string, hostName string, now time.Time) (mission.Mission, store.Attempt, mission.Event, error) {
 	hostName = strings.TrimSpace(hostName)
 	if hostName == "" {
 		return mission.Mission{}, store.Attempt{}, mission.Event{}, fmt.Errorf("%w: empty host", store.ErrInvalidRun)
@@ -79,11 +84,11 @@ func (s *DB) BeginHostRun(ctx context.Context, missionID string, expectRevision 
 	if len(hostName) > 64 {
 		return mission.Mission{}, store.Attempt{}, mission.Event{}, fmt.Errorf("%w: host name too long", store.ErrInvalidRun)
 	}
-	return s.beginRun(ctx, missionID, expectRevision, workspace, argv, hostName, now)
+	return s.beginRun(ctx, missionID, expectRevision, input, argv, hostName, now)
 }
 
-func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int64, workspace string, argv []string, hostName string, now time.Time) (mission.Mission, store.Attempt, mission.Event, error) {
-	workspace = strings.TrimSpace(workspace)
+func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int64, input store.HostWorkspace, argv []string, hostName string, now time.Time) (mission.Mission, store.Attempt, mission.Event, error) {
+	workspace := strings.TrimSpace(input.Root)
 	if workspace == "" {
 		return mission.Mission{}, store.Attempt{}, mission.Event{}, fmt.Errorf("%w: empty workspace", store.ErrInvalidRun)
 	}
@@ -126,6 +131,44 @@ func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int6
 			`SELECT COALESCE(MAX(attempt), 0) + 1 FROM attempts WHERE mission_id = ?`, missionID).Scan(&next); err != nil {
 			return err
 		}
+		p, err := policy.Load(current.Goal.Constraints)
+		if err != nil {
+			return err
+		}
+		// The fixed mixed fixture uses its sole argument as the session key.
+		// The active attempt is the lease, including across controller restarts.
+		// transitionTx has acquired SQLite's writer lock before this lookup.
+		if hostName == "mixed" {
+			if p == nil || len(argvCopy) != 1 || strings.TrimSpace(argvCopy[0]) != argvCopy[0] || argvCopy[0] == "" || len(argvCopy[0]) > 128 {
+				return policy.ErrDenied
+			}
+			var held bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM attempts WHERE host='mixed' AND ended_at='' AND json_extract(argv_json,'$[0]')=?)`, argvCopy[0]).Scan(&held); err != nil {
+				return err
+			}
+			if held {
+				return fmt.Errorf("%w: mixed session already leased", policy.ErrDenied)
+			}
+		}
+		var decision policy.Decision
+		if p != nil {
+			if input.Request == nil || input.Revision == "" {
+				return policy.ErrDenied
+			}
+			r := *input.Request
+			r.Actor, r.Action, r.Resource = policy.Operator, policy.Launch, hostName
+			if hostName == "" {
+				r.Resource = "local"
+			}
+			r.Mission, r.Revision, r.Workspace, r.Attempt, r.Input = missionID, expectRevision, workspace, next, input.Digest
+			if r != *input.Request {
+				return policy.ErrDenied
+			}
+			decision = p.Decide(r)
+			if decision.Effect != policy.Allow {
+				return policy.ErrDenied
+			}
+		}
 		runID := fmt.Sprintf("%s-run-%d", missionID, next)
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO attempts(mission_id, attempt, run_id, workspace, argv_json, host, started_at)
@@ -141,8 +184,15 @@ func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int6
 			"workspace": workspace,
 			"argv":      argvCopy,
 		}
+		if p != nil {
+			payload["policy_digest"] = decision.Digest
+		}
 		if hostName != "" {
 			payload["host"] = hostName
+		}
+		if input.Revision != "" {
+			payload["base_revision"] = input.Revision
+			payload["base_digest"] = input.Digest
 		}
 		started = makeEvent(missionID, seq, "run.started", "", at, payload)
 		started.RunID = runID
@@ -307,7 +357,7 @@ func validObservationType(typ string) bool {
 	case "run.started", "run.terminated", "run.reconciled":
 		return false
 	}
-	return !strings.HasPrefix(typ, "mission.")
+	return !strings.HasPrefix(typ, "mission.") && !strings.HasPrefix(typ, "verification.")
 }
 
 // AppendObservation appends one non-control host observation to the mission

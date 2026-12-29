@@ -8,11 +8,14 @@ import (
 	"time"
 
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
+	"github.com/Y4NN777/7codagents-orch/internal/policy"
 )
 
 // Store is the controller's durable state port. A transition and its event
 // are committed atomically, with an optimistic revision check.
 type Store interface {
+	Verify(context.Context, string, int64) (mission.Event, error)
+	Approve(context.Context, string, int64, string) (mission.Mission, mission.Event, error)
 	CreateMission(ctx context.Context, m mission.Mission) (mission.Event, error)
 	LoadMission(ctx context.Context, id string) (mission.Mission, error)
 	Transition(ctx context.Context, id string, expectRevision int64, to mission.State, reason string, now time.Time) (mission.Mission, mission.Event, error)
@@ -20,8 +23,9 @@ type Store interface {
 	Tasks(ctx context.Context, missionID string) ([]mission.Task, []mission.Dependency, error)
 	Events(ctx context.Context, missionID string, afterSequence int64) ([]mission.Event, error)
 	ValidateDAG(ctx context.Context, missionID string) ([]string, error)
+	BeginLocalRun(ctx context.Context, missionID string, expectRevision int64, input HostWorkspace, argv []string, now time.Time) (mission.Mission, Attempt, mission.Event, error)
 	BeginRun(ctx context.Context, missionID string, expectRevision int64, workspace string, argv []string, now time.Time) (mission.Mission, Attempt, mission.Event, error)
-	BeginHostRun(ctx context.Context, missionID string, expectRevision int64, workspace string, argv []string, hostName string, now time.Time) (mission.Mission, Attempt, mission.Event, error)
+	BeginHostRun(ctx context.Context, missionID string, expectRevision int64, workspace HostWorkspace, argv []string, hostName string, now time.Time) (mission.Mission, Attempt, mission.Event, error)
 	RecordProcess(ctx context.Context, missionID, runID string, pid int, pidStart string) error
 	RecordNativeSession(ctx context.Context, missionID, runID, sessionID string) error
 	AppendObservation(ctx context.Context, missionID string, observation Observation) (mission.Event, bool, error)
@@ -34,6 +38,7 @@ type Store interface {
 
 // Store errors. Callers match them with errors.Is.
 var (
+	ErrVerification        = errors.New("current independent verification and explicit receipt approval required")
 	ErrNotFound            = errors.New("mission not found")
 	ErrMissionExists       = errors.New("mission already exists")
 	ErrStaleRevision       = errors.New("stale revision")
@@ -50,3 +55,12 @@ var (
 	ErrObservationConflict = errors.New("observation identity conflicts with recorded event")
 	ErrIdentityConflict    = errors.New("attempt identity conflicts with recorded value")
 )
+
+// HostWorkspace identifies the controller-created input before an adapter
+// starts. A missing baseline cannot authorize verification of native output.
+type HostWorkspace struct {
+	Request  *policy.Request
+	Root     string
+	Revision string
+	Digest   string
+}

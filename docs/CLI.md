@@ -5,16 +5,9 @@ fixture processes, deterministic fake-host simulation and explicit opt-in
 paths. They do not prove a completed feature mission. `host probe --adapter
 claude` or `codex` runs the local CLI version check and a harmless isolation
 boundary probe; native hosts are wired into `mission run` only behind explicit
-`--native-opt-in` plus a verified isolation boundary, and no live native call
-has succeeded in verification. Authorized live smoke attempts in a disposable
-VM failed before a successful turn (expired Claude login; Codex usage limit
-and a read-only `CODEX_HOME` requirement); see
-[`verification/P0.4-vm-live-attempt.md`](verification/P0.4-vm-live-attempt.md).
-A follow-up adds a disposable writable per-run Codex home, a free live
-preflight (`scripts/live-smoke.sh --check`) and an opt-in reproducible
-isolation check (`scripts/verify-isolation.sh`), recorded in
-[`verification/P0.4-isolation-verification.md`](verification/P0.4-isolation-verification.md).
-No live provider call succeeded or was added to checks.
+`--native-opt-in` plus a verified isolation boundary. One [live Codex adapter smoke](verification/P0.4-codex-live.md)
+passed launch and resume. [Claude Code](verification/P0.4-claude-live.md) also passed with a temporary writable profile. Normal checks never
+invoke a provider.
 
 ## Build and inspect
 
@@ -58,12 +51,8 @@ bubblewrap-style boundary (bubblewrap from `PATH` by default, or an explicit
 `/proc`, `/dev` and `/tmp`, and bind-mounts the workspace writable; it does
 not unshare the network. The Codex adapter additionally requires a disposable
 per-run state directory, described below; it is bind-mounted writable next to
-the workspace. Real `bwrap` enforcement was validated only in a disposable VM
-(workspace writes allowed; `/etc`, host project writes and outside `/tmp`
-artifacts confined; root still readable; network namespace unchanged). On
-this host `bwrap` still fails (`bwrap: setting up uid map: Permission
-denied`), so host enforcement remains unvalidated and fails closed. See
-[`verification/P0.4-vm-live-attempt.md`](verification/P0.4-vm-live-attempt.md).
+the workspace. See the [local boundary and adapter record](verification/P0.4-codex-live.md)
+and [earlier VM limits](verification/P0.4-vm-live-attempt.md).
 
 Where the boundary works (such as that VM), `ORCH_VERIFY_ISOLATION=1
 ./scripts/verify-isolation.sh` reproducibly checks the local `--isolate` path:
@@ -75,7 +64,7 @@ argv with the resolved launcher and workspace bind, and absent escape
 artifacts. It is opt-in, never run by `scripts/check.sh` or CI, makes no
 provider call, and fails closed when the boundary is unavailable. Optional
 local `host probe` results for Claude and Codex are printed; `advisory`
-controls remain unverified live behavior.
+controls remain advisory after a smoke test.
 
 The Claude Code and Codex adapters are library boundaries exercised by
 deterministic stub tests against the shared conformance suite. `host list`
@@ -89,11 +78,7 @@ probe of the isolation boundary before any workspace or state is created.
 Without `--native-opt-in` the command is a usage error (exit 2); when the probe
 reports launch unsupported it exits 4 with the probe detail. This gated path
 has deterministic injected-host tests only: no live mission launch has
-succeeded. Authorized ad-hoc live smoke attempts failed on the account or
-adapter-state checks noted below. Resume remains a library API and is
-stub-tested (`advisory`), with no live verification of CLI flags, stream
-schema, authentication, permission mode behavior or cost; `mission run` does
-not resume. Claude needs a valid login or token. Codex requires a writable
+succeeded. Resume remains a library API. Claude needs a valid login or token. Codex requires a writable
 `CODEX_HOME`: each Codex launch or resume copies the configured state source
 (`ORCH_CODEX_HOME` for the CLI, otherwise an existing `~/.codex`; explicit
 missing paths fail configuration) into a fresh mode-0700 disposable directory
@@ -102,8 +87,11 @@ under `ORCH_CODEX_STATE_ROOT` or the temp directory, binds it writable as both
 is reaped (or after a failed start). Only regular files and directories are
 copied; symlinks and special files are skipped, individual files above 1 MiB
 and content beyond 8 MiB total are skipped, and the source tree is never
-modified. State is not retained between runs, so native resume that depends
-on local Codex rollout state is unverified and not guaranteed. The disposable
+modified. By default no writable state is retained. The opt-in live
+resume test sets SingleResume on a short-lived adapter. It holds one matching
+rollout file of at most 1 MiB in memory for the same mission, assignment,
+workspace and session. It consumes that file once in a new disposable home.
+Treat the rollout as confidential. The disposable
 path is validated through resolved symlinks and rejected if it would overlap
 the workspace or resolve to the filesystem root. Payloads are bounded by the
 host policy: by default native content
@@ -297,3 +285,183 @@ The trusted Bash fixture is under `tests/fixtures/feature-repo`; its acceptance
 and regression scripts check the fixture feature, not orchestration. See
 [`docs/socle.md`](socle.md) for decisions and
 [verification records](verification/) for observed results and limitations.
+
+## Upgrade from the original P0.3 CLI (9d644e6)
+
+Stop the old controller after reconciling outstanding runs. Preserve the
+database with a SQLite backup and retain its adjacent .runtime directory,
+workspaces and logs. Keep the backup private. Work on a separate copy first.
+For example, with the SQLite shell and new, unused destination filenames:
+
+```bash
+umask 077
+sqlite3 .orch/state.db ".backup '.orch/before-upgrade.db'"
+sqlite3 .orch/before-upgrade.db "PRAGMA integrity_check"
+sqlite3 .orch/before-upgrade.db ".backup '.orch/trial.db'"
+./var/bin/orch --db .orch/trial.db mission show --id M-LOCAL
+./var/bin/orch --db .orch/trial.db --json mission events --id M-LOCAL
+```
+
+Substitute a real mission ID. Opening a database upgrades it in place.
+Compare mission revisions, criteria, tasks and event history before switching.
+To roll back, stop all writers and point the old executable at a fresh copy of
+the pre-upgrade backup. Preserve later writes separately.
+
+Two layouts used schema v2. In the original layout, Intent, Running and
+Uncertain runs block migration. Inspect them with the old executable using
+`mission run show --id ID --run RUN` and `mission run reconcile --id ID --run RUN`.
+If termination cannot be established, keep the backup and investigate before
+redispatch. Do not edit user_version. The audited attempts layout continues
+through its existing migrations.
+
+Confirmed finished records are archived verbatim in legacy_runs. Their
+original run.* event payloads remain in the JSON journal. The new
+`mission attempts` lists only attempts recorded under the audited model.
+A historical run ID is not an attempt number.
+
+Replace `mission run start` with `mission run --id ID --source SRC --workspace NEW
+--timeout 10s -- /absolute/command`. The controller assigns the run ID and
+checks the revision. Omit the old --run, --expect and --advisory arguments.
+Local execution is trusted by default. Use --isolate when filesystem write
+confinement is required. Send SIGINT or SIGTERM to the active controller to
+cancel. After a crash, inspect `mission attempts --active` and use
+`mission reconcile --id ID --attempt N` for a lost worker.
+
+## Verify and approve a trusted local fixture
+
+The direct transition from Verifying to Succeeded now exits 3. Use a new
+mission with a SHA-256 pin for each Bash test. The CLI stores the pins in
+the original goal constraints. Existing goals without pins and migrated
+legacy run records cannot supply this evidence. Keep their history and
+create a new mission for verified work.
+
+Only use this profile with trusted fixture code and a trusted test suite.
+Verification executes local code in separate temporary copies with a small
+environment. The checks have the local user's filesystem and network access.
+Review the scripts and their dependencies first. No native agent attempts
+are eligible for this local verifier.
+
+```bash
+bin=./var/bin/orch
+src=tests/fixtures/feature-repo
+work=$(mktemp -d)
+export ORCH_DB="$work/state.db"
+pins=()
+for name in acceptance regression; do
+  digest=$(sha256sum "$src/tests/$name.sh")
+  pins+=(--criterion "$name:$name passes" --constraint "check:$name:${digest%% *}:tests/$name.sh")
+done
+"$bin" mission create --id M-CHECK --goal "verify greeting" "${pins[@]}"
+"$bin" mission transition --id M-CHECK --to Ready --expect 1
+"$bin" mission run --id M-CHECK --host fake --source "$src" --workspace "$work/copy"
+"$bin" --json mission verify --id M-CHECK --expect 4
+"$bin" --json mission events --id M-CHECK
+```
+
+Inspect the criteria, artifact and READY decision. Use the exact receipt ID
+from the last check when approving.
+
+```bash
+"$bin" mission approve --id M-CHECK --expect 4 --receipt "$receipt_id"
+```
+
+Verification keeps the mission in Verifying. Exit 0 means a READY receipt.
+Exit 3 indicates a failed or blocked check or missing evidence. An exit of
+77 from a Bash check means skipped. Missing and modified scripts are unknown.
+Inspect the verification.completed event for details. A newer receipt
+supersedes the older one even if the files are restored. Any change to
+the artifact or Git revision requires fresh verification. Stale mission
+revisions exit 5. Approval records the receipt ID in the transition reason.
+
+The initial profile accepts at most 32 checks, each limited to ten seconds,
+with a shared one-minute execution deadline. Inputs are limited to 10,000
+entries and 64 MiB of regular file data. Root .git, .orch and .orch-workspace
+are metadata. The digest includes relative names, empty directories, regular
+file permissions and bytes, including untracked or ignored files. Symlinks,
+nested repositories and special files are unsupported. See the
+[verification record](verification/P0.5-local.md) for scope and limits.
+
+## Verify native working files
+
+The same pinned criteria, `mission verify` and `mission approve` commands
+apply to new Codex and Claude Code attempts. Pin reviewed scripts before
+launch, ask the worker to leave edits uncommitted on the initial main
+branch, and inspect the receipt before approving. A native launch now
+records the controller's original Git revision and artifact digest before
+starting the worker. Input files must fit the verification limits above.
+Earlier attempts without this baseline cannot be approved.
+
+The controller chooses the verifier from the stored host. For native results
+it requires `orch/isolated-bash-v1`. It never falls back to the trusted local
+profile. A host without usable system `/usr/bin/bwrap`, Linux namespaces or
+the expected merged-/usr layout cannot produce a passing native receipt.
+The verifier does not use the worker's launcher override. Each check sees a
+read-only /artifact, private /tmp and system executables and libraries. It
+cannot rely on Internet access, installed services, project Git metadata or
+the operator's home directory.
+
+The receipt's Git revision identifies the controller's launch baseline.
+Dirty indicates that the artifact digest differs from that baseline.
+Verification and approval require the original loose main ref. A commit,
+checkout or packed ref is unsupported in this profile. Keep the controller's
+database and temporary directories outside the worker tree, and stop writers
+before verification. The result covers the copied files, not Git internals.
+
+Run the local native-verifier tests without invoking a provider:
+
+```bash
+ORCH_VERIFY_ISOLATION=1 go test -race -count=1 ./internal/verification ./internal/cli \
+  -run 'Test(NativeRealIsolation|NoLocalFallback|NativeVerification)$'
+```
+
+See [P0.5 native evidence and limits](verification/P0.5-native.md).
+
+### Mission policy
+
+Use [a versioned JSON policy](../policies/README.md) with `mission create
+--policy FILE`. Governed launches require a positive `--timeout`. A blocked
+`approval_required` response identifies the exact launch to review and repeat
+with `mission run ... --authorize DIGEST`. A `policy_denied` response cannot
+be overridden with a digest. Both return the blocked exit code.
+
+### Mixed fixture
+
+Create a [profile](../policies/README.md) with operator grants for launch,
+verify and approve on resource `mixed`. Add both of these rules to its array.
+
+```json
+[
+  {"actor":"controller","action":"delegate","resource":"fixture.uppercase","effect":"allow"},
+  {"actor":"controller","action":"invoke","resource":"file.digest","effect":"allow"}
+]
+```
+
+Use a private source containing input.txt and a pinned check for output.txt.
+Leave output.txt absent. The in-process fixture needs no shell command or
+native options. Omit require_isolation because the child has no OS sandbox.
+Set no_network to select an isolated verifier on supported systems.
+
+```bash
+orch mission run --id M --host mixed --assignment child-1 \
+  --source "$src" --workspace "$root/ws" --timeout 5s
+```
+
+The assignment is an exclusive database-local session key of up to 128 bytes.
+Inspect operation.prepared and operation.completed in mission events. Use the
+normal verify and approve commands after the attempt exits. See the
+[reproducible comparison](verification/P0.6-mixed.md).
+
+### Native assignment followed by a direct digest
+
+Add `--digest-file greet.sh` to a profiled native mission run to request a
+direct SHA-256 read after the delegated host exits successfully. The launch
+authorization covers the filename. Use a distinct assignment ID. In addition
+to normal native controls, grant controller delegate on the canonical host
+and controller invoke on file.digest. Both grants are required before dispatch.
+The selected file must be a visible, regular workspace leaf no larger than
+1 MiB. No model call selects or performs the digest.
+
+The controller journals operation.prepared and operation.completed with
+source controller.mixed. Failed or ambiguous operations cannot produce a
+successful run. Independent verification and current receipt approval are
+still required. See the [native comparison](verification/P0.6-native.md).

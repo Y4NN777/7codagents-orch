@@ -22,6 +22,13 @@ var (
 // or special files are rejected: a copied workspace must not escape its root.
 // On error the partial destination is removed.
 func CopyTree(src, dest string) error {
+	return copyTree(src, dest, false)
+}
+
+// CopyArtifact excludes controller metadata when copying an existing workspace.
+func CopyArtifact(src, dest string) error { return copyTree(src, dest, true) }
+
+func copyTree(src, dest string, artifact bool) error {
 	srcAbs, destAbs, err := ValidatePaths(src, dest)
 	if err != nil {
 		return err
@@ -44,8 +51,17 @@ func CopyTree(src, dest string) error {
 		if rel == "." {
 			return nil
 		}
+		if artifact && artifactMetadata(rel) {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
 		if rel == ".orch" || rel == MarkerName {
 			return fmt.Errorf("%w: %w: %s", ErrInvalidSource, ErrReservedName, rel)
+		}
+		if artifact && entry.Name() == ".git" {
+			return ErrReservedName
 		}
 		if entry.IsDir() && entry.Name() == ".git" {
 			return fs.SkipDir

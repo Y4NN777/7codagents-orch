@@ -29,12 +29,14 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 	source := fs.String("source", "", "source directory to copy into the workspace")
 	dest := fs.String("workspace", "", "destination workspace path; must not exist")
 	timeout := fs.Duration("timeout", 0, "worker timeout (0 means no timeout)")
-	hostName := fs.String("host", "local", "execution mode: local, fake or a native adapter")
+	hostName := fs.String("host", "local", "execution mode: local, fake, mixed or a native adapter")
 	scenario := fs.String("scenario", "", "fake host scenario (success, failure, crash, timeout)")
 	assignment := fs.String("assignment", "", "assignment identifier for host runs")
 	prompt := fs.String("prompt", "", "prompt text for native hosts (visible in process list; prefer --prompt-file)")
 	promptFile := fs.String("prompt-file", "", "file containing the prompt for native hosts")
 	nativeOptIn := fs.Bool("native-opt-in", false, "explicitly authorize a real native host launch that may contact a provider and incur cost")
+	digestFile := fs.String("digest-file", "", "directly fingerprint a native output file")
+	authorization := fs.String("authorize", "", "approval digest for this launch")
 	isolate := fs.Bool("isolate", false, "run a local worker inside a verified isolation boundary (ORCH_ISOLATION or bwrap)")
 	if err := fs.Parse(args); err != nil {
 		return nil, usagef("mission run: %v", err)
@@ -68,6 +70,11 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 			}
 			localBoundary = boundary
 		}
+	case "mixed":
+		if *assignment == "" || *scenario != "" || *prompt != "" || *promptFile != "" || *nativeOptIn || *isolate || len(argv) != 0 || *timeout <= 0 {
+			return nil, usagef("mixed requires --assignment and positive --timeout, without adapter options or argv")
+		}
+		argv = []string{*assignment}
 	case "fake":
 		if *prompt != "" || *promptFile != "" || *nativeOptIn {
 			return nil, usagef("mission run: --prompt, --prompt-file and --native-opt-in require a native host")
@@ -144,10 +151,13 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 				err: fmt.Errorf("mission run: native host %s cannot launch: %s", canonical, detail)}
 		}
 	default:
-		return nil, usagef("mission run: unknown host %q (want local, fake, claude-code or codex)", *hostName)
+		return nil, usagef("mission run: unknown host %q (want local, fake, mixed, claude-code or codex)", *hostName)
 	}
-	if *hostName == "fake" || native {
-		return a.missionRunHost(open, adapter, canonical, *id, *source, *dest, *scenario, *assignment, nativeText, argv, *timeout)
+	if *digestFile != "" && (!native || !filepath.IsLocal(*digestFile) || filepath.Base(*digestFile) != *digestFile || strings.HasPrefix(*digestFile, ".")) {
+		return nil, usagef("--digest-file requires a native host and a visible workspace leaf")
+	}
+	if *hostName == "mixed" || *hostName == "fake" || native {
+		return a.missionRunHost(open, adapter, canonical, *id, *source, *dest, *scenario, *assignment, nativeText, argv, *timeout, *authorization, *digestFile)
 	}
 	return withStore(open, func(st store.Store) (any, error) {
 		ctx := context.Background()
@@ -164,9 +174,9 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 			}
 		}
 
-		ws, err := workspace.Materialize(*source, *dest)
+		ws, input, err := prepareWorkspace(st, current, *source, *dest, "local", *authorization, *timeout, localBoundary == "/usr/bin/bwrap", append([]string{localBoundary}, argv...)...)
 		if err != nil {
-			return nil, workspaceError(err)
+			return nil, err
 		}
 		discardWorkspace := func() { _ = ws.Remove() }
 
@@ -195,7 +205,7 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 			return nil, &codedError{code: ExitBlocked, kind: "worker_cancelled", err: errors.New("run cancelled before start")}
 		}
 
-		m, attempt, _, err := st.BeginRun(ctx, *id, current.Revision, ws.Root, runArgv, time.Now())
+		m, attempt, _, err := st.BeginLocalRun(ctx, *id, current.Revision, input, runArgv, time.Now())
 		if err != nil {
 			// The attempt was never opened; do not leave a fresh workspace
 			// behind for a run that does not exist in the journal.
