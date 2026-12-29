@@ -52,7 +52,8 @@ func scanAttempts(rows *sql.Rows) ([]store.Attempt, error) {
 // run.reconciled. A recorded process that is alive refuses with
 // ErrAttemptAlive even when force is set. An attempt with no recorded process,
 // no start identity, a nil check or an unknown liveness result refuses with
-// ErrAttemptUnverifiable unless force is set. A definitely dead process is
+// ErrAttemptUnverifiable unless force is set on an unmanaged attempt.
+// Managed turns require definitive death. A definitely dead process is
 // reconciled without force. Refusals write nothing.
 func (s *DB) ReconcileAttempt(ctx context.Context, missionID string, attemptNumber int, now time.Time, check func(pid int, identity string) store.Liveness, force bool) (mission.Mission, store.Attempt, mission.Event, error) {
 	if attemptNumber < 1 {
@@ -92,6 +93,17 @@ func (s *DB) ReconcileAttempt(ctx context.Context, missionID string, attemptNumb
 		if status == store.LivenessAlive {
 			return fmt.Errorf("%w: %s attempt %d pid %d",
 				store.ErrAttemptAlive, missionID, attemptNumber, attempt.PID)
+		}
+		if status == store.LivenessUnknown && force {
+			// A controller crash may precede recording the adapter handle. An
+			// unobservable native process can still have effects and incur charges.
+			var managed bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM native_turns WHERE mission_id=? AND attempt=?)`, missionID, attemptNumber).Scan(&managed); err != nil {
+				return err
+			}
+			if managed {
+				return fmt.Errorf("%w: managed attempt requires confirmed process exit", store.ErrAttemptUnverifiable)
+			}
 		}
 		if status == store.LivenessUnknown && !force {
 			return fmt.Errorf("%w: %s attempt %d pid %d",

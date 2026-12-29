@@ -201,8 +201,9 @@ recorded `boot_id:starttime` identity from `/proc`. A live worker is refused
 with exit 3 and nothing written, even with `--force`. A dead worker is marked
 `lost`, the mission moves to `Interrupted`, a `run.reconciled` event is
 appended and the command exits 5. Unknown or unrecorded liveness is refused
-without writing (`attempt_unverifiable`, exit 5) unless `--force` is passed;
-`--force` still never closes a live worker.
+without writing (`attempt_unverifiable`, exit 5). Only unmanaged attempts
+allow an override with `--force` when liveness is unknown. Managed native
+attempts require a confirmed dead process even with this flag.
 
 Timeout and cancellation send SIGTERM to the process group and direct child,
 wait the grace period, then SIGKILL, and clean remaining group members. A
@@ -813,6 +814,12 @@ erase copies already delivered to a provider. A successful terminal event
 permits another turn. Independent verification and approval are still
 required for delivery. Interrupted or uncertain dispatches require
 reconciliation. A checkpoint alone cannot close an active SQLite attempt.
+The controller records the PID and process identity returned by the
+adapter before consuming its stream, including on resume. A crash between
+dispatch and recording the handle can leave an unverifiable attempt.
+Keep it blocked pending independent investigation. Process death does
+not settle provider billing or authorize a repeat dispatch. An unknown
+charge retains the reservation after reconciliation.
 
 The budget unit is one billionth of a US dollar. Managed launches and
 resumes pass the requested model to the native CLI. Claude Code also

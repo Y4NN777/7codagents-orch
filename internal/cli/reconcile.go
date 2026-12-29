@@ -16,7 +16,7 @@ func missionReconcile(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission reconcile")
 	id := fs.String("id", "", "mission identifier")
 	attemptNumber := fs.Int("attempt", 0, "attempt number to reconcile")
-	force := fs.Bool("force", false, "reconcile even when the process liveness is unknown")
+	force := fs.Bool("force", false, "allow unknown process liveness for unmanaged attempts only")
 	if err := parseFlags(fs, args); err != nil {
 		return nil, err
 	}

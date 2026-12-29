@@ -224,3 +224,52 @@ func TestSessionSearchCorrection(t *testing.T) {
 	check("private", "routing", "", 0)
 	check("private", "corrected", "", 0)
 }
+
+func TestManagedReconcileRequiresDeadWorker(t *testing.T) {
+	db, path := openTemp(t)
+	ctx := context.Background()
+	readyMission(t, db, "M")
+	spec := store.NativeReservation{Operation: "one", Model: "haiku", Assignment: "edit", Limit: 100, Reserve: 60}
+	_, a, _, err := db.BeginHostRun(ctx, "M", 2, store.HostWorkspace{Root: "/work", Digest: "before", Native: &spec}, nil, "claude-code", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refuse := func(state store.Liveness, want error) {
+		t.Helper()
+		_, _, _, err := db.ReconcileAttempt(ctx, "M", 1, at, func(int, string) store.Liveness { return state }, true)
+		if !errors.Is(err, want) {
+			t.Fatalf("worker %s: want %v, got %v", state, want, err)
+		}
+	}
+	refuse(store.LivenessUnknown, store.ErrAttemptUnverifiable)
+	if err := db.RecordProcess(ctx, "M", a.RunID, 42, "boot:10"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	db, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	refuse(store.LivenessAlive, store.ErrAttemptAlive)
+	refuse(store.LivenessUnknown, store.ErrAttemptUnverifiable)
+	dead := func(pid int, identity string) store.Liveness {
+		if pid != 42 || identity != "boot:10" {
+			t.Fatal(pid, identity)
+		}
+		return store.LivenessDead
+	}
+	if _, _, _, err = db.ReconcileAttempt(ctx, "M", 1, at, dead, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err = db.ReconcileAttempt(ctx, "M", 1, at, dead, false); !errors.Is(err, store.ErrAttemptNotActive) {
+		t.Fatal(err)
+	}
+	turns, err := db.NativeTurns(ctx, "M")
+	if err != nil || len(turns) != 1 || turns[0].Cost != nil || turns[0].Reserve != 60 || turns[0].Outcome != string(store.RunLost) {
+		t.Fatal(turns, err)
+	}
+	if countRows(t, db, "select count(*) from events where type='run.reconciled'") != 1 {
+		t.Fatal("duplicate or missing terminal event")
+	}
+}
