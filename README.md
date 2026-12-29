@@ -63,6 +63,7 @@ Currently implemented:
 - [Portable skills](docs/CLI.md#portable-skill-discovery) with local search, reviewed installation, locks, transfer and restoration. [Offline discovery checks](skills/README.md#native-discovery-experiment) cover Claude Code and Codex.
 - [Scoped mission policies](policies/README.md) and a [first offline mixed mission](docs/verification/P0.6-mixed.md) with a simulated child and a direct file check.
 - [Matched Claude Code and Codex trials](docs/verification/P0.6-native.md) with independent checks and cost records.
+- [Durable controller restart](docs/CLI.md#durable-controller-restart), [mission graphs](docs/CLI.md#mission-knowledge-graph) and [cost-aware selection](docs/CLI.md#cost-aware-selection).
 - [Token budgets, profiles, skills and Go imports](docs/CLI.md#token-budgets-and-local-context) with [native session measurements](docs/verification/session-context.md).
 - [Adaptive Markdown, JSON and TOON context](docs/CLI.md#adaptive-context) and [long native trials](docs/verification/adaptive-context.md).
 - [Claude Code to Codex handoffs](docs/verification/P1-P7-native.md) with matched JSON and TOON context measurements.
