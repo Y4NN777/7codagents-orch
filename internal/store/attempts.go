@@ -101,6 +101,7 @@ type Observation struct {
 // payload. Reserved keys (outcome, exit_code, signal, reason, host) always
 // come from the store's canonical values and cannot be overridden.
 type RunResult struct {
+	Native   *NativeResult
 	Outcome  RunOutcome
 	ExitCode int
 	Signal   int

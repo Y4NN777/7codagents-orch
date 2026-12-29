@@ -1,0 +1,97 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+
+	"github.com/Y4NN777/7codagents-orch/internal/store"
+)
+
+const turnQuery = `SELECT n.operation,n.generation,n.assignment,n.model,n.ceiling,n.reserved,n.charged,n.artifact,
+ a.run_id,a.host,a.workspace,a.native_session_id,a.outcome FROM native_turns n
+ JOIN attempts a USING(mission_id,attempt) WHERE n.mission_id=? ORDER BY n.generation`
+
+func (s *DB) NativeTurns(ctx context.Context, id string) ([]store.NativeTurn, error) {
+	rows, e := s.db.QueryContext(ctx, turnQuery, id)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	var out []store.NativeTurn
+	for rows.Next() {
+		var r store.NativeTurn
+		if e = rows.Scan(&r.Operation, &r.Generation, &r.Assignment, &r.Model, &r.Limit, &r.Reserve, &r.Cost, &r.Artifact, &r.RunID, &r.Host, &r.Workspace, &r.Session, &r.Outcome); e != nil {
+			return nil, e
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func reserveNative(ctx context.Context, tx *sql.Tx, id string, attempt int, host string, w store.HostWorkspace) error {
+	var count int
+	var used int64
+	if e := tx.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(coalesce(charged,reserved)),0) FROM native_turns WHERE mission_id=?`, id).Scan(&count, &used); e != nil {
+		return e
+	}
+	r := w.Native
+	if r == nil {
+		if count > 0 && (host == "claude-code" || host == "codex") {
+			return store.ErrBudget
+		}
+		return nil
+	}
+	if (host != "claude-code" && host != "codex") || r.Generation != count || r.Model == "" || r.Assignment == "" || r.Operation == "" || w.Digest == "" || count == 0 && r.Session != "" {
+		return store.ErrInvalidRun
+	}
+	if r.Limit <= 0 || r.Reserve <= 0 || r.Reserve > r.Limit-used {
+		return store.ErrBudget
+	}
+	if count > 0 {
+		var matches bool
+		e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM native_turns n JOIN attempts a USING(mission_id,attempt)
+ WHERE mission_id=? AND generation=? AND attempt=? AND model=? AND assignment=? AND ceiling=? AND artifact=?
+ AND a.host=? AND a.workspace=? AND a.native_session_id=? AND a.outcome='exited')`,
+			id, count-1, attempt-1, r.Model, r.Assignment, r.Limit, w.Digest, host, w.Root, r.Session).Scan(&matches)
+		if e != nil {
+			return e
+		}
+		if !matches || r.Session == "" {
+			return store.ErrInvalidRun
+		}
+	}
+	_, e := tx.ExecContext(ctx, `INSERT INTO native_turns(mission_id,attempt,operation,generation,assignment,model,ceiling,reserved) VALUES(?,?,?,?,?,?,?,?)`, id, attempt, r.Operation, count, r.Assignment, r.Model, r.Limit, r.Reserve)
+	return e
+}
+
+func settleNative(ctx context.Context, tx *sql.Tx, a store.Attempt, result store.RunResult) error {
+	var managed bool
+	if e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM native_turns WHERE mission_id=? AND attempt=?)`, a.MissionID, a.Attempt).Scan(&managed); e != nil {
+		return e
+	}
+	r := result.Native
+	if r == nil {
+		if managed && result.Outcome == store.RunExited {
+			return store.ErrInvalidRun
+		}
+		return nil
+	}
+	if !managed || r.Cost != nil && *r.Cost < 0 {
+		return store.ErrInvalidRun
+	}
+	if result.Outcome == store.RunExited {
+		if r.Artifact == "" || a.NativeSessionID == "" {
+			return store.ErrInvalidRun
+		}
+		var drift bool
+		if e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM native_turns n JOIN attempts a USING(mission_id,attempt)
+ WHERE mission_id=? AND attempt<? AND native_session_id<>?)`, a.MissionID, a.Attempt, a.NativeSessionID).Scan(&drift); e != nil {
+			return e
+		}
+		if drift {
+			return store.ErrIdentityConflict
+		}
+	}
+	_, e := tx.ExecContext(ctx, `UPDATE native_turns SET charged=?, artifact=? WHERE mission_id=? AND attempt=?`, r.Cost, r.Artifact, a.MissionID, a.Attempt)
+	return e
+}

@@ -20,7 +20,7 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
-const schemaVersion = 7
+const schemaVersion = 8
 
 // DB is an opened state database.
 type DB struct {
@@ -223,6 +223,16 @@ var migrations = []migration{
 	}},
 	{version: 7, stmts: []string{
 		`ALTER TABLE dispatches ADD COLUMN due INTEGER NOT NULL DEFAULT 0`,
+	}},
+	{version: 8, stmts: []string{
+		`CREATE TABLE native_turns(
+ mission_id TEXT NOT NULL, attempt INTEGER NOT NULL,
+ operation TEXT NOT NULL UNIQUE, generation INTEGER NOT NULL CHECK(generation>=0),
+ assignment TEXT NOT NULL,model TEXT NOT NULL,
+ ceiling INTEGER NOT NULL CHECK(ceiling>0), reserved INTEGER NOT NULL CHECK(reserved>0 AND reserved<=ceiling),
+ charged INTEGER CHECK(charged>=0), artifact TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(mission_id,generation), UNIQUE(mission_id,attempt),
+ FOREIGN KEY(mission_id,attempt) REFERENCES attempts(mission_id,attempt) ON DELETE CASCADE)`,
 	}},
 }
 

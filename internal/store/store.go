@@ -14,6 +14,7 @@ import (
 // Store is the controller's durable state port. A transition and its event
 // are committed atomically, with an optimistic revision check.
 type Store interface {
+	NativeTurns(context.Context, string) ([]NativeTurn, error)
 	DispatchHistory(context.Context, int) ([]Dispatch, error)
 	Schedule(context.Context, string, string, int64) error
 	CancelDispatch(context.Context, string) error
@@ -69,6 +70,7 @@ var (
 // HostWorkspace identifies the controller-created input before an adapter
 // starts. A missing baseline cannot authorize verification of native output.
 type HostWorkspace struct {
+	Native   *NativeReservation
 	Context  *ContextManifest
 	Request  *policy.Request
 	Root     string

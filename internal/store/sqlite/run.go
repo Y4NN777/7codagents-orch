@@ -215,6 +215,9 @@ func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int6
 			missionID, next, runID, workspace, string(argvJSON), hostName, formatTime(at)); err != nil {
 			return fmt.Errorf("insert attempt: %w", err)
 		}
+		if err := reserveNative(ctx, tx, missionID, next, hostName, input); err != nil {
+			return err
+		}
 		seq, err := nextSequence(ctx, tx, missionID)
 		if err != nil {
 			return err
@@ -235,6 +238,11 @@ func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int6
 		}
 		if input.Context != nil {
 			payload["context"] = input.Context
+		}
+		if n := input.Native; n != nil {
+			payload["native_operation"] = n.Operation
+			payload["generation"] = n.Generation
+			payload["reserved_nusd"] = n.Reserve
 		}
 		started = makeEvent(missionID, seq, "run.started", "", at, payload)
 		started.RunID = runID
@@ -588,6 +596,9 @@ func (s *DB) FinishRun(ctx context.Context, missionID, runID string, result stor
 		}
 		if !attempt.Active() {
 			return fmt.Errorf("%w: %q", store.ErrAttemptNotActive, runID)
+		}
+		if err := settleNative(ctx, tx, attempt, result); err != nil {
+			return err
 		}
 		at := now.UTC()
 		reason := strings.TrimSpace(result.Reason)
