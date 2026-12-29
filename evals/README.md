@@ -84,3 +84,8 @@ a separately provisioned [controller key](../docs/CLI.md#durable-controller-rest
 a persistent private profile, explicit consent and a budget. The controller
 can select a format from a reviewed history. Preserve failed attempts and
 keep estimated charges separate from reported charges.
+
+The [eight-hour comparison](../docs/verification/endurance.md) covers
+both providers with three fixed renderings and one adaptive recovery.
+Run `go test ./evals/native -run '^TestEnduranceEvidence$' -count=1`
+to reconstruct the 28 recorded turns offline.
