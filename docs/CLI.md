@@ -297,3 +297,44 @@ The trusted Bash fixture is under `tests/fixtures/feature-repo`; its acceptance
 and regression scripts check the fixture feature, not orchestration. See
 [`docs/socle.md`](socle.md) for decisions and
 [verification records](verification/) for observed results and limitations.
+
+## Upgrade from the original P0.3 CLI (9d644e6)
+
+Stop the old controller after reconciling outstanding runs. Preserve the
+database with a SQLite backup and retain its adjacent .runtime directory,
+workspaces and logs. Keep the backup private. Work on a separate copy first.
+For example, with the SQLite shell and new, unused destination filenames:
+
+```bash
+umask 077
+sqlite3 .orch/state.db ".backup '.orch/before-upgrade.db'"
+sqlite3 .orch/before-upgrade.db "PRAGMA integrity_check"
+sqlite3 .orch/before-upgrade.db ".backup '.orch/trial.db'"
+./var/bin/orch --db .orch/trial.db mission show --id M-LOCAL
+./var/bin/orch --db .orch/trial.db --json mission events --id M-LOCAL
+```
+
+Substitute a real mission ID. Opening a database upgrades it in place.
+Compare mission revisions, criteria, tasks and event history before switching.
+To roll back, stop all writers and point the old executable at a fresh copy of
+the pre-upgrade backup. Preserve later writes separately.
+
+Two layouts used schema v2. In the original layout, Intent, Running and
+Uncertain runs block migration. Inspect them with the old executable using
+`mission run show --id ID --run RUN` and `mission run reconcile --id ID --run RUN`.
+If termination cannot be established, keep the backup and investigate before
+redispatch. Do not edit user_version. The audited attempts layout continues
+through its existing migrations.
+
+Confirmed finished records are archived verbatim in legacy_runs. Their
+original run.* event payloads remain in the JSON journal. The new
+`mission attempts` lists only attempts recorded under the audited model.
+A historical run ID is not an attempt number.
+
+Replace `mission run start` with `mission run --id ID --source SRC --workspace NEW
+--timeout 10s -- /absolute/command`. The controller assigns the run ID and
+checks the revision. Omit the old --run, --expect and --advisory arguments.
+Local execution is trusted by default. Use --isolate when filesystem write
+confinement is required. Send SIGINT or SIGTERM to the active controller to
+cancel. After a crash, inspect `mission attempts --active` and use
+`mission reconcile --id ID --attempt N` for a lost worker.
