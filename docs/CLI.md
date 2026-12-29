@@ -1,6 +1,6 @@
 # Current CLI reference
 
-Use this guide for the Linux CLI. Start with the [offline example](../README.md#try-a-mission-without-a-provider).
+Use this guide for the Linux CLI. Start with the [offline example](FIRST-MISSION.md).
 Native launch requires explicit opt-in and a verified isolation boundary.
 The [restart API](#durable-controller-restart) and native evaluation harness
 run in separate controllers. Use [managed native turns](#managed-native-turns)
