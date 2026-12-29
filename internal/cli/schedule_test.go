@@ -47,6 +47,10 @@ func TestScheduleCLI(t *testing.T) {
 	call(0, "cancel", "batch.2")
 	call(0, "wait", "batch", "--count", "3")
 	call(0, "wait", "batch", "--count", "3")
+	code, result := runDB(t, db, "workflow", "result", "--session", "batch.3")
+	if code != 0 || resultMap(t, result)["state"] != "verified" || resultMap(t, result)["report"] == nil {
+		t.Fatal("missing durable report", code, result.Error)
+	}
 	if resultMap(t, call(0, "status", "batch.3"))["state"] != "verified" {
 		t.Fatal("series did not resume")
 	}

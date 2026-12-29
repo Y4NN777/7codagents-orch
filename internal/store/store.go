@@ -14,6 +14,8 @@ import (
 // Store is the controller's durable state port. A transition and its event
 // are committed atomically, with an optimistic revision check.
 type Store interface {
+	PublishDispatch(context.Context, string, string, bool, []byte) error
+	DispatchReport(context.Context, string) ([]byte, error)
 	EconomicEvidence(context.Context, string, string, string, bool) ([]EconomicSample, error)
 	NativeTurns(context.Context, string) ([]NativeTurn, error)
 	DispatchHistory(context.Context, int) ([]Dispatch, error)

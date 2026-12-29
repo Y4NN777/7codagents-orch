@@ -20,7 +20,7 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
-const schemaVersion = 8
+const schemaVersion = 9
 
 // DB is an opened state database.
 type DB struct {
@@ -233,6 +233,9 @@ var migrations = []migration{
  charged INTEGER CHECK(charged>=0), artifact TEXT NOT NULL DEFAULT '',
  PRIMARY KEY(mission_id,generation), UNIQUE(mission_id,attempt),
  FOREIGN KEY(mission_id,attempt) REFERENCES attempts(mission_id,attempt) ON DELETE CASCADE)`,
+	}},
+	{version: 9, stmts: []string{
+		`ALTER TABLE dispatches ADD COLUMN report TEXT CHECK(report IS NULL OR json_valid(report))`,
 	}},
 }
 

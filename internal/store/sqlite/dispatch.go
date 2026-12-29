@@ -97,3 +97,24 @@ func (s *DB) ScheduleSeries(ctx context.Context, id, contract string, first, int
 	}
 	return occurrences, nil
 }
+
+// PublishDispatch makes the bounded, digest-only report and final state
+// visible together. Missing or cancelled claims cannot publish results.
+func (s *DB) PublishDispatch(ctx context.Context, id, contract string, pass bool, data []byte) error {
+	if len(data) == 0 || len(data) > 1<<20 {
+		return store.ErrInvalidRun
+	}
+	state := "unverified"
+	if pass {
+		state = "verified"
+	}
+	return changed(s.db.ExecContext(ctx, `UPDATE dispatches SET state=?,updated=?,report=? WHERE session=? AND contract=? AND state='reserved' AND report IS NULL`, state, formatTime(time.Now()), string(data), id, contract))
+}
+func (s *DB) DispatchReport(ctx context.Context, id string) ([]byte, error) {
+	var data []byte
+	e := s.db.QueryRowContext(ctx, `SELECT report FROM dispatches WHERE session=? AND report IS NOT NULL AND state IN ('verified','unverified')`, id).Scan(&data)
+	if errors.Is(e, sql.ErrNoRows) {
+		return nil, store.ErrNotFound
+	}
+	return data, e
+}

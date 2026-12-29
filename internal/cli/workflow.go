@@ -50,7 +50,7 @@ func (a *App) workflowCommand(args []string) (any, error) {
 			return map[string]any{"sessions": entries}, nil
 		})
 	}
-	if len(args) > 0 && (args[0] == "status" || args[0] == "cancel") {
+	if len(args) > 0 && (args[0] == "result" || args[0] == "status" || args[0] == "cancel") {
 		fs := newFlagSet("workflow " + args[0])
 		session := fs.String("session", "", "dispatch identifier")
 		if err := parseFlags(fs, args[1:]); err != nil {
@@ -68,6 +68,17 @@ func (a *App) workflowCommand(args []string) (any, error) {
 			d, err := st.Dispatch(context.Background(), *session)
 			if err != nil {
 				return nil, storeError(err)
+			}
+			if args[0] == "result" {
+				data, e := st.DispatchReport(context.Background(), *session)
+				if e != nil {
+					return nil, storeError(e)
+				}
+				var report workflow.Report
+				if json.Unmarshal(data, &report) != nil || report.Passed != (d.State == "verified") {
+					return nil, storeError(store.ErrStaleRevision)
+				}
+				return map[string]any{"session": d.Session, "state": d.State, "contract_digest": d.Contract, "report": report}, nil
 			}
 			return d, nil
 		})
@@ -302,7 +313,12 @@ func executeClaim(ctx context.Context, st store.Store, id, contract string, p po
 	if reserved {
 		stop()
 		<-joined
-		if saveErr := st.FinishDispatch(ctx, id, contract, err == nil && report.Passed); saveErr != nil {
+		report.Passed = err == nil && report.Passed
+		data, mErr := json.Marshal(report)
+		if mErr != nil {
+			return nil, mErr
+		}
+		if saveErr := st.PublishDispatch(ctx, id, contract, report.Passed, data); saveErr != nil {
 			report.Passed = false
 			return report, storeError(saveErr)
 		}
