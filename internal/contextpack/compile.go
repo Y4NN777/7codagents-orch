@@ -38,25 +38,26 @@ type Choice struct {
 	Retained int    `json:"retained"`
 }
 type Result struct {
-	Economy    *Estimate         `json:"economy,omitempty"`
-	Inputs     map[string]string `json:"inputs,omitempty"`
-	Tokens     int               `json:"tokens,omitempty"`
-	Encoding   string            `json:"tokenizer,omitempty"`
-	Model      string            `json:"model,omitempty"`
-	TokenLimit int               `json:"token_limit,omitempty"`
-	Choices    []Choice          `json:"choices,omitempty"`
-	Version    string            `json:"renderer_version"`
-	Mission    string            `json:"mission_id"`
-	Revision   int64             `json:"revision"`
-	Scope      string            `json:"scope"`
-	Format     string            `json:"format"`
-	Text       string            `json:"text"`
-	Bytes      int               `json:"bytes"`
-	Digest     string            `json:"digest"`
-	Canonical  string            `json:"canonical_digest"`
-	Sources    []Source          `json:"sources"`
-	Omitted    int               `json:"omitted"`
-	Reason     string            `json:"reason"`
+	SkillDiscovery map[string]string `json:"skill_discovery,omitempty"`
+	Economy        *Estimate         `json:"economy,omitempty"`
+	Inputs         map[string]string `json:"inputs,omitempty"`
+	Tokens         int               `json:"tokens,omitempty"`
+	Encoding       string            `json:"tokenizer,omitempty"`
+	Model          string            `json:"model,omitempty"`
+	TokenLimit     int               `json:"token_limit,omitempty"`
+	Choices        []Choice          `json:"choices,omitempty"`
+	Version        string            `json:"renderer_version"`
+	Mission        string            `json:"mission_id"`
+	Revision       int64             `json:"revision"`
+	Scope          string            `json:"scope"`
+	Format         string            `json:"format"`
+	Text           string            `json:"text"`
+	Bytes          int               `json:"bytes"`
+	Digest         string            `json:"digest"`
+	Canonical      string            `json:"canonical_digest"`
+	Sources        []Source          `json:"sources"`
+	Omitted        int               `json:"omitted"`
+	Reason         string            `json:"reason"`
 }
 type candidate struct {
 	Result

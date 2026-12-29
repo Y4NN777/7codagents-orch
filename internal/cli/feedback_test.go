@@ -44,6 +44,17 @@ func checkSkillFeedback(t *testing.T, revoke bool) {
 			t.Fatal(e.Error)
 		}
 	}
+	for _, tc := range []struct{ root, want string }{{"", "not_requested"}, {t.TempDir(), "missing"}} {
+		args := []string{"context", "--id", "M", "--scope", "project", "--query", "greet", "--format", "auto"}
+		if tc.root != "" {
+			args = append(args, "--skills", tc.root)
+		}
+		r := call(0, args...)
+		reasons, ok := r["skill_discovery"].(map[string]any)
+		if !ok || reasons["skill-greet"] != tc.want {
+			t.Fatal("skill discovery", reasons, tc.want)
+		}
+	}
 	root := skillFixture(t)
 	m := call(0, "context", "--id", "M", "--scope", "project", "--query", "greet", "--format", "auto", "--skills", root)
 	digest := m["inputs"].(map[string]any)["skill-greet"]
@@ -68,7 +79,7 @@ func checkSkillFeedback(t *testing.T, revoke bool) {
 			t.Fatal(entries)
 		}
 		entry := entries[0].(map[string]any)
-		if entry["status"] != status || entry["instructions"] != digest {
+		if entry["status"] != status || entry["instructions"] != digest || entry["discovery"] != "selected" {
 			t.Fatal(entry)
 		}
 		if status == "failed" {

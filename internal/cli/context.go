@@ -117,28 +117,35 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 			return empty, &codedError{code: ExitBlocked, kind: "context_source", err: contextpack.ErrRequired}
 		}
 	}
-	load := func() ([]contextpack.Input, error) {
-		inputs, e := x.load(task)
+	var expected []string
+	for _, line := range m.Goal.Constraints {
+		if parts := strings.Split(line, ":"); len(parts) == 3 && parts[0] == "skill" && strings.HasPrefix(parts[1], "skill-") && mission.ValidID(parts[1]) {
+			expected = append(expected, parts[1])
+		}
+	}
+	load := func() ([]contextpack.Input, map[string]string, error) {
+		inputs, discovery, e := x.load(task, expected)
 		if e == nil && x.summary {
 			b, err := json.Marshal(summary)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			inputs = append(inputs, contextpack.Input{ID: store.SessionSummaryInput, Body: string(b)})
 		}
 		if e != nil || x.project == "" {
-			return inputs, e
+			return inputs, discovery, e
 		}
 		// Scoped note references stay in Sources, so budget omissions never
 		// re-enter through a derived graph and launch rechecks every note.
 		g, e := projectGraph(st, id, x.project, nil, nil)
 		if e != nil {
-			return nil, e
+			return nil, nil, e
 		}
 		b, e := json.Marshal(g)
-		return append(inputs, contextpack.Input{ID: "mishkan-graph", Body: string(b)}), e
+		return append(inputs, contextpack.Input{ID: "mishkan-graph", Body: string(b)}), discovery, e
 	}
-	o.Inputs, err = load()
+	var discovery map[string]string
+	o.Inputs, discovery, err = load()
 	if err != nil {
 		return empty, &codedError{code: ExitBlocked, kind: "context_input", err: contextpack.ErrRequired}
 	}
@@ -183,10 +190,11 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 			return empty, storeError(store.ErrStaleRevision)
 		}
 	}
-	again, loadErr := load()
-	if loadErr != nil || !reflect.DeepEqual(again, o.Inputs) || !reflect.DeepEqual(notes, latest) || current.Revision != m.Revision {
+	again, reasons, loadErr := load()
+	if loadErr != nil || !reflect.DeepEqual(reasons, discovery) || !reflect.DeepEqual(again, o.Inputs) || !reflect.DeepEqual(notes, latest) || current.Revision != m.Revision {
 		return empty, storeError(store.ErrStaleRevision)
 	}
+	result.SkillDiscovery = discovery
 	return result, nil
 }
 

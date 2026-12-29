@@ -28,28 +28,33 @@ func (x *enrichment) flags(fs *flag.FlagSet, p string) {
 	fs.IntVar(&x.tokens.Used, p+"used", 0, "prior tokens")
 	fs.IntVar(&x.tokens.Reserve, p+"reserve", 0, "reserved tokens")
 }
-func (x enrichment) load(task string) ([]contextpack.Input, error) {
+func (x enrichment) load(task string, expected []string) ([]contextpack.Input, map[string]string, error) {
 	var inputs []contextpack.Input
+	reasons := map[string]string{}
+	for _, id := range expected {
+		reasons[id] = "not_requested"
+	}
 	if x.profiles != "" {
 		p, e := contextpack.Profiles(x.profiles)
 		if e != nil {
-			return nil, e
+			return nil, nil, e
 		}
 		inputs = append(inputs, p...)
 	}
 	if x.skills != "" {
-		s, e := contextpack.Skills(x.skills, task, 3)
+		s, discovery, e := contextpack.DiscoverSkills(x.skills, task, 3, expected)
+		reasons = discovery
 		if e != nil {
-			return nil, e
+			return nil, nil, e
 		}
 		inputs = append(inputs, s...)
 	}
 	if x.root != "" || x.pkg != "" {
 		g, e := contextpack.Graph(x.root, x.pkg)
 		if e != nil {
-			return nil, e
+			return nil, nil, e
 		}
 		inputs = append(inputs, g)
 	}
-	return inputs, nil
+	return inputs, reasons, nil
 }

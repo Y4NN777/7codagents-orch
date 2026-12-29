@@ -157,18 +157,19 @@ type ContextSource struct {
 
 // ContextManifest records provenance only, excluding prompts and note bodies.
 type ContextManifest struct {
-	Inputs     map[string]string `json:"inputs,omitempty"`
-	Model      string            `json:"model,omitempty"`
-	Tokenizer  string            `json:"tokenizer,omitempty"`
-	Tokens     int               `json:"tokens,omitempty"`
-	TokenLimit int               `json:"token_limit,omitempty"`
-	Version    string            `json:"renderer_version"`
-	Scope      string            `json:"scope"`
-	Revision   int64             `json:"revision"`
-	Format     string            `json:"format"`
-	Digest     string            `json:"digest"`
-	Canonical  string            `json:"canonical_digest"`
-	Sources    []ContextSource   `json:"sources"`
+	SkillDiscovery map[string]string `json:"skill_discovery,omitempty"`
+	Inputs         map[string]string `json:"inputs,omitempty"`
+	Model          string            `json:"model,omitempty"`
+	Tokenizer      string            `json:"tokenizer,omitempty"`
+	Tokens         int               `json:"tokens,omitempty"`
+	TokenLimit     int               `json:"token_limit,omitempty"`
+	Version        string            `json:"renderer_version"`
+	Scope          string            `json:"scope"`
+	Revision       int64             `json:"revision"`
+	Format         string            `json:"format"`
+	Digest         string            `json:"digest"`
+	Canonical      string            `json:"canonical_digest"`
+	Sources        []ContextSource   `json:"sources"`
 }
 
 // Charge is an operator-reconciled final billing line. No raw invoice is stored.

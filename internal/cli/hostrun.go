@@ -58,7 +58,7 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 				return nil, &codedError{code: ExitBlocked, kind: "context_changed", err: errors.New("context differs from preview")}
 			}
 			prompt = result.Text
-			manifest = &store.ContextManifest{Inputs: result.Inputs, Model: result.Model, Tokenizer: result.Encoding, Tokens: result.Tokens, TokenLimit: result.TokenLimit, Version: result.Version, Scope: result.Scope, Revision: result.Revision, Format: result.Format, Digest: result.Digest, Canonical: result.Canonical, Sources: result.Sources}
+			manifest = &store.ContextManifest{SkillDiscovery: result.SkillDiscovery, Inputs: result.Inputs, Model: result.Model, Tokenizer: result.Encoding, Tokens: result.Tokens, TokenLimit: result.TokenLimit, Version: result.Version, Scope: result.Scope, Revision: result.Revision, Format: result.Format, Digest: result.Digest, Canonical: result.Canonical, Sources: result.Sources}
 		}
 		details := append([]string{assignment, scenario, prompt, digestFile}, argv...)
 		if durable.dir != "" {

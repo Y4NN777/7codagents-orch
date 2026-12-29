@@ -14,6 +14,7 @@ import (
 // A contract associates a selected instruction with an independently checked
 // behavior. Even a passing contract does not prove model-side causality.
 type skillFinding struct {
+	Discovery    string      `json:"discovery,omitempty"`
 	Draft        *skillDraft `json:"draft,omitempty"`
 	Run          string      `json:"run_id"`
 	Skill        string      `json:"skill"`
@@ -106,7 +107,7 @@ func missionFeedback(open storeOpener, args []string) (any, error) {
 			}
 			sort.Strings(names)
 			for _, name := range names {
-				f := skillFinding{Run: ev.RunID, Skill: name, Instructions: manifest.Inputs[name], Criterion: contracts[name], Status: "loaded"}
+				f := skillFinding{Discovery: manifest.SkillDiscovery[name], Run: ev.RunID, Skill: name, Instructions: manifest.Inputs[name], Criterion: contracts[name], Status: "loaded"}
 				if f.Instructions == "" {
 					f.Status = "not_selected"
 				} else if !current[f.Run] {
