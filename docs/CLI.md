@@ -238,7 +238,7 @@ diagnostic. Unexpected trailing arguments are usage errors, including
 
 `cmd/orch` is the entry point, `internal/cli` handles command input/output and
 human renderers, `internal/mission` defines lifecycle and DAG rules,
-`internal/store/sqlite` persists state (schema v6), `internal/host/fake`
+`internal/store/sqlite` persists state (schema v7), `internal/host/fake`
 provides deterministic host observations, `internal/workspace` validates,
 copies and baselines disposable Git workspaces, `internal/execution`
 supervises local processes and reads Linux `/proc` identity, and
@@ -737,3 +737,39 @@ unique per database. A reservation binds the workflow, profile and adapter.
 A crash may leave reserved status. Inspect uncertain effects manually.
 Neither reserved nor unverified indicates termination. Verified covers
 the declared checks only. Operator-provided scripts must be trusted.
+
+## One-time scheduling and supervision
+
+```bash
+orch --json workflow schedule --session qa-1 --at 2026-12-29T12:00:00Z --profile policy.json --spec workflow.json
+orch --json workflow wait --session qa-1 --profile policy.json --spec workflow.json
+orch --json workflow status --session qa-1
+orch --json workflow history --limit 20
+orch --json workflow cancel --session qa-1
+```
+
+Use the same database throughout. Schema v7 adds the due time in Unix
+seconds. Schedule checks the profile and records a one-time contract.
+It starts no daemon. Start wait separately, including after a restart.
+Supply the original files and the same --provider when applicable.
+Wait snapshots them on startup. Changes to the files after that point
+do not revoke the snapshot. Use cancel to revoke a pending session.
+
+The database stores a digest of the parsed inputs, including the policy
+and timeout. Raw bodies are not stored. Only one caller can claim a due
+session. A late waiter may run immediately. An early workflow run with
+the same ID is refused. History lists the last state per session, up to
+100 entries. CLI JSON is the only result channel. Capture the run output
+for the individual step hashes.
+
+Issue cancel from another terminal. Pending sessions become cancelled.
+For active work, stop_requested interrupts the local execution context
+and prevents late verification. It does not certify process termination.
+A process crash can leave a reserved session. Inspect unresolved effects
+before any new launch. Session IDs cannot be reused. Use local trusted
+storage, an accurate system clock and a single project per database.
+
+Use `orch --json workflow capabilities --profile policy.json` with an
+optional --provider path to inspect local policy and executable presence.
+It creates disposable preflight directories. It never invokes the tools.
+External dependencies are marked allowed_unverified until actually tested.
