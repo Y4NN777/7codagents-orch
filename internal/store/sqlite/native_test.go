@@ -179,3 +179,48 @@ func TestResumeRejectsRevokedMemory(t *testing.T) {
 		spec.Session = "session"
 	}
 }
+
+func TestSessionSearchCorrection(t *testing.T) {
+	db, _ := openTemp(t)
+	ctx := context.Background()
+	readyMission(t, db, "M")
+	readyMission(t, db, "Origin")
+	manifest := store.ContextManifest{Scope: "private", Revision: 2}
+	var note store.Note
+	for _, id := range []string{"routing", "limits"} {
+		n, err := db.PutNote(ctx, store.Note{Scope: "private", ID: id, Body: "Résumé " + id, Mission: "Origin"}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest.Sources = append(manifest.Sources, store.ContextSource{Scope: n.Scope, ID: n.ID, Mission: n.Mission, Revision: n.Revision, SourceRevision: n.SourceRevision, Digest: n.Digest})
+		note = n
+	}
+	_, a, _, err := db.BeginHostRun(ctx, "M", 2, store.HostWorkspace{Root: "/work", Context: &manifest}, nil, "codex", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err = db.FinishRun(ctx, "M", a.RunID, store.RunResult{Outcome: store.RunExited}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.ChangeNote(ctx, "private", note.ID, 1, "share", note.Digest); err != nil {
+		t.Fatal(err)
+	}
+	check := func(scope, query, mission string, want int) {
+		t.Helper()
+		matches, err := db.SearchSessions(ctx, scope, query, mission)
+		if err != nil || len(matches) != want {
+			t.Fatalf("%s %q %s got %+v %v", scope, query, mission, matches, err)
+		}
+	}
+	check("shared", "limits", "", 0)
+	check("private", "RÉSUMÉ routing", "Origin", 0)
+	check("private", "RÉSUMÉ routing", "M", 1)
+	check("private", "RÉSUMÉ", "", 2)
+	note.Body = "corrected limits"
+	if _, err = db.PutNote(ctx, note, note.Revision); err != nil {
+		t.Fatal(err)
+	}
+	// The first note still matches, but the launch also used a corrected source.
+	check("private", "routing", "", 0)
+	check("private", "corrected", "", 0)
+}
