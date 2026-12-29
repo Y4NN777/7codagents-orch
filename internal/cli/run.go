@@ -29,7 +29,7 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 	source := fs.String("source", "", "source directory to copy into the workspace")
 	dest := fs.String("workspace", "", "destination workspace path; must not exist")
 	timeout := fs.Duration("timeout", 0, "worker timeout (0 means no timeout)")
-	hostName := fs.String("host", "local", "execution mode: local, fake or a native adapter")
+	hostName := fs.String("host", "local", "execution mode: local, fake, mixed or a native adapter")
 	scenario := fs.String("scenario", "", "fake host scenario (success, failure, crash, timeout)")
 	assignment := fs.String("assignment", "", "assignment identifier for host runs")
 	prompt := fs.String("prompt", "", "prompt text for native hosts (visible in process list; prefer --prompt-file)")
@@ -69,6 +69,11 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 			}
 			localBoundary = boundary
 		}
+	case "mixed":
+		if *assignment == "" || *scenario != "" || *prompt != "" || *promptFile != "" || *nativeOptIn || *isolate || len(argv) != 0 || *timeout <= 0 {
+			return nil, usagef("mixed requires --assignment and positive --timeout, without adapter options or argv")
+		}
+		argv = []string{*assignment}
 	case "fake":
 		if *prompt != "" || *promptFile != "" || *nativeOptIn {
 			return nil, usagef("mission run: --prompt, --prompt-file and --native-opt-in require a native host")
@@ -145,9 +150,9 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 				err: fmt.Errorf("mission run: native host %s cannot launch: %s", canonical, detail)}
 		}
 	default:
-		return nil, usagef("mission run: unknown host %q (want local, fake, claude-code or codex)", *hostName)
+		return nil, usagef("mission run: unknown host %q (want local, fake, mixed, claude-code or codex)", *hostName)
 	}
-	if *hostName == "fake" || native {
+	if *hostName == "mixed" || *hostName == "fake" || native {
 		return a.missionRunHost(open, adapter, canonical, *id, *source, *dest, *scenario, *assignment, nativeText, argv, *timeout, *authorization)
 	}
 	return withStore(open, func(st store.Store) (any, error) {

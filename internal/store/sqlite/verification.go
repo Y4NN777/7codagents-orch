@@ -66,7 +66,7 @@ func verificationState(ctx context.Context, tx *sql.Tx, id string, revision int6
 // Provider observations and workspace files cannot select the trusted profile.
 func verificationProfile(ctx context.Context, tx *sql.Tx, a store.Attempt, m mission.Mission) (verification.Profile, error) {
 	switch a.Host {
-	case "", "fake":
+	case "", "fake", "mixed":
 		p, err := policy.Load(m.Goal.Constraints)
 		if err != nil {
 			return verification.Profile{}, err
