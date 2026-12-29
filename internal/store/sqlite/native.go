@@ -62,6 +62,19 @@ func reserveNative(ctx context.Context, tx *sql.Tx, id string, attempt int, host
 		// previously disclosed notes even when the new prompt contains none.
 		// This mission advances its own revision on every attempt. A different
 		// source mission must still be at its recorded revision.
+		// A raw turn has no new retrieval scope and cannot reset one.
+		var nextScope any
+		if w.Context != nil {
+			nextScope = w.Context.Scope
+		}
+		var scopes int
+		if err := tx.QueryRowContext(ctx, `SELECT count(DISTINCT scope) FROM (
+ SELECT ? AS scope UNION ALL `+nativeScopes+` WHERE t.mission_id=? AND t.generation<?)`, nextScope, id, count).Scan(&scopes); err != nil {
+			return err
+		}
+		if scopes > 1 {
+			return store.ErrStaleRevision
+		}
 		var revoked bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM native_turns t JOIN events e USING(mission_id,attempt)
@@ -134,9 +147,17 @@ const visibleNote = ` SELECT n.body FROM notes n JOIN missions m ON n.mission_id
  AND ((json_extract(e.payload_json,'$.context.scope')='shared' AND n.shared=1)
  OR (json_extract(e.payload_json,'$.context.scope')=n.scope AND n.owner=CASE WHEN n.scope='private' THEN ? ELSE -1 END))`
 
+// Only the launch controller declares a retrieval scope. Missing scopes
+// on raw prompts are NULL, so they do not replace inherited visibility.
+const nativeScopes = `SELECT json_extract(launch.payload_json,'$.context.scope') AS scope
+ FROM native_turns t JOIN events launch ON launch.mission_id=t.mission_id AND launch.attempt=t.attempt
+ AND launch.type='run.started' AND launch.source='controller' AND launch.host_event_id=''`
+
 // A managed attempt inherits all earlier turns, including notes that
 // aren't repeated in its own manifest. Independent attempts stand alone.
-const currentMemory = `NOT EXISTS(
+const currentMemory = `(n.generation IS NULL OR (SELECT count(DISTINCT scope) FROM (
+ ` + nativeScopes + ` WHERE t.mission_id=a.mission_id AND t.generation<=n.generation))<=1)
+ AND NOT EXISTS(
  SELECT 1 FROM events e
  LEFT JOIN native_turns prior ON prior.mission_id=e.mission_id AND prior.attempt=e.attempt
  JOIN json_each(e.payload_json,'$.context.sources') src ON json_type(e.payload_json,'$.context.sources')='array'

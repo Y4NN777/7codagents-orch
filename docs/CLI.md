@@ -836,7 +836,14 @@ orch --json mission run "${common[@]}" --resume-from "$run_id" --prompt-file "$n
 
 The second command reuses the workspace. Every attempt rechecks launch
 policy, workspace digest, session identity, previous note permissions and
-remaining budget. A deleted source blocks future continuation and cannot
+remaining budget. The first compiled turn fixes the retrieval scope for
+the native session. A raw prompt preserves it. Start a separate mission
+to use another scope. If an older history mixed scopes, the first
+mixed turn and its descendants cannot supply summaries, feedback or
+economic samples. Further resumes are blocked. Earlier coherent turns
+remain eligible and charges stay in the ledger.
+
+A deleted source blocks future continuation and cannot
 erase copies already delivered to a provider. A successful terminal event
 permits another turn. Independent verification and approval are still
 required for delivery. Interrupted or uncertain dispatches require

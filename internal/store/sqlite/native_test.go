@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
@@ -402,5 +403,84 @@ func TestSessionSummaryFocus(t *testing.T) {
 	text, cut := focusedExcerpt(strings.Repeat("界", 300)+"\nRésumé  relevant", []string{"résumé"})
 	if !cut || !strings.Contains(text, "Résumé relevant") || len(text) > 256 || !utf8.ValidString(text) {
 		t.Fatal(text)
+	}
+}
+
+func TestResumeCannotRelabelMemory(t *testing.T) {
+	db, _ := openTemp(t)
+	ctx := context.Background()
+	readyMission(t, db, "M")
+	n, err := db.PutNote(ctx, store.Note{Scope: "private", ID: "source", Mission: "M", Body: "private memory"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := store.ContextManifest{Scope: "private", Revision: 2, Sources: []store.ContextSource{{Scope: n.Scope, ID: n.ID, Mission: n.Mission, Revision: n.Revision, SourceRevision: n.SourceRevision, Digest: n.Digest}}}
+	spec := store.NativeReservation{Operation: "first", Model: "haiku", Assignment: "edit", Limit: 100, Reserve: 20}
+	w := store.HostWorkspace{Root: "/work", Digest: "before", Native: &spec, Context: &manifest}
+	for i := 0; i < 2; i++ {
+		_, a, _, err := db.BeginHostRun(ctx, "M", int64(2+i*2), w, nil, "claude-code", at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.RecordNativeSession(ctx, "M", a.RunID, "s"); err != nil {
+			t.Fatal(err)
+		}
+		amount := int64(1)
+		if _, _, _, err := db.FinishRun(ctx, "M", a.RunID, store.RunResult{Outcome: store.RunExited, Native: &store.NativeResult{Cost: &amount, Artifact: "after"}}, at); err != nil {
+			t.Fatal(err)
+		}
+		spec.Generation++
+		spec.Operation = fmt.Sprintf("next-%d", i)
+		spec.Session = "s"
+		w.Digest = "after"
+		w.Context = nil // an intervening raw prompt must not erase the inherited scope
+	}
+	for _, scope := range []string{"shared", "project"} {
+		w.Context = &store.ContextManifest{Scope: scope, Revision: 6}
+		if _, _, _, err := db.BeginHostRun(ctx, "M", 6, w, nil, "claude-code", at); !errors.Is(err, store.ErrStaleRevision) {
+			t.Fatal("relabelled session", scope, err)
+		}
+	}
+	if countRows(t, db, "select count(*) from native_turns") != 2 {
+		t.Fatal("scope failure reserved a turn")
+	}
+	// Reconstruct a pre-fix second launch on this disposable DB. Its own
+	// project note is valid. Only the inherited scope should exclude it.
+	readyMission(t, db, "Origin")
+	pub, err := db.PutNote(ctx, store.Note{Scope: "project", ID: "public", Mission: "Origin", Body: "routing"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := store.ContextManifest{Scope: "project", Model: "haiku", Format: "json", Revision: 4, Sources: []store.ContextSource{{Scope: pub.Scope, ID: pub.ID, Mission: pub.Mission, Revision: pub.Revision, SourceRevision: pub.SourceRevision, Digest: pub.Digest}}}
+	raw, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const filter = " WHERE mission_id='M' AND attempt=2 AND type='run.started' AND source='controller'"
+	if _, err = db.db.ExecContext(ctx, "UPDATE events SET payload_json=json_set(payload_json,'$.context',json(?))"+filter, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	current, err := db.CurrentRunMemory(ctx, "M")
+	if err != nil || len(current) != 2 || !current["M-run-1"] || current["M-run-2"] {
+		t.Fatal(current, err)
+	}
+	summary, err := db.SummarizeNative(ctx, "project", "routing", "M")
+	if err != nil || summary.Runs != 0 {
+		t.Fatal(summary, err)
+	}
+	rows, err := db.EconomicEvidence(ctx, "edit", "haiku", "reported", store.EconomicContext{Scope: "project", Resume: true})
+	if err != nil || len(rows) > 0 {
+		t.Fatal(rows, err)
+	}
+	w.Context = nil
+	if _, _, _, err := db.BeginHostRun(ctx, "M", 6, w, nil, "claude-code", at); !errors.Is(err, store.ErrStaleRevision) {
+		t.Fatal("resumed mixed session", err)
+	}
+	if _, err = db.db.ExecContext(ctx, "UPDATE events SET payload_json=json_remove(payload_json,'$.context')"+filter); err != nil {
+		t.Fatal(err)
+	}
+	w.Context = &store.ContextManifest{Scope: "private", Revision: 6}
+	if _, _, _, err := db.BeginHostRun(ctx, "M", 6, w, nil, "claude-code", at); err != nil {
+		t.Fatal(err)
 	}
 }
