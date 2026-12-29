@@ -20,7 +20,7 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
-const schemaVersion = 10
+const schemaVersion = 11
 
 // DB is an opened state database.
 type DB struct {
@@ -239,6 +239,11 @@ var migrations = []migration{
 	}},
 	{version: 10, stmts: []string{
 		`CREATE TABLE delivery_inbox(channel TEXT NOT NULL,session TEXT NOT NULL,body TEXT NOT NULL CHECK(json_valid(body)),received TEXT NOT NULL,PRIMARY KEY(channel,session))`,
+	}},
+	{version: 11, stmts: []string{
+		`CREATE TABLE dispatch_budgets(series TEXT PRIMARY KEY, ceiling INTEGER NOT NULL CHECK(ceiling>0), reserve INTEGER NOT NULL CHECK(reserve>0 AND reserve<=ceiling))`,
+		`ALTER TABLE dispatches ADD COLUMN series TEXT REFERENCES dispatch_budgets(series)`,
+		`CREATE INDEX dispatch_budget_states ON dispatches(series,state)`,
 	}},
 }
 

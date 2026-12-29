@@ -2,7 +2,7 @@ package store
 
 import "errors"
 
-var ErrBudget = errors.New("native mission budget unavailable or exhausted")
+var ErrBudget = errors.New("budget unavailable or exhausted")
 
 // Amounts are integer billionths of a US dollar. A nil cost holds the
 // reservation until an independently attributed charge is available.

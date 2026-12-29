@@ -22,6 +22,7 @@ type Store interface {
 	NativeTurns(context.Context, string) ([]NativeTurn, error)
 	DispatchHistory(context.Context, int) ([]Dispatch, error)
 	Schedule(context.Context, string, string, int64) error
+	ScheduleBudget(context.Context, string, string, int64, int64, int, int64, int64) ([]Dispatch, error)
 	ScheduleSeries(context.Context, string, string, int64, int64, int) ([]Dispatch, error)
 	CancelDispatch(context.Context, string) error
 	Reserve(context.Context, string, string) error
@@ -99,11 +100,12 @@ type Note struct {
 
 // Dispatch is a durable single-use reservation, including uncertain outcomes.
 type Dispatch struct {
-	Due      int64  `json:"due_unix,omitempty"`
-	Session  string `json:"session"`
-	Contract string `json:"contract_digest"`
-	State    string `json:"state"`
-	Updated  string `json:"updated"`
+	Budget   *DispatchBudget `json:"budget,omitempty"`
+	Due      int64           `json:"due_unix,omitempty"`
+	Session  string          `json:"session"`
+	Contract string          `json:"contract_digest"`
+	State    string          `json:"state"`
+	Updated  string          `json:"updated"`
 }
 
 type ContextSource struct {
@@ -129,4 +131,13 @@ type ContextManifest struct {
 	Digest     string            `json:"digest"`
 	Canonical  string            `json:"canonical_digest"`
 	Sources    []ContextSource   `json:"sources"`
+}
+
+// DispatchBudget counts held reservations, never inferred provider charges.
+type DispatchBudget struct {
+	Series    string `json:"series"`
+	Ceiling   int64  `json:"budget_nusd"`
+	Reserve   int64  `json:"reserve_nusd"`
+	Held      int64  `json:"held_nusd"`
+	Remaining int64  `json:"remaining_nusd"`
 }
