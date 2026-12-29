@@ -5,15 +5,18 @@ package continuity
 
 import (
 	"crypto/cipher"
-
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 
-	"golang.org/x/sys/unix"
 	"io"
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/Y4NN777/7codagents-orch/internal/workspace"
+	"golang.org/x/sys/unix"
 )
 
 var ErrState = errors.New("restart state unavailable, stale or awaiting reconciliation")
@@ -25,6 +28,7 @@ type Snapshot struct {
 	Used              int
 }
 type record struct {
+	Attempt, Before            string
 	Staged                     bool
 	Version, Owner, Generation int
 	Key                        Key
@@ -54,6 +58,37 @@ func private(f *os.File, dir bool) bool {
 	return ok && int(st.Uid) == os.Getuid() && info.Mode().Perm()&0077 == 0 && ((dir && info.IsDir()) || (!dir && info.Mode().IsRegular() && st.Nlink == 1))
 }
 func Begin(dir string, k Key, generation int, artifact string) (*Lease, error) {
+	return acquire(dir, k, generation, artifact, nil)
+}
+
+// Receipt is supplied only by a trusted independent supervisor after checking
+// the provider terminal event and the task's full acceptance criteria.
+type Receipt struct {
+	Operation, Before  string
+	Terminal, Verified bool
+	Result             Snapshot
+}
+
+func (l *Lease) Operation() string { return l.state.Attempt }
+
+// Reconcile consumes a late receipt without dispatching another operation.
+func Reconcile(dir string, k Key, generation int, r Receipt) error {
+	if !r.Terminal || !r.Verified || r.Operation == "" {
+		return ErrState
+	}
+	l, e := acquire(dir, k, generation, r.Before, &r)
+	if e != nil {
+		return e
+	}
+	defer l.Close()
+	digest, e := workspace.ArtifactDigest(k.Workspace)
+	if e != nil || digest != r.Result.Artifact {
+		return ErrState
+	}
+	return l.Commit(r.Result)
+}
+
+func acquire(dir string, k Key, generation int, artifact string, receipt *Receipt) (*Lease, error) {
 	if generation < 0 || artifact == "" || k.Mission == "" || k.Assignment == "" || k.Model == "" || !filepath.IsAbs(k.Workspace) || (k.Provider != "codex" && k.Provider != "claude-code") {
 		return nil, ErrState
 	}
@@ -104,7 +139,10 @@ func Begin(dir string, k Key, generation int, artifact string) (*Lease, error) {
 		b, e := box.Open(nil, data[:box.NonceSize()], data[box.NonceSize():], []byte(real))
 		defer clear(b)
 		var saved record
-		if e != nil || json.Unmarshal(b, &saved) != nil || saved.Version != 2 || saved.Owner != state.Owner || saved.Key != k || saved.Pending || saved.Previous.Artifact != artifact || !valid(k, saved.Previous) {
+		if e != nil || json.Unmarshal(b, &saved) != nil || saved.Version != 2 || saved.Owner != state.Owner || saved.Key != k {
+			return nil, ErrState
+		}
+		if receipt == nil && (saved.Pending || saved.Previous.Artifact != artifact || !valid(k, saved.Previous)) {
 			return nil, ErrState
 		}
 		state = saved
@@ -114,6 +152,19 @@ func Begin(dir string, k Key, generation int, artifact string) (*Lease, error) {
 	if state.Generation != generation {
 		return nil, ErrState
 	}
+	if receipt != nil {
+		if !state.Pending || state.Attempt != receipt.Operation || state.Before != artifact {
+			return nil, ErrState
+		}
+		ok = true
+		return &Lease{box: box, state: state, file: d, Previous: state.Previous}, nil
+	}
+	var nonce [16]byte
+	if _, e = rand.Read(nonce[:]); e != nil {
+		return nil, ErrState
+	}
+	state.Attempt = hex.EncodeToString(nonce[:])
+	state.Before = artifact
 	recovered := state.Staged
 	state.Staged = false
 	state.Pending = true
