@@ -406,3 +406,31 @@ The command below also exercises the related store and graph checks.
 ORCH_VERIFY_ISOLATION=1 go test -race -count=1 ./internal/cli ./internal/knowledge ./internal/contextpack ./internal/store/sqlite \
   -run 'Skill|TestEconomy|TestSettleNative|TestKnowledgeGraph'
 ```
+
+## Approved Git edits and compatibility
+
+The [edit contract](../CLI.md#deletions-and-executable-modes) landed in
+`4f711c0`. Its test first failed to compile without the decoder. The
+integration test then exposed a supplied commit that silently removed
+the executable bit under an ordinary content approval. `5e496cb` rejects
+that change and checks explicit edits against both Git trees.
+
+Before `ec4a9c9`, the terminal preview printed an unlabeled structure.
+`TestBatchMissionEdits` exercises two parallel producers and a dependent
+task, checks the executable, empty file and deletion, rejects stale
+workspace evidence and verifies that rollback restores the base tree
+with all three worker commits in history. Seven malformed plans reached
+domain validation (exit 3) before `d872d7f` rejected them at parsing
+(exit 2). On an archive of that revision, vet and three runs passed.
+
+```bash
+go vet ./...
+ORCH_VERIFY_ISOLATION=1 go test -race -count=3 ./internal/policy ./internal/integration ./internal/cli \
+  -run 'Policy|StrictProfile|Integration|Integrate|EditContract|BatchMission|HumanRenderings'
+```
+
+In a disposable repository the previous binary and `d872d7f` produced
+byte-identical JSON previews for a mixed-case version 1 plan with two
+sibling commits. The prior binary applied the plan. The new one verified
+and rolled it back. Status reported `rolled_back`, the base tree matched,
+the merge remained an ancestor and the checkout stayed clean.

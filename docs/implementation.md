@@ -18,7 +18,9 @@ attempts and controller receipts. [Git integration](CLI.md#concurrent-git-integr
 publishes checked disjoint contributions on an isolated reference and
 supports a history-preserving rollback. Version 2 connects verified
 task outputs to Git blobs. Each task can supply a single file or
-a bundle of up to 64 regular files in one sibling commit. The [batch test](../internal/cli/batch_test.go)
+a bundle of up to 64 regular files in one sibling commit.
+[Explicit edits](CLI.md#deletions-and-executable-modes) bind deletions and
+executable changes to the original mode and blob. The [batch test](../internal/cli/batch_test.go)
 covers concurrent producers, a dependent consumer, SQLite approval,
 preparation, acceptance, stale workspace refusal and rollback. The
 [recovery test](../internal/cli/integration_test.go) kills the CLI process
@@ -203,7 +205,7 @@ still requires operator review.
 | FR24 | [Resumable workflow events](CLI.md#workflow-events), status, history, interruption and [remote status and cancellation](CLI.md#remote-supervision) | [Next-turn direction](CLI.md#authorizing-a-remote-redirect) supports a pinned remote peer. Withdrawal and resume stay local. Mid-turn steering remains open. |
 | FR25 | [Local execution](../internal/execution) | Container and SSH backend conformance. A development container is a separate concern. |
 | FR26 | [Local tools](../internal/workflow), explicit grants and [offline MCP registration](CLI.md#offline-client-registration) | Model-selected use and plugin configuration. |
-| FR27 | [Batch ownership and fan-in](../internal/coordination), [approved multi-file integration](CLI.md#integrating-approved-batch-results) | General worker messaging and non-regular files. |
+| FR27 | [Batch ownership and fan-in](../internal/coordination), [approved multi-file edits](CLI.md#deletions-and-executable-modes) | General worker messaging and non-regular files. |
 | FR28 | [Readiness checks](CLI.md#readiness-before-approval) and [isolated Git rollback](CLI.md#concurrent-git-integration) | General merge queue, release and deployment rollback. |
 | FR29 | [Workflow checks](CLI.md#local-workflow-checks) and a [feature fixture](verification/P0.6-native.md) | Versioned procedures for the wider engineering catalogue. |
 | FR30 | [Digest traces](../internal/cli/trace.go) and [evaluation records](../evals/results) | Configurable batch export, redaction review and compression. |

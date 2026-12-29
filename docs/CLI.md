@@ -1867,7 +1867,7 @@ orch --json integration prepare --plan draft.json | jq -e '.result.plan' > prepa
 orch --json integration preview --plan prepared.json
 ```
 
-With one path, the task output is the exact file content. With multiple
+Without a format, one path takes the exact task output as file content. With multiple
 paths, the task emits a single versioned JSON bundle in the same order
 as the reviewed paths. For example, a task owning `["c","lib/extra"]`
 can emit the following bytes using `printf %s` without a trailing newline.
@@ -1890,8 +1890,9 @@ checks all output digests, then creates one sibling commit per task with
 a private index. The commits are initially unreachable. Keep the returned
 plan and avoid pruning Git objects until apply. Preparing again can
 produce different commit IDs. Existing worker commits can also be supplied
-directly in version 2 via each change's `commit` field. All output blobs
-must be regular non-executable files with the exact verified bytes.
+directly in version 2 via each change's `commit` field. Without a format, only
+non-executable regular files may be created or replaced. An existing
+executable requires an explicit edit even when supplying a commit.
 
 Inspect the prepared commits and the preview token. Use the same apply,
 status, verify and rollback commands as above with `prepared.json`.
@@ -1901,6 +1902,36 @@ Keep the database and workspace stable because the filesystem and Git
 reference do not share a transaction. Status and rollback still work
 from the original plan and Git objects when the workspace is unavailable.
 Use verify for the current integration before delivery.
+
+#### Deletions and executable modes
+
+In a version 2 batch plan, opt in per change, including for a single path.
+For example, replace one change in the draft with this entry.
+
+```json
+{"task":"A","format":"bundle-v2","paths":["c","empty","obsolete"]}
+```
+
+Read the base with `git ls-tree "$base" -- c empty obsolete` in the controller
+repository. Here `c` contains `AB`, `empty` is absent and `obsolete` contains
+`old`, both strings without newlines. The approved output below makes
+`c` executable, creates an empty file and removes `obsolete`.
+
+```json
+{"version":2,"files":[{"path":"c","before":"100644:dfc91791b27b2441e7dc868457eef08a19f59611","mode":"100755","data":"QUI="},{"path":"empty","before":"absent","mode":"100644","data":""},{"path":"obsolete","before":"100644:489ce0f857e7634a0eb9f328265a3e91fad49f61","mode":"delete","data":null}]}
+```
+
+Use the same compact encoding, order and size limits as above. Pin each
+original Git mode and SHA-1 blob ID or use `absent` for creation. Supply
+the entire new content in Base64 for modes `100644` and `100755`, even
+when only the executable bit changes. Only deletion takes null data.
+Symlinks, submodules and other permission bits are unsupported.
+
+Review `result.Edits` in the JSON preview for the task, path and before
+and after states. The controller reconstructs the approved bytes from
+the Git trees even for supplied commits. Plan keys may use legacy Go
+spelling or lowercase. Never mix aliases for one field, repeat a key
+or use null in the plan. The deletion marker belongs in the task output.
 
 ## Scoped MCP tools
 

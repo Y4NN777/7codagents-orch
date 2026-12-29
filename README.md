@@ -65,6 +65,8 @@ Process restarts require the same profile and protected state. [Git integration]
 combines disjoint worker commits on a dedicated reference with rollback.
 [Batch preparation](docs/CLI.md#integrating-approved-batch-results) builds
 sibling commits from approved task outputs and checks their digests.
+[Edit bundles](docs/CLI.md#deletions-and-executable-modes) pin the original
+Git blob and mode for deletions and executable changes.
 A [remote worker](docs/CLI.md#distributed-workflow-leases) can claim budgeted work over mutual TLS and submit a report for local review.
 [Workflow events](docs/CLI.md#workflow-events) let an operator follow a local or remote session and resume after disconnection.
 A [delivery channel](docs/CLI.md#result-delivery) can send workflow summaries to another controller over mutual TLS.
