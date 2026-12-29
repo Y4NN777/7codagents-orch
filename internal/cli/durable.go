@@ -222,18 +222,22 @@ func missionBudget(open storeOpener, args []string) (any, error) {
 		return nil, usagef("mission budget requires --id")
 	}
 	return withStore(open, func(st store.Store) (any, error) {
-		ctx := context.Background()
-		if _, e := st.LoadMission(ctx, *id); e != nil {
-			return nil, storeError(e)
-		}
-		rows, e := st.NativeTurns(ctx, *id)
-		if e != nil {
-			return nil, storeError(e)
-		}
-		b, e := store.ProjectNativeBudget(*id, rows, *details)
-		if e != nil {
-			return nil, storeError(e)
-		}
-		return b, nil
+		return nativeBudget(st, *id, *details)
 	})
+}
+
+func nativeBudget(st store.Store, id string, details bool) (any, error) {
+	ctx := context.Background()
+	if _, e := st.LoadMission(ctx, id); e != nil {
+		return nil, storeError(e)
+	}
+	rows, e := st.NativeTurns(ctx, id)
+	if e != nil {
+		return nil, storeError(e)
+	}
+	b, e := store.ProjectNativeBudget(id, rows, details)
+	if e != nil {
+		return nil, storeError(e)
+	}
+	return b, nil
 }
