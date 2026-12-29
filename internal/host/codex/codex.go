@@ -75,6 +75,9 @@ type Options struct {
 	// SingleResume retains one bounded rollout in memory until consumed by a
 	// matching resume. Use only for a short-lived, single-mission adapter.
 	SingleResume bool
+	// RollingResume renews the one in-memory rollout on each successful
+	// matching turn. Use a dedicated sequential host and call ForgetRollout.
+	RollingResume bool
 	// Grace is the delay between SIGTERM and SIGKILL when stopping a run.
 	Grace time.Duration
 	// Clock supplies event timestamps; nil uses time.Now in UTC.
@@ -104,6 +107,7 @@ type Host struct {
 	stateSource   string
 	stateRoot     string
 	singleResume  bool
+	rollingResume bool
 	pending       *rollout
 	payload       host.PayloadPolicy
 	delivery      host.DeliveryPolicy
@@ -126,7 +130,8 @@ func New(opts Options) *Host {
 		clock:         opts.Clock,
 		isolationPath: opts.IsolationPath,
 		stateSource:   opts.StateSource,
-		singleResume:  opts.SingleResume,
+		singleResume:  opts.SingleResume || opts.RollingResume,
+		rollingResume: opts.RollingResume,
 		runs:          make(map[string]*run),
 		completed:     make(map[string]completedRun),
 	}
@@ -626,6 +631,9 @@ func (h *Host) Resume(spec host.ResumeSpec) (host.RunHandle, <-chan host.Event, 
 		return host.RunHandle{}, nil, err
 	}
 	argv := []string{"exec", "resume", "--json", "--skip-git-repo-check", spec.NativeSessionID, "-"}
+	if h.rollingResume {
+		argv = append([]string{"exec", "--sandbox", "workspace-write"}, argv[1:]...)
+	}
 	return h.startRun(runRequest{
 		missionID:        spec.MissionID,
 		assignmentID:     spec.AssignmentID,
@@ -1306,7 +1314,7 @@ loop:
 	// The child is reaped and its stream readers have finished; the
 	// disposable Codex home is no longer needed by this run. Remove it before
 	// sealing the terminal event so a completed run leaves no copied state.
-	if r.h.singleResume && r.handle.NativeSessionID == "" && waitErr == nil && reapErr == nil && !cancelled && !timedOut && r.resultStatus() == "success" {
+	if r.h.singleResume && (r.handle.NativeSessionID == "" || r.h.rollingResume && r.session() == r.handle.NativeSessionID) && waitErr == nil && reapErr == nil && !cancelled && !timedOut && r.resultStatus() == "success" {
 		r.rememberRollout()
 	}
 	if r.stateDir != "" {

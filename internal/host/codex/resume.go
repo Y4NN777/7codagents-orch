@@ -10,7 +10,7 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/host"
 )
 
-// Only the opt-in two-turn test needs a local rollout. Do not carry the
+// Resumption uses an opt-in local rollout. Do not carry the
 // writable home, configuration or account files over to the next process.
 type rollout struct {
 	mission, assignment, workspace, session, relative string
@@ -55,6 +55,9 @@ func (r *run) rememberRollout() {
 	})
 	if err == nil && found != nil {
 		r.h.mu.Lock()
+		if r.h.pending != nil {
+			clear(r.h.pending.data)
+		}
 		r.h.pending = found
 		r.h.mu.Unlock()
 	}
@@ -84,4 +87,14 @@ func (h *Host) restoreRollout(req runRequest, dir string) error {
 		return err
 	}
 	return closeErr
+}
+
+// ForgetRollout drops the remaining transcript after a session ends.
+func (h *Host) ForgetRollout() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.pending != nil {
+		clear(h.pending.data)
+		h.pending = nil
+	}
 }

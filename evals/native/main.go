@@ -269,6 +269,20 @@ func (t *trial) run() error {
 	return t.managed(app, root, src, dst, g)
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--audit-sessions" {
+		if err := auditSessions(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 4 && os.Args[1] == "--live-session" {
+		if err := runSession(os.Args[2], os.Args[3], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--audit-long" {
 		if err := auditLong(os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
