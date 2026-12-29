@@ -19,6 +19,7 @@ var (
 )
 
 type Options struct {
+	Inputs                []Input
 	Tokens                TokenBudget
 	Scope, Format, Prefer string
 	Budget                int
@@ -35,23 +36,24 @@ type Choice struct {
 	Retained int    `json:"retained"`
 }
 type Result struct {
-	Tokens     int      `json:"tokens,omitempty"`
-	Encoding   string   `json:"tokenizer,omitempty"`
-	Model      string   `json:"model,omitempty"`
-	TokenLimit int      `json:"token_limit,omitempty"`
-	Choices    []Choice `json:"choices,omitempty"`
-	Version    string   `json:"renderer_version"`
-	Mission    string   `json:"mission_id"`
-	Revision   int64    `json:"revision"`
-	Scope      string   `json:"scope"`
-	Format     string   `json:"format"`
-	Text       string   `json:"text"`
-	Bytes      int      `json:"bytes"`
-	Digest     string   `json:"digest"`
-	Canonical  string   `json:"canonical_digest"`
-	Sources    []Source `json:"sources"`
-	Omitted    int      `json:"omitted"`
-	Reason     string   `json:"reason"`
+	Inputs     map[string]string `json:"inputs,omitempty"`
+	Tokens     int               `json:"tokens,omitempty"`
+	Encoding   string            `json:"tokenizer,omitempty"`
+	Model      string            `json:"model,omitempty"`
+	TokenLimit int               `json:"token_limit,omitempty"`
+	Choices    []Choice          `json:"choices,omitempty"`
+	Version    string            `json:"renderer_version"`
+	Mission    string            `json:"mission_id"`
+	Revision   int64             `json:"revision"`
+	Scope      string            `json:"scope"`
+	Format     string            `json:"format"`
+	Text       string            `json:"text"`
+	Bytes      int               `json:"bytes"`
+	Digest     string            `json:"digest"`
+	Canonical  string            `json:"canonical_digest"`
+	Sources    []Source          `json:"sources"`
+	Omitted    int               `json:"omitted"`
+	Reason     string            `json:"reason"`
 }
 type candidate struct {
 	Result
@@ -161,6 +163,16 @@ func Compile(m mission.Mission, notes []store.Note, o Options) (Result, error) {
 func fit(m mission.Mission, notes []store.Note, required int, o Options, f string) (candidate, error) {
 	d := Document{Mission: m.ID, Revision: m.Revision, Scope: o.Scope, Goal: m.Goal, Notes: []Row{}}
 	v := candidate{Result: Result{Version: Version, Mission: m.ID, Revision: m.Revision, Scope: o.Scope, Format: f, Sources: []Source{}, Reason: "explicit format"}}
+	if len(o.Inputs) > 0 {
+		v.Inputs = map[string]string{}
+		for _, in := range o.Inputs {
+			if !mission.ValidID(in.ID) || in.Body == "" || v.Inputs[in.ID] != "" {
+				return candidate{}, ErrRequired
+			}
+			v.Inputs[in.ID] = hash(in.Body)
+			d.Notes = append(d.Notes, Row{Mission: "@context", ID: in.ID, Revision: 1, Body: in.Body})
+		}
+	}
 	for _, n := range notes {
 		d.Notes = append(d.Notes, Row{Mission: n.Mission, ID: n.ID, Revision: n.Revision, Body: n.Body})
 	}
@@ -178,8 +190,8 @@ func fit(m mission.Mission, notes []store.Note, required int, o Options, f strin
 		v.Text = full
 		v.coverage = strings.Repeat("1", len(notes))
 	} else {
-		rows := d.Notes
-		d.Notes = []Row{}
+		rows := d.Notes[len(o.Inputs):]
+		d.Notes = d.Notes[:len(o.Inputs)]
 		v.Text, err = render(d, f)
 		if err != nil || !fits(v.Text) {
 			return candidate{}, ErrBudget
