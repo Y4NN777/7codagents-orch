@@ -23,7 +23,7 @@ tests_or_evidence:
   - "TestDistributedPeers passed on two Docker Compose services after distinguishing refusal from unconfirmed delivery."
   - "See docs/verification/managed-integration.md for versioned evidence and exceptions."
 open_risks:
-  - "No new billable agent turns. Real model-backed delegation and a complete mixed mission remain open."
+  - "Managed trials reached two Claude Code turns and one Codex turn. Final session checks, model-backed Agent Zero delegation and a complete mixed mission remain open."
   - "Separate physical fault domains, provider accounting and power failure are outside the local tests."
   - "Review dependency notices and external runtime terms before distribution."
 ```

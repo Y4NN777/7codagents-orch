@@ -12,6 +12,9 @@ maps each requirement to the available code and remaining work.
 The [managed integration checks](docs/verification/managed-integration.md)
 cover reviewed session summaries, skill consolidation, offline MCP
 registration and result delivery between Docker containers.
+For a native mission, follow the [managed turn guide](docs/CLI.md#managed-native-turns).
+The [qualification record](docs/verification/managed-integration.md#native-checkpoint)
+lists which provider sessions have resumed successfully.
 
 ## Try a mission without a provider
 

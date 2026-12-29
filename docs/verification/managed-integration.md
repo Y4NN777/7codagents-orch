@@ -6,6 +6,24 @@ These are local checks on Linux amd64 with Go 1.26.12.
 The [plan](../goals/2026-12-29-p1-p7.md#recommended-order-and-exit-checks)
 defines the exit checks. Coverage below is limited to the stated scenarios.
 
+## Native checkpoint
+
+On 29 December, the managed controller at `85376f959023` had the
+following partial results. The local SQLite check joined `attempts` and
+`native_turns` on mission and attempt, counted distinct operations and
+native sessions, and summed the charged amounts in billionths of a dollar.
+
+| Client | Generations | Operations | Sessions | Exit codes | USD |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code | 0, 1 | 2 | 1 | 0, 0 | 0.056095101 reported |
+| Codex | 0 | 1 | 1 | 0 | 0.001391800 estimated |
+
+Only Claude Code has resumed in this trial. The second Claude Code
+resume, both Codex resumes and independent final checks remain open.
+These counts do not establish artifact correctness, recovery under
+failure or savings. The [revision index](revisions.csv) relates the
+original evidence to the corrected Git history.
+
 ## What was exercised
 
 | Area | Evidence | Limit |

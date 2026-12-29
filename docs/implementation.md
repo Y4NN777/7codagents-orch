@@ -3,6 +3,9 @@
 The [requirements](02-SRS.md) and [architecture](ARCHITECTURE.md) describe
 the target. This review compares them with the P0 closure, local P1–P7
 increments and native experiments through code revision `59760ee`.
+The [revision index](verification/revisions.csv) maps historical IDs in
+these records to commits with corrected authorship. Both versions have
+identical file trees. Use the repository column to select the right project.
 The [delivery plan](goals/2026-12-29-p1-p7.md) tracks what to integrate next.
 A test of one path establishes only that path. The rows below describe
 coverage and a remaining check for each requirement, without a completion score.
