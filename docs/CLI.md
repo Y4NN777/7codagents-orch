@@ -1429,7 +1429,7 @@ receives a fixed operation name and a generated operation ID as positional
 arguments and reads the file input in a disposable read-only directory.
 It writes ASCII-uppercase bytes or the prefixed lowercase SHA-256 to
 stdout without an added newline. The controller checks exact bytes,
-exit, deadline and permission. Each call has its own Bubblewrap process
+exit, deadline and permission. By default each call has its own Bubblewrap process
 and no host network. Results include distinct operation and decision IDs.
 The external script is limited to 64 KiB and inputs to one MiB.
 
@@ -1439,6 +1439,62 @@ unique per database. A reservation binds the workflow, profile and adapter.
 A crash may leave reserved status. Inspect uncertain effects manually.
 Neither reserved nor unverified indicates termination. Verified covers
 the declared checks only. Operator-provided scripts must be trusted.
+
+### Docker provider execution
+
+Use `--provider-backend docker` with a trusted `--provider` for the two
+v1 operations above. The controller, inline transformations and browser
+keep their existing execution paths. This option is specific to workflows.
+It grants no shell interface to remote peers. Never grant a worker access
+to the host Docker socket. The trusted controller needs local Docker
+administration access. Review the image and provider script before use.
+
+```bash
+opts=(--provider providers/reference.sh --provider-backend docker)
+orch --json workflow capabilities --profile policy.json "${opts[@]}" |
+  jq '.result | {provider_backend,provider_digest,provider_image,tools}'
+```
+
+Capabilities checks local policy and executable presence without starting
+a container. Verify the returned image ID is installed on the local engine
+at `unix:///var/run/docker.sock`. The controller pins one tested Linux
+Debian bookworm-slim image by full ID and never pulls it. The provider
+digest hashes the bytes of `docker-v1`, NUL, that full ID with its
+`sha256:` prefix, NUL and the exact script. Use the returned digest in
+both provider rules after independent review. Local script grants do
+not authorize a Docker call. Keep these options on schedule, tick, wait,
+work, retransmission and review.
+
+```bash
+orch --json workflow run --session mixed-docker-1 --profile policy.json \
+  --spec mixed.json "${opts[@]}"
+```
+
+Every call uses a fresh unprivileged container with no host mounts,
+external network, capabilities or Docker log driver storage. A fixed
+stdin archive supplies the script and input in a writable 4 MiB tmpfs.
+The root filesystem is read-only. The startup checks require cgroup v2,
+128 MiB of memory, a CPU quota and a 32-process ceiling. Output is
+compared while streaming. The controller checks termination and removes
+its container. A separate internal deadline starts at container launch,
+rounded up to seconds. It bounds execution after controller loss.
+
+After a crash, inspect the exact local engine and identify the operation
+from the reviewed trace or container label. If ownership is uncertain,
+leave the container alone. A created or exited container can be removed
+using its full ID and matching operation. A running one is refused.
+
+```bash
+docker --host=unix:///var/run/docker.sock ps -a --no-trunc \
+  --filter label=org.7codagents.orch.provider-v1 \
+  --format '{{.ID}} {{.Status}} {{.Label "org.7codagents.orch.provider-v1"}}'
+orch --json workflow docker-cleanup --container "$FULL_ID" --operation "$OPERATION"
+```
+
+Cleanup validates the image, label and state. It neither replays work
+nor settles a reservation. A lost create response may leave an object
+without a known ID. Reconcile the engine and review the dispatch before
+any further action. No automatic reassignment is provided.
 
 ## One-time scheduling and supervision
 

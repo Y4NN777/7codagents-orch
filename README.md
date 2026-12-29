@@ -71,7 +71,7 @@ A [remote worker](docs/CLI.md#distributed-workflow-leases) can claim budgeted wo
 [Workflow events](docs/CLI.md#workflow-events) let an operator follow a local or remote session and resume after disconnection.
 A [delivery channel](docs/CLI.md#result-delivery) can send workflow summaries to another controller over mutual TLS.
 The [optional process provider](docs/CLI.md#optional-process-provider)
-supports [scoped MCP tools](docs/CLI.md#scoped-mcp-tools) through a deterministic fixture.
+supports [scoped MCP tools](docs/CLI.md#scoped-mcp-tools) through a deterministic fixture. Workflow provider tools can also run in [isolated Docker containers](docs/CLI.md#docker-provider-execution).
 
 [7orchbridge](https://github.com/Y4NN777/7orchbridge) owns the Agent Zero runtime integration.
 The [optional bridge build](docs/CLI.md#agent-zero-browser-capture) supports verified local browser captures over MCP

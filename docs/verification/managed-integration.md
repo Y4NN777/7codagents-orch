@@ -472,3 +472,44 @@ from scheduler to worker. Replacing the receiver and sending again
 yielded identical acknowledgements and the original report digests.
 The earlier successful series exercises the reverse direction. The
 amounts are test data. No model or separate physical host participated.
+
+## Docker workflow provider
+
+The new lifecycle tests first failed to compile without the backend.
+The first live container rejected a timeout argument formatted as
+`30ns`. With an integer seconds argument, `e2e19b8` passed the staged
+race tests. The fixture checked effective UID, capabilities, environment,
+loopback-only interfaces, socket absence, a refused write, memory and
+PID ceilings, binary input, nonzero exit and cancellation. A detached
+container waiting for input exited 137 after its internal deadline.
+Cleanup refused the wrong operation and a live container, then removed
+the matching stopped one.
+
+The provider test initially lacked `NewDocker`. At `9dbc43f` the same
+reference script passed both operations in Docker. Short, wrong, excessive
+and nonzero-exit results were rejected. The CLI initially rejected
+`--provider-backend`. At `7381e38` the scheduler refused a local-only
+policy and backend substitution. The two-step Docker job reached verified
+with 7 of 10 fixture nUSD held. A duplicate dispatch was refused.
+
+```bash
+ORCH_VERIFY_DOCKER=1 ORCH_VERIFY_ISOLATION=1 go test -race -count=1 \
+  ./internal/execution ./internal/provider ./internal/cli \
+  -run 'TestDocker|TestProvider|TestWorkflow|TestSchedule|TestReview'
+```
+
+This requires the [pinned local image and engine](../CLI.md#docker-provider-execution).
+The tests used Linux amd64, Go 1.26.12, Docker with cgroup v2 and no
+host binds. A detached deadline test does not establish host reboot
+recovery or automatic reconciliation of a lost daemon response.
+
+The clean archive of `7381e38`, tree
+`c93d21949543406d3d3e381c0314c2f3a459f05f`, passed the common check
+including the new opt-in tests, local browser, MCP registration, mTLS
+delivery and Docker Compose peers. No models were called by this check.
+
+```bash
+ORCH_VERIFY_DOCKER=1 ORCH_VERIFY_BROWSER=1 ORCH_VERIFY_ISOLATION=1 \
+  ORCH_VERIFY_MCP=1 ORCH_VERIFY_HOST_MCP=1 ORCH_VERIFY_DELIVERY=1 \
+  ORCH_VERIFY_DISTRIBUTED=1 scripts/check.sh
+```

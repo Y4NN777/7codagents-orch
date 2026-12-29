@@ -203,7 +203,7 @@ still requires operator review.
 | FR22 | [Scoped notes and session search](CLI.md#scoped-mission-memory), on-demand extractive summaries and revocation across resume, graph, feedback and economic samples | [Managed resumes](CLI.md#adaptive-context) can insert summaries of prior selected notes. Raw transcript search remains outside this path. |
 | FR23 | [Recurring workflows and timer ticks](CLI.md#recurring-local-workflows), allowances and mTLS delivery | Separate physical hosts and automated invoice ingestion. |
 | FR24 | [Resumable workflow events](CLI.md#workflow-events), status, history, interruption and [remote status and cancellation](CLI.md#remote-supervision) | [Next-turn direction](CLI.md#authorizing-a-remote-redirect) supports a pinned remote peer. Withdrawal and resume stay local. Mid-turn steering remains open. |
-| FR25 | [Local execution](../internal/execution) | Container and SSH backend conformance. A development container is a separate concern. |
+| FR25 | [Local execution](../internal/execution) and [Docker v1 workflow tools](CLI.md#docker-provider-execution) | General mission containers and SSH backend conformance. A development container is a separate concern. |
 | FR26 | [Local tools](../internal/workflow), explicit grants and [offline MCP registration](CLI.md#offline-client-registration) | Model-selected use and plugin configuration. |
 | FR27 | [Batch ownership and fan-in](../internal/coordination), [approved multi-file edits](CLI.md#deletions-and-executable-modes) | General worker messaging and non-regular files. |
 | FR28 | [Readiness checks](CLI.md#readiness-before-approval) and [isolated Git rollback](CLI.md#concurrent-git-integration) | General merge queue, release and deployment rollback. |
