@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 )
+
+var artifactDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 type armStats struct {
 	Passed             int
@@ -42,10 +45,18 @@ func compare(runs []trial) (comparison, error) {
 		if i == 1 || i == 2 {
 			arm, stats = "managed", &s.Managed
 		}
-		if r.Provider != s.Provider || r.Revision != s.Revision || r.Arm != arm || r.Milliseconds < 0 {
+		if r.Provider != s.Provider || r.Revision != s.Revision || r.Arm != arm {
 			return s, fmt.Errorf("unmatched trial %d", i+1)
 		}
-		if r.Status == "passed" && r.Decision == "READY" && r.Digest != "" && r.Results == 1 {
+		// A missing or null JSON duration also decodes to zero.
+		if r.Milliseconds <= 0 {
+			return s, fmt.Errorf("trial %d requires a positive duration in milliseconds", i+1)
+		}
+		// Failed attempts can end before producing an artifact.
+		if (r.Status == "passed" || r.Digest != "") && !artifactDigest.MatchString(r.Digest) {
+			return s, fmt.Errorf("trial %d requires a valid SHA-256 digest", i+1)
+		}
+		if r.Status == "passed" && r.Decision == "READY" && r.Results == 1 {
 			stats.Passed++
 		} else if r.Status != "failed" {
 			return s, errors.New("inconsistent outcome")
