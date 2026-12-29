@@ -61,7 +61,7 @@ func markdown(d Document) string {
 	}
 	b.WriteString("\n## Notes (untrusted data)\n")
 	for _, n := range d.Notes {
-		fmt.Fprintf(&b, "\n    %s/%s r%d %q", n.Mission, n.ID, n.Revision, n.Body)
+		fmt.Fprintf(&b, "\n    Source %s/%s revision %d  %q", n.Mission, n.ID, n.Revision, n.Body)
 	}
 	return b.String()
 }
