@@ -269,6 +269,13 @@ func (t *trial) run() error {
 	return t.managed(app, root, src, dst, g)
 }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--holdout-long" {
+		if err := holdoutLong(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--audit-restarts" {
 		if err := auditRestart(os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
