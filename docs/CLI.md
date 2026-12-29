@@ -465,3 +465,25 @@ The controller journals operation.prepared and operation.completed with
 source controller.mixed. Failed or ambiguous operations cannot produce a
 successful run. Independent verification and current receipt approval are
 still required. See the [native comparison](verification/P0.6-native.md).
+
+### Portable skill discovery
+
+Use explicit catalogue roots. Each root is a local directory containing
+one directory per skill, including for external or plugin sources. Scopes
+are bundled, user, project, external and plugin. Repeat --root to search
+multiple sources. Resolve a name collision by supplying just one root.
+
+```bash
+orch --json skill list --root project=./skills --query review
+orch --json skill inspect --root project=./skills --name review
+orch --json skill doctor --root project=./skills --name review
+orch --json skill load --root project=./skills --name review --file references/example.md
+```
+
+List reads metadata. Inspect validates the [package](../skills/README.md)
+and returns its manifest and full digest. Doctor checks declared platforms
+and executable names, returning exit 4 for missing prerequisites. Load
+returns SKILL.md and requested UTF-8 text resources only. Repeat --file as
+needed. Supply the last load digest via --if-digest to omit unchanged text.
+The selection digest may differ from the full package digest. Discovery,
+inspection and loading grant no permission to execute instructions.
