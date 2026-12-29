@@ -638,3 +638,33 @@ Trace projects tasks, dependencies, verified batch outputs and verification
 receipts by run ID. Content compares current filesystem bytes and modes
 using the existing artifact digest exclusions. Missing or unreadable trees
 yield unavailable. A match grants no authority. Use readiness for approval.
+
+## Matched skill evaluation
+
+```bash
+orch --json skill evaluate --previous old/greet --candidate new/greet --suite cases.json
+orch --json skill promote --profile "$profile" --name greet --source new/greet --suite cases.json --evidence M-1
+```
+
+Use this suite for a candidate whose references/greeting.txt contains
+exactly `hello {{input}}` without a trailing newline.
+
+```json
+{"schema_version":"1","cases":[{"resource":"references/greeting.txt","input":"Ada","expected":"hello Ada"}]}
+```
+
+The offline reference-template/v1 engine keeps the input unchanged as
+baseline. For each package it reads the named reference as UTF-8 and
+substitutes exactly one literal slot. Missing references, invalid templates
+and output mismatches remain in the report. Up to 128 matched cases in
+one MiB. Reports use case numbers, digests and fixed labels. Keep the suite
+and both packages privately to reproduce the result. Digests permit
+correlation. The command can succeed with failed trials.
+
+Promotion compares against the installed package. Review the full diff
+and repeat with `--approve TOKEN` only if appropriate. All candidate cases
+must pass with a gain over the previous package. History binds the supplied
+evidence ID and suite digest to the change. The operator checks that the
+ID points to a relevant problem. Use skill restore with the previous digest
+to reverse a promotion. Ordinary skill update remains available without
+evaluation. No model, script or package instructions run in this comparison.
