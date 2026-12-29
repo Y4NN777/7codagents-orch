@@ -20,6 +20,8 @@ import (
 )
 
 type chain struct {
+	Row, Parent                    string
+	Scheduled                      bool
 	Format, Skill, TableDigest     string
 	Tasks, TableBytes, PromptBytes int
 }
