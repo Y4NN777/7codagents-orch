@@ -548,3 +548,10 @@ ORCH_VERIFY_DOCKER=1 ORCH_VERIFY_BROWSER=1 ORCH_VERIFY_ISOLATION=1 \
   ORCH_VERIFY_MCP=1 ORCH_VERIFY_HOST_MCP=1 ORCH_VERIFY_DELIVERY=1 \
   ORCH_VERIFY_DISTRIBUTED=1 scripts/check.sh
 ```
+
+## Go graph boundaries
+
+`TestGraphNestedModule` initially accepted a package beneath a second
+module from both an explicit package path and a transitive directory
+of an import. The graph now rejects both paths and accepts the nested
+module when selected as the root. Run `go test ./internal/contextpack -run TestGraph`.

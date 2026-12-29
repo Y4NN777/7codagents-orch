@@ -61,6 +61,12 @@ func Graph(root, entry string) (Input, error) {
 			if e != nil || !st.IsDir() {
 				return Input{}, ErrRequired
 			}
+			// A matching import prefix does not imply module membership.
+			if part != "." {
+				if _, err := os.Lstat(filepath.Join(dir, "go.mod")); !os.IsNotExist(err) {
+					return Input{}, ErrRequired
+				}
+			}
 		}
 		files, e := os.ReadDir(dir)
 		if e != nil {

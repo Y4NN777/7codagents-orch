@@ -771,7 +771,9 @@ byte-only ranking.
 - The static graph follows local Go imports from the selected package
   and records declarations, imports, filenames and file digests. Bounds
   are 256 files, 1 MiB per file and 8 MiB total. Tests are excluded.
-  Build tags, replacements and nested module resolution are unsupported.
+  Build tags and replacements are unsupported. A selected package or
+  followed import below another `go.mod` blocks compilation. To inspect
+  a nested module, select it explicitly as the graph root.
   Use a trusted immutable checkout corresponding to the intended source.
 
 These local inputs are pinned as untrusted data in every rendering.
