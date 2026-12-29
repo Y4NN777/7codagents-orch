@@ -1,0 +1,32 @@
+@prefix orch: <urn:7codagents-orch:ontology:> .
+@prefix mishkan: <https://mishkan.dev/ontology#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+
+mishkan:Project a rdfs:Class .
+mishkan:Task a rdfs:Class .
+mishkan:Decision a rdfs:Class .
+orch:Mission a rdfs:Class .
+orch:Criterion a rdfs:Class .
+orch:Knowledge a rdfs:Class .
+orch:Run rdfs:subClassOf prov:Activity .
+orch:Verification rdfs:subClassOf prov:Activity .
+orch:Evidence rdfs:subClassOf prov:Entity .
+orch:ArtifactVersion rdfs:subClassOf prov:Entity .
+orch:SkillVersion rdfs:subClassOf prov:Entity .
+orch:RepositoryRevision rdfs:subClassOf prov:Entity .
+orch:uses rdfs:subPropertyOf prov:used .
+orch:generatedBy rdfs:subPropertyOf prov:wasGeneratedBy .
+orch:addresses rdfs:domain orch:Evidence ; rdfs:range orch:Criterion .
+orch:basedOn rdfs:domain mishkan:Decision ; rdfs:range orch:Verification .
+orch:produces rdfs:domain orch:Run ; rdfs:range orch:ArtifactVersion .
+orch:dependsOn rdfs:domain mishkan:Task ; rdfs:range mishkan:Task .
+orch:executedBy rdfs:domain mishkan:Task ; rdfs:range orch:Run .
+orch:references rdfs:range orch:Knowledge .
+orch:requires rdfs:range orch:Criterion .
+orch:hasRun rdfs:range orch:Run .
+orch:contains a rdf:Property .
+orch:status a rdf:Property .
+orch:revision a rdf:Property .
+orch:digest a rdf:Property .
