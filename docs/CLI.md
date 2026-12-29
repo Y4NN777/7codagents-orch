@@ -238,7 +238,7 @@ diagnostic. Unexpected trailing arguments are usage errors, including
 
 `cmd/orch` is the entry point, `internal/cli` handles command input/output and
 human renderers, `internal/mission` defines lifecycle and DAG rules,
-`internal/store/sqlite` persists state (schema v5), `internal/host/fake`
+`internal/store/sqlite` persists state (schema v6), `internal/host/fake`
 provides deterministic host observations, `internal/workspace` validates,
 copies and baselines disposable Git workspaces, `internal/execution`
 supervises local processes and reads Linux `/proc` identity, and
@@ -702,3 +702,38 @@ MiB for the spec and each result. Reports contain decision and content
 hashes. Failure retains the completed prefix and attempted step without
 an output hash. Each CLI invocation is independent. Set ORCH_VERIFY_BROWSER=1
 to enable the Chrome regression test in addition to ordinary checks.
+
+## Optional process provider
+
+The [reference adapter](../providers/reference.sh) is a deterministic
+offline provider for the two v1 process operations. Review the entire
+script before authorizing its SHA-256. Use a policy like the workflow
+example with controller rules granting delegate on
+`delegate.uppercase@sha256:HEX` and invoke on `direct.sha256@sha256:HEX`.
+Replace HEX with the lowercase digest of the exact script. Each requires
+its own allow. Omitting the provider disables these operations.
+
+```json
+{"version":1,"id":"mixed","input":"abc","steps":[{"tool":"delegate.uppercase"},{"tool":"direct.sha256"}]}
+```
+
+```bash
+orch --json workflow run --session mixed-1 --profile policy.json --spec mixed.json --provider providers/reference.sh
+orch --json workflow status --session mixed-1
+```
+
+The header must be `# orch-provider-v1` followed by LF. The adapter
+receives a fixed operation name and a generated operation ID as positional
+arguments and reads the file input in a disposable read-only directory.
+It writes ASCII-uppercase bytes or the prefixed lowercase SHA-256 to
+stdout without an added newline. The controller checks exact bytes,
+exit, deadline and permission. Each call has its own Bubblewrap process
+and no host network. Results include distinct operation and decision IDs.
+The external script is limited to 64 KiB and inputs to one MiB.
+
+Schema v6 adds single-use workflow sessions. Back up older databases
+before opening. Supplying --provider requires --session. Session IDs are
+unique per database. A reservation binds the workflow, profile and adapter.
+A crash may leave reserved status. Inspect uncertain effects manually.
+Neither reserved nor unverified indicates termination. Verified covers
+the declared checks only. Operator-provided scripts must be trusted.
