@@ -59,8 +59,11 @@ func pins(g mission.Goal) (map[string]pin, bool) {
 }
 
 func Run(ctx context.Context, root string, g mission.Goal) (Report, error) {
+	return Profile{}.Run(ctx, root, g)
+}
+func (profile Profile) Run(ctx context.Context, root string, g mission.Goal) (Report, error) {
 	report := Report{Started: time.Now().UTC(), Decision: "READY"}
-	artifact, err := workspace.Fingerprint(root)
+	artifact, err := profile.Fingerprint(root)
 	if err != nil {
 		return report, err
 	}
@@ -75,7 +78,7 @@ func Run(ctx context.Context, root string, g mission.Goal) (Report, error) {
 	for _, c := range g.Criteria {
 		result := Result{ID: c.ID, Status: "unknown", Detail: "missing or invalid check constraint"}
 		if p, ok := checks[c.ID]; ok && len(g.Criteria) <= 32 {
-			result = check(ctx, root, artifact, c.ID, p)
+			result = profile.check(ctx, root, artifact, c.ID, p)
 		}
 		report.Criteria = append(report.Criteria, result)
 		if result.Status == "failed" {
@@ -84,14 +87,14 @@ func Run(ctx context.Context, root string, g mission.Goal) (Report, error) {
 			report.Decision = "BLOCKED"
 		}
 	}
-	if after, err := workspace.Fingerprint(root); err != nil || after != artifact {
+	if after, err := profile.Fingerprint(root); err != nil || after != artifact {
 		report.Decision = "BLOCKED"
 	}
 	report.Finished = time.Now().UTC()
 	return report, nil
 }
 
-func check(ctx context.Context, root string, a workspace.Artifact, id string, p pin) Result {
+func (profile Profile) check(ctx context.Context, root string, a workspace.Artifact, id string, p pin) Result {
 	r := Result{ID: id, Status: "unknown", Detail: "snapshot unavailable"}
 	if ctx.Err() != nil {
 		r.Detail = "verification deadline"
@@ -122,7 +125,7 @@ func check(ctx context.Context, root string, a workspace.Artifact, id string, p 
 	}
 	r.Evidence = "sha256:" + p.digest
 	out, err := execution.Run(ctx, execution.Spec{
-		Dir: dir, Argv: []string{"/bin/bash", "--", p.path}, Timeout: 10 * time.Second,
+		Dir: dir, Argv: profile.command(dir, p.path), Timeout: 10 * time.Second,
 		Env:        []string{"PATH=/usr/bin:/bin", "HOME=" + temp, "TMPDIR=" + temp, "LANG=C", "TZ=UTC"},
 		StdoutPath: filepath.Join(temp, "stdout"), StderrPath: filepath.Join(temp, "stderr"),
 	})

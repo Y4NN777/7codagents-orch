@@ -301,7 +301,7 @@ These are useful increments, not mandatory phase gates. Start evaluation and sec
 
 ## First implementation slice
 
-Continue from the existing P0.1 CLI/fake host and P0.2 SQLite mission store. P0.3 added workspace preparation, supervision and recovery. P0.4 now has the hardened streamed Host port, payload/delivery limits, schema v4 durable host observations, fake-host mission wiring, fail-closed isolation/deadline handling, stub-tested Claude Code and Codex adapters with resume conformance, and a gated live smoke harness/template. Follow-up commits add isolation probe details, an explicit non-default `--native-opt-in` native mission path and opt-in `--host local --isolate` wrapping; all require the probed boundary. Real bubblewrap enforcement and the local isolate path were validated in a disposable VM, while owner-authorized live smoke attempts failed before a successful turn. A later Codex adapter smoke passed. Follow-up code adds a disposable per-run writable Codex home (source copied outside the workspace, bounded, removed after the run; not persisted), enforces proxy allowlisting and adapter state preflight in the live harness, adds a free `--check` mode and an opt-in `scripts/verify-isolation.sh` reproducible boundary check. The remaining live gate is Claude launch and resume. Keep native execution opt-in. Create a disposable repository with prewritten acceptance tests. Execute a mission, supervise the worker, run independent checks, produce a revision-bound readiness record and stop for approval. Test interruption, stale approvals, process cleanup, prohibited operations, missing evidence and changed artifacts. Only claim the guarantees that pass.
+Continue from the existing P0.1 CLI/fake host and P0.2 SQLite mission store. P0.3 added workspace preparation, supervision and recovery. P0.4 now has the hardened streamed Host port, payload/delivery limits, schema v4 durable host observations, fake-host mission wiring, fail-closed isolation/deadline handling, stub-tested Claude Code and Codex adapters with resume conformance, and a gated live smoke harness/template. Follow-up commits add isolation probe details, an explicit non-default `--native-opt-in` native mission path and opt-in `--host local --isolate` wrapping; all require the probed boundary. Real bubblewrap enforcement and the local isolate path were validated in a disposable VM, while owner-authorized live smoke attempts failed before a successful turn. A later Codex adapter smoke passed. Follow-up code adds a disposable per-run writable Codex home (source copied outside the workspace, bounded, removed after the run; not persisted), enforces proxy allowlisting and adapter state preflight in the live harness, adds a free `--check` mode and an opt-in `scripts/verify-isolation.sh` reproducible boundary check. [Claude launch and resume](verification/P0.4-claude-live.md) also passed with a disposable writable profile. Keep native execution opt-in. Create a disposable repository with prewritten acceptance tests. Execute a mission, supervise the worker, run independent checks, produce a revision-bound readiness record and stop for approval. Test interruption, stale approvals, process cleanup, prohibited operations, missing evidence and changed artifacts. Only claim the guarantees that pass.
 
 Compare with direct agent execution using the same task, starting revision, model, tools and limits. Record all attempts, costs where available, time, human interventions and functional results. Repeat across tasks before generalizing. Skill evaluations should also compare a candidate against no skill and the previous version where relevant.
 
@@ -321,3 +321,15 @@ The controller rechecks the scope, run, ordered criteria, current Git HEAD,
 dirty flag and working artifact digest. Ordinary transitions cannot grant
 success. See [CLI](CLI.md#verify-and-approve-a-trusted-local-fixture) and
 [observed limits](verification/P0.5-local.md).
+
+### Native verification profile
+
+Native launch adds the controller's initial revision and content digest to
+run.started before invoking the adapter. The journal and attempt determine
+which profile can produce or approve a receipt. For Claude Code and Codex,
+only the isolated Bash profile is eligible. It inspects the original ref
+as data without running Git in the returned repository, and compares the
+working files with the recorded baseline. It runs each approved script in
+a fresh network namespace with a read-only copy of the artifact. The
+worker's configuration cannot select a local fallback. See the
+[verification record](verification/P0.5-native.md) for the tested boundary.

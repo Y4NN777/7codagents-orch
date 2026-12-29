@@ -373,6 +373,10 @@ func TestMissionRunNativeHostLaunchesThroughAdapter(t *testing.T) {
 			for _, raw := range events {
 				switch raw.(map[string]any)["type"] {
 				case "run.started":
+					payload := raw.(map[string]any)["payload"].(map[string]any)
+					if payload["base_revision"] != res["revision"] || !strings.HasPrefix(fmt.Sprint(payload["base_digest"]), "sha256:") {
+						t.Fatalf("missing controller baseline: %+v", payload)
+					}
 					started++
 				case "run.terminated":
 					terminated++
