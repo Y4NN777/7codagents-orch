@@ -162,7 +162,14 @@ func (a *App) missionRunHost(open storeOpener, adapter host.Host, hostName, id, 
 		case stream == nil:
 			protocolErr = errors.New("host returned a nil event stream")
 		default:
-			terminal, obsErr, protocolErr, cancelled, observations = consumeHostStream(runCtx, adapter, handle, stream, st, id, attempt)
+			// Trust the adapter handle, never process fields in worker output.
+			// In-process adapters may omit both fields.
+			if handle.PID != 0 || handle.ProcessIdentity != "" {
+				obsErr = st.RecordProcess(ctx, id, attempt.RunID, handle.PID, handle.ProcessIdentity)
+			}
+			if obsErr == nil {
+				terminal, obsErr, protocolErr, cancelled, observations = consumeHostStream(runCtx, adapter, handle, stream, st, id, attempt)
+			}
 		}
 		if stopErr := adapter.Stop(handle); stopErr != nil && protocolErr == nil && obsErr == nil {
 			protocolErr = fmt.Errorf("host stop: %w", stopErr)

@@ -20,12 +20,18 @@ func (s resumeStub) Probe() host.Capabilities {
 	c.Resume = host.Enforced
 	return c
 }
+func (s resumeStub) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, error) {
+	h, ch, err := s.scriptedHost.Start(spec)
+	h.PID = 4100 + spec.Attempt
+	h.ProcessIdentity = "test-boot:123"
+	return h, ch, err
+}
 func (s resumeStub) Resume(r host.ResumeSpec) (host.RunHandle, <-chan host.Event, error) {
 	if r.NativeSessionID != "sess1" || r.Model != "haiku" || r.MaxCostNUSD != 100000000 {
 		return host.RunHandle{}, nil, host.ErrInvalidSpec
 	}
 	*s.resumed++
-	return s.scriptedHost.Start(host.LaunchSpec{MissionID: r.MissionID, RunID: r.RunID, Attempt: r.Attempt, Workspace: r.Workspace})
+	return s.Start(host.LaunchSpec{MissionID: r.MissionID, RunID: r.RunID, Attempt: r.Attempt, Workspace: r.Workspace})
 }
 
 func TestDurableNativeCLI(t *testing.T) {
@@ -80,6 +86,20 @@ func TestDurableNativeCLI(t *testing.T) {
 	raw, _ := json.Marshal(env.Result)
 	if code != 0 || bytes.Contains(raw, []byte("sess1")) || !bytes.Contains(raw, []byte("Run:M-run-2")) || !bytes.Contains(raw, []byte("resumes")) {
 		t.Fatal(code, string(raw))
+	}
+	code, env = runDB(t, db, "mission", "attempts", "--id", "M")
+	if code != 0 {
+		t.Fatal(env.Error)
+	}
+	attempts := resultMap(t, env)["attempts"].([]any)
+	if len(attempts) != 2 {
+		t.Fatal(len(attempts))
+	}
+	for _, v := range attempts {
+		a := v.(map[string]any)
+		if a["pid"] != 4100+a["attempt"].(float64) || a["pid_start"] != "test-boot:123" {
+			t.Fatalf("missing worker identity on attempt %v", a["attempt"])
+		}
 	}
 	if calls != 2 || resumed != 1 {
 		t.Fatal(calls, resumed)
