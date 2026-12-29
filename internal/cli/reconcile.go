@@ -16,6 +16,7 @@ func missionReconcile(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission reconcile")
 	id := fs.String("id", "", "mission identifier")
 	attemptNumber := fs.Int("attempt", 0, "attempt number to reconcile")
+	dir := fs.String("checkpoint-dir", "", "recover a staged native result without dispatch")
 	force := fs.Bool("force", false, "allow unknown process liveness for unmanaged attempts only")
 	if err := parseFlags(fs, args); err != nil {
 		return nil, err
@@ -23,7 +24,13 @@ func missionReconcile(open storeOpener, args []string) (any, error) {
 	if *id == "" || *attemptNumber < 1 {
 		return nil, usagef("mission reconcile requires --id and --attempt (>= 1)")
 	}
+	if *dir != "" && *force {
+		return nil, usagef("checkpoint recovery does not allow --force")
+	}
 	return withStore(open, func(st store.Store) (any, error) {
+		if *dir != "" {
+			return recoverStaged(st, *id, *attemptNumber, *dir)
+		}
 		m, lost, event, err := st.ReconcileAttempt(context.Background(), *id, *attemptNumber, time.Now(), func(pid int, identity string) store.Liveness {
 			return store.Liveness(execution.CheckLiveness(pid, identity))
 		}, *force)
