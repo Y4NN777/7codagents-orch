@@ -245,7 +245,7 @@ func migrateSteps(db *sql.DB) error {
 			return fmt.Errorf("read schema version: %w", err)
 		}
 		if version == 2 {
-			if err := checkV2(tx); err != nil {
+			if err := prepareV2(tx); err != nil {
 				tx.Rollback()
 				return err
 			}

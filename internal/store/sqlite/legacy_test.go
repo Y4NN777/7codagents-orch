@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"context"
 	"database/sql"
 	"path/filepath"
 	"strings"
@@ -85,6 +86,71 @@ func TestLegacyUnresolvedRun(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertStillV2(t, path)
+		})
+	}
+}
+
+const finishedRecord = `{"schema_version":"1","run_id":"R","mission_id":"M-LEGACY","revision":3,"state":"Finished","termination_confirmed":true,"reason":"exit_failed","exit_code":2}`
+const finishedSQL = `INSERT INTO runs VALUES ('R','M-LEGACY',3,'Finished','` + finishedRecord + `');
+INSERT INTO events(event_id,mission_id,sequence,type,source,timestamp,payload_json)
+SELECT 'E2',mission_id,2,'run.finished',source,timestamp,'{"run":` + finishedRecord + `}' FROM events WHERE sequence=1;`
+
+func TestLegacyMigration(t *testing.T) {
+	for _, extra := range []string{"", finishedSQL} {
+		path := legacyFixture(t, legacyV2+extra)
+		for i := 0; i < 2; i++ {
+			db, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			events, err := db.Events(context.Background(), "M-LEGACY", 0)
+			if err != nil || len(events) == 0 || events[0].Sequence != 1 {
+				t.Fatalf("events %v: %v", events, err)
+			}
+			attempts, err := db.Attempts(context.Background(), "M-LEGACY")
+			if err != nil || len(attempts) != 0 {
+				t.Fatalf("attempts %v: %v", attempts, err)
+			}
+			if extra != "" {
+				var record string
+				if err := db.db.QueryRow("SELECT record_json FROM legacy_runs WHERE run_id='R'").Scan(&record); err != nil || record != finishedRecord {
+					t.Fatalf("record %q: %v", record, err)
+				}
+				if len(events) != 2 || events[1].Type != "run.finished" || events[1].Sequence != 2 {
+					t.Fatalf("events %v", events)
+				}
+			}
+			db.Close()
+		}
+	}
+}
+
+func TestLegacyMigrationRollback(t *testing.T) {
+	for name, extra := range map[string]string{
+		"malformed":         `INSERT INTO runs VALUES ('R','M-LEGACY',3,'Finished','bad');`,
+		"unconfirmed":       `INSERT INTO runs VALUES ('R','M-LEGACY',3,'Finished','{}');`,
+		"conflicting index": `CREATE INDEX attempts_open ON tasks(task_id);`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := legacyFixture(t, legacyV2+extra)
+			db, err := Open(path)
+			if err == nil {
+				db.Close()
+				t.Fatal("accepted invalid migration")
+			}
+			assertStillV2(t, path)
+			raw, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer raw.Close()
+			var n int
+			if err := raw.QueryRow("SELECT count(*) FROM runs").Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if err := raw.QueryRow("SELECT count(*) FROM pragma_table_info('events') WHERE name='attempt'").Scan(&n); err != nil || n != 0 {
+				t.Fatalf("partial migration: %d %v", n, err)
+			}
 		})
 	}
 }
