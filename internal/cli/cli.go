@@ -200,6 +200,8 @@ func (a *App) dispatch(args []string) (any, error) {
 		return a.host(args[1:])
 	case "skill":
 		return skillCommand(args[1:])
+	case "knowledge":
+		return knowledge(a.openStore, args[1:])
 	case "mission":
 		return a.missionCmd(args[1:])
 	default:

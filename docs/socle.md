@@ -139,3 +139,8 @@ cross the read-only assignment boundary. The controller owns the results
 directory, records assignment events and requires independent verification.
 The first scope excludes arbitrary source patch merging, multi-provider
 dispatch, remote merge queues, deployment and automatic rollback.
+
+P3 adds [mission trace and scoped memory](CLI.md#scoped-mission-memory)
+for FR15, FR19, FR22 and FR32. The mission journal and operator summaries
+are the sources. No transcript ingestion, automated summarization,
+symbol index, remote sharing or multi-tenant access control is provided.
