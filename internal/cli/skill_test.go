@@ -73,3 +73,26 @@ func TestSkillDiscovery(t *testing.T) {
 		t.Fatal("missed update")
 	}
 }
+
+func TestSkillProfile(t *testing.T) {
+	profile := t.TempDir()
+	src := filepath.Join(skillFixture(t), "greet")
+	args := []string{"install", "--profile", profile, "--name", "greet", "--source", src}
+	preview := resultMap(t, skillCall(t, 0, args...))
+	if preview["applied"] != false {
+		t.Fatal("side effect during preview")
+	}
+	approval := preview["approval"].(string)
+	skillCall(t, ExitBlocked, append(args, "--approve", "stale")...)
+	done := resultMap(t, skillCall(t, 0, append(args, "--approve", approval)...))
+	if done["applied"] != true {
+		t.Fatal(done)
+	}
+	skillCall(t, ExitBlocked, append(args, "--approve", approval)...)
+	skillCall(t, 0, "load", "--root", "user="+filepath.Join(profile, "skills"), "--name", "greet")
+	skillCall(t, 0, "history", "--profile", profile, "--name", "greet")
+	remove := []string{"remove", "--profile", profile, "--name", "greet"}
+	approval = resultMap(t, skillCall(t, 0, remove...))["approval"].(string)
+	skillCall(t, 0, append(remove, "--approve", approval)...)
+	skillCall(t, ExitFailed, "load", "--root", "user="+filepath.Join(profile, "skills"), "--name", "greet")
+}
