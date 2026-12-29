@@ -18,15 +18,32 @@ type totals struct {
 // Audit the complete, successful ABBA series. A missing or failed observation
 // invalidates this series. This is not a filter for dropping unsuccessful runs.
 func audit(in io.Reader, out io.Writer) error {
+	return series(in, out, false)
+}
+
+// matched adds two Codex controls on the exact Claude handoffs needed
+// to balance both source variants across the two formats.
+func matched(in io.Reader, out io.Writer) error { return series(in, out, true) }
+
+func series(in io.Reader, out io.Writer, controls bool) error {
 	d := json.NewDecoder(in)
 	d.DisallowUnknownFields()
 	canonical, _ := renderRules("json", rules())
 	stats := map[string]totals{}
 	revision := regexp.MustCompile("^[a-f0-9]{40}$")
 	var first, skillID, parent string
-	for i, format := range []string{"json", "toon", "toon", "json"} {
+	formats := []string{"json", "toon", "toon", "json"}
+	if controls {
+		formats = append(formats, "json", "toon")
+	}
+	type input struct{ Revision, Parent string }
+	var inputs []input
+	for i, format := range formats {
 		table, _ := renderRules(format, rules())
 		for j, provider := range []string{"claude-code", "codex"} {
+			if i >= 4 && j == 0 {
+				continue
+			}
 			var t trial
 			if err := d.Decode(&t); err != nil {
 				return err
@@ -55,6 +72,14 @@ func audit(in io.Reader, out io.Writer) error {
 				v.USD += *t.ReportedUSD
 				v.InputIncludingCache += *u.Read + *u.Created
 			} else {
+				if i >= 4 {
+					source := []int{1, 3}[i-4]
+					parent = inputs[source].Parent
+					if t.Revision != inputs[source].Revision {
+						return errors.New("control revision mismatch")
+					}
+				}
+				inputs = append(inputs, input{t.Revision, c.Parent})
 				if c.Row != "R10" || c.Parent != parent || u.Cached == nil || t.EstimatedUSD == nil {
 					return errors.New("invalid handoff or usage")
 				}
@@ -70,6 +95,9 @@ func audit(in io.Reader, out io.Writer) error {
 			v.Milliseconds += t.Milliseconds
 			stats[key] = v
 		}
+	}
+	if controls && inputs[0] != inputs[2] {
+		return errors.New("unmatched first Codex pair")
 	}
 	if err := d.Decode(new(any)); err != io.EOF {
 		return errors.New("unexpected trailing record")
@@ -87,7 +115,7 @@ func examples(out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if err := enc.Encode(map[string]string{"format": format, "table": table, "claude": examplePrompt("R05", table), "codex": examplePrompt("R10", table)}); err != nil {
+		if err := enc.Encode(map[string]string{"format": format, "table": table, "claude": examplePrompt("R05", table), "codex": examplePrompt("R10", table), "claude_sha256": sum([]byte(examplePrompt("R05", table))), "codex_sha256": sum([]byte(examplePrompt("R10", table)))}); err != nil {
 			return err
 		}
 	}
