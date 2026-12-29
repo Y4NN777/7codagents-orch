@@ -176,5 +176,24 @@ if [[ ${ORCH_VERIFY_ISOLATION:-0} == 1 ]]; then
   jq -e '.error.kind=="delivery_unconfirmed"' second >/dev/null
   owner status --session slow | jq -e '.result.state=="stop_requested" and .result.budget.held_nusd==10' >/dev/null
   if owner result --session slow >/dev/null; then exit 1; fi
+  # A stopped remote operation precedes a local result in the same grant.
+  # Restart both ends, retry delivery and verify that the hold stays intact.
+  stop_receiver
+  owner run --session completed --profile policy --spec spec --provider provider >/dev/null
+  for role in receiver sender; do
+    jq '.mode="deliver" | .sessions=["slow","completed"]' "$role.json" >"$role.tmp"
+    mv "$role.tmp" "$role.json"
+  done
+  start_receiver sender.db
+  owner deliver --ready --channel sender.json >first
+  jq -e '.result.pending==[] and .result.unresolved=={"slow":"stop_requested"} and
+    (.result.receipts|keys)==["completed"] and (.result.receipts.completed|startswith("sha256:"))' first >/dev/null
+  stop_receiver
+  start_receiver sender.db
+  owner deliver --ready --channel sender.json >second
+  cmp first second
+  sender inbox --channel team --session completed | jq -e '.result.state=="verified"' >/dev/null
+  if sender inbox --channel team --session slow >/dev/null; then exit 1; fi
+  owner status --session slow | jq -e '.result.state=="stop_requested" and .result.budget.held_nusd==10' >/dev/null
 fi
 echo "delivery smoke: PASSED"
