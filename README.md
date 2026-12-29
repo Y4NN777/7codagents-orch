@@ -57,7 +57,7 @@ encrypted checkpoints, mission budgets and SQLite cost history. Process
 restarts require the same profile and protected state. [Git integration](docs/CLI.md#concurrent-git-integration)
 combines disjoint worker commits on a dedicated reference with rollback.
 The [optional process provider](docs/CLI.md#optional-process-provider)
-uses a deterministic fixture. Authenticated external delegation and
+uses a deterministic fixture. [7orchbridge](https://github.com/Y4NN777/7orchbridge) owns the Agent Zero runtime integration. Authenticated external delegation and
 automatic delivery to a shared branch remain open.
 
 ## Design and contribution

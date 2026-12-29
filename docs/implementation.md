@@ -47,7 +47,7 @@ injected-host coverage. Recheck live provider behavior independently.
 | Worker isolation | [Native host isolation](../internal/host/isolation) confines writes. The host root can remain readable and the network available. | File mode 0600 cannot isolate a worker with the same UID. Exclude key and checkpoint paths from its mounts or use a separate identity before allowing untrusted workers. |
 | Cost learning | [CLI context](../internal/cli/context.go) consumes reviewed history. The restart harness records observations. | Automatic recording is scoped to an experiment. Report estimates separately and compare initial turns with initial turns and resumes with resumes. |
 | Workflow composition | [Workflow steps](../internal/workflow/workflow.go), [batch tasks](../internal/coordination) and mission gates have distinct execution paths. | The v1 step format covers a bounded pipeline. ADR-004 remains open for the general workflow representation. |
-| External provider | [Reference process](../providers/reference.sh) implements deterministic delegation and direct hashing. | The optional Agent Zero target in ADR-015 still needs both authenticated modes, shared policy, provenance and cancellation tests. |
+| External provider | [Reference process](../providers/reference.sh) implements deterministic delegation and direct hashing. | Connect the [7orchbridge](https://github.com/Y4NN777/7orchbridge) SDK under ADR-015. Qualify both authenticated modes, shared policy, provenance and cancellation before advertising support. |
 
 ## Requirement map
 
