@@ -19,3 +19,22 @@ field detection. Retain its MIT and Apache-2.0 licence texts and NOTICE in
 redistributions. The existing golang.org/x/sys dependency is used directly
 for Linux openat2 with beneath, no-symlink and no-mount-crossing resolution.
 A kernel without that support refuses the read.
+
+## Native discovery experiment
+
+With both CLIs on PATH, an operator can run the following offline test.
+It requires Linux, /usr/bin/bwrap, a working private network namespace and
+a writable /var/tmp. It creates disposable homes and profiles. No provider
+prompt is sent. Do not add real sign-in state to the test profiles.
+
+```bash
+go test -tags nativecheck -count=1 -v ./internal/skill -run TestOfflineDiscovery
+```
+
+On 2026-12-29, Linux amd64 with Go 1.26.12 and Bubblewrap 0.11.0,
+Claude Code 2.1.358 listed the fixture in its initialization command list
+under .claude/skills. Codex 0.177.4 included the fixture in local debug
+prompt input under .agents/skills. Both listed it after install and enable,
+omitted it after disable and remove, and omitted the instruction body during
+discovery. These observations cover local discovery only. Native model use
+and script execution were not exercised.
