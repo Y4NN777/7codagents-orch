@@ -59,6 +59,9 @@ func series(in io.Reader, out io.Writer, controls bool) error {
 			if c.Format != format || c.Skill != skillID || !artifactDigest.MatchString(c.Skill) || !c.Scheduled || c.Tasks != 3 || c.TableBytes != len(table) || c.TableDigest != sum([]byte(canonical)) || c.PromptBytes != len(examplePrompt(c.Row, table)) {
 				return errors.New("context or audit mismatch")
 			}
+			if r := c.Render; r != nil && (r.SourceID != "bundle" || r.SourceRevision != 2 || r.NoteRevision != 1 || !artifactDigest.MatchString(r.NoteDigest) || r.PromptDigest != sum([]byte(examplePrompt(c.Row, table)))) {
+				return errors.New("invalid rendering provenance")
+			}
 			if u.Input == nil || u.Output == nil || *u.Input < 0 || *u.Output < 0 {
 				return errors.New("missing usage")
 			}

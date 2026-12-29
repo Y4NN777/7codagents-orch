@@ -129,12 +129,14 @@ func (t *trial) managed(app *cli.App, root, src, dst string, g mission.Goal) err
 	}
 	text := g.Statement
 	if t.Chain != nil {
-		extra, err := t.Chain.context(app, root, t.Chain.Row)
+		rendered, err := t.Chain.context(app, root, t.Chain.Row)
 		if err != nil {
 			return err
 		}
-		text += "\n" + extra
-		t.Chain.PromptBytes = len(text)
+		if g.Statement != statement(t.Chain.Row) {
+			return errors.New("goal changed during rendering")
+		}
+		text = rendered
 	}
 	run, runErr := call("run", "--id", "M", "--source", src, "--workspace", dst, "--host", t.Provider, "--native-opt-in", "--assignment", "child", "--timeout", limit.String(), "--prompt", text, "--digest-file", "greet.sh")
 	t.Revision, _ = run["revision"].(string)
