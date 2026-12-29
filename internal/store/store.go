@@ -109,11 +109,16 @@ type ContextSource struct {
 
 // ContextManifest records provenance only, excluding prompts and note bodies.
 type ContextManifest struct {
-	Version   string          `json:"renderer_version"`
-	Scope     string          `json:"scope"`
-	Revision  int64           `json:"revision"`
-	Format    string          `json:"format"`
-	Digest    string          `json:"digest"`
-	Canonical string          `json:"canonical_digest"`
-	Sources   []ContextSource `json:"sources"`
+	Inputs     map[string]string `json:"inputs,omitempty"`
+	Model      string            `json:"model,omitempty"`
+	Tokenizer  string            `json:"tokenizer,omitempty"`
+	Tokens     int               `json:"tokens,omitempty"`
+	TokenLimit int               `json:"token_limit,omitempty"`
+	Version    string            `json:"renderer_version"`
+	Scope      string            `json:"scope"`
+	Revision   int64             `json:"revision"`
+	Format     string            `json:"format"`
+	Digest     string            `json:"digest"`
+	Canonical  string            `json:"canonical_digest"`
+	Sources    []ContextSource   `json:"sources"`
 }
