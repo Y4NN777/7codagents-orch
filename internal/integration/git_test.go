@@ -1,0 +1,100 @@
+package integration
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestIntegrate(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		c := exec.Command("git", args...)
+		c.Dir = dir
+		b, e := c.CombinedOutput()
+		if e != nil {
+			t.Fatalf("%v %s", e, b)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	git("init", "-q", "-b", "main")
+	git("config", "user.email", "maintainer@example.org")
+	git("config", "user.name", "Maintainer")
+	write := func(name, body string) {
+		if e := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	write("check.sh", "test -f a && test -f b\n")
+	git("add", ".")
+	git("commit", "-qm", "base")
+	base := git("rev-parse", "HEAD")
+	tip := func(branch, path, body string) string {
+		git("switch", "-qc", branch, base)
+		if e := os.MkdirAll(filepath.Dir(filepath.Join(dir, path)), 0700); e != nil {
+			t.Fatal(e)
+		}
+		write(path, body)
+		git("add", ".")
+		git("commit", "-qm", branch)
+		return git("rev-parse", "HEAD")
+	}
+	left, right, bad := tip("left", "a", "A"), tip("right", "b", "B"), tip("collision", "a", "other")
+	nested := tip("nested", "a/b", "nested")
+	git("switch", "-q", "main")
+	write("scratch", "keep")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	p := Plan{Repo: dir, ID: "demo", Base: base, Check: "check.sh", Changes: []Change{{"left", left, []string{"a"}}, {"right", bad, []string{"a"}}}}
+	if _, e := Preview(ctx, p); e == nil {
+		t.Fatal("overlap")
+	}
+	p.Changes[1] = Change{"right", nested, []string{"a/b"}}
+	if _, e := Preview(ctx, p); e == nil {
+		t.Fatal("prefix collision")
+	}
+	p.Changes[1] = Change{"right", right, []string{"wrong"}}
+	if _, e := Preview(ctx, p); e == nil {
+		t.Fatal("outside scope")
+	}
+	p.Changes[1].Paths = []string{"b"}
+	review, e := Preview(ctx, p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = Apply(ctx, p, "wrong"); e == nil {
+		t.Fatal("approval")
+	}
+	if os.Getenv("ORCH_VERIFY_ISOLATION") != "1" {
+		return
+	}
+	result, e := Apply(ctx, p, review.Token)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if git("show", result.Commit+":a") != "A" || git("show", result.Commit+":b") != "B" {
+		t.Fatal("result")
+	}
+	for _, id := range []string{base, left, right} {
+		git("merge-base", "--is-ancestor", id, result.Commit)
+	}
+	if _, e = Apply(ctx, p, review.Token); e == nil {
+		t.Fatal("repeat")
+	}
+	restored, e := Rollback(ctx, dir, p.ID, result.Commit, base)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if git("rev-parse", restored+"^{tree}") != git("rev-parse", base+"^{tree}") || git("rev-parse", "HEAD") != base || git("status", "--porcelain") != "?? scratch" {
+		t.Fatal("rollback changed checkout")
+	}
+	git("merge-base", "--is-ancestor", result.Commit, restored)
+	if _, e = Rollback(ctx, dir, p.ID, result.Commit, base); e == nil {
+		t.Fatal("stale rollback")
+	}
+}
