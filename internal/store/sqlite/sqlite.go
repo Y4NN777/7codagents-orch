@@ -484,6 +484,9 @@ func (s *DB) Transition(ctx context.Context, id string, expectRevision int64, to
 			return fmt.Errorf("%w: mission %q is at revision %d, expected %d",
 				store.ErrStaleRevision, id, current.Revision, expectRevision)
 		}
+		if current.State == mission.Verifying && to == mission.Succeeded {
+			return store.ErrVerification
+		}
 		// A generic transition must not strand an active attempt in a state
 		// other than Running. FinishRun and ReconcileAttempt close the attempt
 		// atomically with their own transition.

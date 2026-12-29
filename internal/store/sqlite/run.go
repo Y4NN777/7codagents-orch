@@ -307,7 +307,7 @@ func validObservationType(typ string) bool {
 	case "run.started", "run.terminated", "run.reconciled":
 		return false
 	}
-	return !strings.HasPrefix(typ, "mission.")
+	return !strings.HasPrefix(typ, "mission.") && !strings.HasPrefix(typ, "verification.")
 }
 
 // AppendObservation appends one non-control host observation to the mission

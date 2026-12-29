@@ -52,11 +52,12 @@ Both modes are intended to keep the engineer in control of important decisions a
 
 ## Development status
 
-**Early development — P0.4. One live Codex adapter launch and resume verified. Claude live verification remains open.**
+**Early development — P0.5 local verification and approval.**
 
 Currently implemented:
 
 - Mission management and task dependency validation.
+- [Independent checks and receipt approval](docs/CLI.md#verify-and-approve-a-trusted-local-fixture) for trusted local and simulated missions.
 - Persistent state and event history using SQLite.
 - Simulated agent execution and fake-host mission runs.
 - Disposable Git workspaces for trusted fixtures.

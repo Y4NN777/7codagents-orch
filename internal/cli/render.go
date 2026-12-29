@@ -41,6 +41,9 @@ func renderHuman(result any) string {
 }
 
 func renderMap(m map[string]any) string {
+	if id, ok := m["receipt_id"].(string); ok {
+		return fmt.Sprintf("receipt: %s decision: %v\n", id, m["decision"])
+	}
 	if version, ok := m["version"].(string); ok {
 		if goVersion, ok := m["go"].(string); ok {
 			return fmt.Sprintf("version: %s\ngo: %s\nschema_version: %v\n",
