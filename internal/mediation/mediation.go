@@ -43,10 +43,18 @@ type Output struct {
 	Operation string `json:"operation"`
 	Digest    string `json:"output_digest"`
 }
+
+// Adapter is a controller-selected provider. A native capture additionally
+// requires a session matching the current grant at every policy decision.
+type Adapter interface {
+	Fingerprint() string
+	Call(context.Context, string, string, string, string) (string, error)
+}
+
 type Service struct {
 	db       store.Store
 	grant    Grant
-	adapter  provider.Adapter
+	adapter  Adapter
 	current  func() bool
 	contract string
 	profile  policy.Profile
@@ -80,8 +88,8 @@ func (s *Service) valid(ctx context.Context) bool {
 	return t.Session != "" && t.RunID == g.Run && t.Assignment == g.Assignment && t.Host == g.Host && t.Outcome == ""
 }
 
-func Open(ctx context.Context, db store.Store, g Grant, a provider.Adapter, current func() bool) (*Service, error) {
-	if current == nil || g.Version != 1 || !mission.ValidID(g.ID) || !mission.ValidID(g.Mission) || !mission.ValidID(g.Assignment) || g.Host != "codex" && g.Host != "claude-code" || g.Provider != a.Fingerprint() || g.Reserve <= 0 || g.Budget < g.Reserve || len(g.Calls) < 1 || len(g.Calls) > 32 {
+func Open(ctx context.Context, db store.Store, g Grant, a Adapter, current func() bool) (*Service, error) {
+	if a == nil || current == nil || g.Version != 1 || !mission.ValidID(g.ID) || !mission.ValidID(g.Mission) || !mission.ValidID(g.Assignment) || g.Host != "codex" && g.Host != "claude-code" || g.Provider != a.Fingerprint() || g.Reserve <= 0 || g.Budget < g.Reserve || len(g.Calls) < 1 || len(g.Calls) > 32 {
 		return nil, ErrDenied
 	}
 	g.Calls = slices.Clone(g.Calls)
@@ -141,6 +149,11 @@ func (s *Service) decide(i int) policy.Decision {
 	switch c.Tool {
 	case provider.Upper:
 		action = policy.Delegate
+	case "browser.capture":
+		bound, ok := s.adapter.(interface{ Bound(Grant) bool })
+		if !ok || !bound.Bound(s.grant) {
+			return policy.Decision{Effect: policy.Deny}
+		}
 	case provider.Digest:
 	default:
 		return policy.Decision{Effect: policy.Deny}

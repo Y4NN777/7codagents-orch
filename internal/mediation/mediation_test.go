@@ -166,3 +166,29 @@ func TestManagedGrant(t *testing.T) {
 		})
 	}
 }
+
+type boundFixture struct {
+	provider.Adapter
+	assignment string
+}
+
+func (a boundFixture) Bound(g Grant) bool { return g.Assignment == a.assignment }
+
+func TestNativeBinding(t *testing.T) {
+	p := policy.Profile{Version: 1, MaxAttempts: 1, TimeoutSeconds: 20, WorkspaceRoot: t.TempDir(), RequireIsolation: true}
+	a := boundFixture{assignment: "ticket"}
+	g := Grant{ID: "demo", Assignment: "other", Mission: "m", Revision: 2, Provider: a.Fingerprint(), Calls: []Call{{"browser.capture", digest("input")}}}
+	p.Rules = []policy.Rule{{Actor: policy.Controller, Action: policy.Invoke, Resource: "browser.capture@" + g.Provider, Effect: policy.Allow}}
+	s := Service{adapter: a, grant: g, profile: p, contract: digest("grant")}
+	if s.decide(0).Effect != policy.Deny {
+		t.Fatal("different assignment")
+	}
+	s.grant.Assignment = "ticket"
+	if s.decide(0).Effect != policy.Allow {
+		t.Fatal("matching assignment")
+	}
+	s.adapter = a.Adapter
+	if s.decide(0).Effect != policy.Deny {
+		t.Fatal("unbound process")
+	}
+}
