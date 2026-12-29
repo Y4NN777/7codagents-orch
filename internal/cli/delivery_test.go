@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Y4NN777/7codagents-orch/internal/delivery"
+	"github.com/Y4NN777/7codagents-orch/internal/store"
 	"github.com/Y4NN777/7codagents-orch/internal/store/sqlite"
 )
 
@@ -85,4 +86,62 @@ func TestWorkflowDelivery(t *testing.T) {
 	c.Mode = "supervise"
 	save()
 	call(ExitBlocked)
+}
+
+func TestReadyDeliverySeparatesUnresolved(t *testing.T) {
+	db := dbPath(t)
+	st, err := sqlite.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	contract := delivery.Digest([]byte("recurring"))
+	if _, err = st.ScheduleRemote(ctx, "daily", contract, 1, 1, 4, 30, 10); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"daily.1", "daily.2"} {
+		lease := store.Lease{Session: id, Contract: contract, Channel: "team", Peer: "peer", Attempt: id}
+		if err = st.Claim(ctx, lease, time.Now().Unix()+2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"daily.2", "daily.3"} {
+		if err = st.CancelDispatch(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+	path := filepath.Join(t.TempDir(), "grant")
+	c := delivery.Config{Version: 1, Channel: "team", Sessions: []string{"daily.1", "daily.2", "daily.3", "daily.4"}, Contract: contract, CA: "/absent", Cert: "/absent", Key: "/absent", Endpoint: "https://127.0.0.1:1", Peer: contract, Expires: time.Now().Add(time.Hour)}
+	b, _ := json.Marshal(c)
+	if err = os.WriteFile(path, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2100 * time.Millisecond)
+	for _, flags := range [][]string{nil, {"--follow"}, {"--ready"}} {
+		code, env := runDB(t, db, append([]string{"workflow", "deliver", "--channel", path}, flags...)...)
+		if len(flags) == 0 || flags[0] == "--follow" {
+			if code != ExitBlocked {
+				t.Fatal(flags, code)
+			}
+			continue
+		}
+		if code != 0 {
+			t.Fatal(code, env.Error)
+		}
+		r := resultMap(t, env)
+		got, _ := json.Marshal(r)
+		if string(got) != `{"pending":["daily.4"],"receipts":{"daily.3":"cancelled"},"unresolved":{"daily.1":"unknown","daily.2":"stop_requested"}}` {
+			t.Fatal(string(got))
+		}
+	}
+	st, err = sqlite.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	d, err := st.Dispatch(ctx, "daily.4")
+	if err != nil || d.Budget.Held != 20 || d.Budget.Remaining != 10 {
+		t.Fatal(d, err)
+	}
 }

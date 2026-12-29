@@ -36,7 +36,7 @@ func (a *App) channelCommand(args []string) (any, error) {
 	case "receive":
 		fs.StringVar(&listen, "listen", "", "explicit local address and port")
 	case "deliver":
-		fs.BoolVar(&ready, "ready", false, "send terminal reports and list pending sessions without waiting")
+		fs.BoolVar(&ready, "ready", false, "send terminal reports and list pending and unresolved sessions without waiting")
 		fs.BoolVar(&follow, "follow", false, "wait for scheduled sessions")
 	}
 	if err := parseFlags(fs, args[1:]); err != nil {
@@ -92,6 +92,7 @@ func deliverSessions(ctx context.Context, st store.Store, path string, c deliver
 	receipts := map[string]string{}
 	for {
 		pending := []string{}
+		unresolved := map[string]string{}
 		for _, id := range c.Sessions {
 			if receipts[id] != "" {
 				continue
@@ -109,6 +110,12 @@ func deliverSessions(ctx context.Context, st store.Store, path string, c deliver
 				continue
 			case "scheduled", "reserved", "leased", "reported":
 				pending = append(pending, id)
+				continue
+			case "unknown", "stop_requested":
+				if !ready {
+					return nil, deliveryError(delivery.ErrDenied)
+				}
+				unresolved[id] = d.State
 				continue
 			case "verified", "unverified":
 			default:
@@ -133,7 +140,7 @@ func deliverSessions(ctx context.Context, st store.Store, path string, c deliver
 			if !c.Current(path) {
 				return nil, deliveryError(delivery.ErrDenied)
 			}
-			return map[string]any{"receipts": receipts, "pending": pending}, nil
+			return map[string]any{"receipts": receipts, "pending": pending, "unresolved": unresolved}, nil
 		}
 		if len(pending) == 0 {
 			return map[string]any{"receipts": receipts}, nil
