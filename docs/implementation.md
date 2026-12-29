@@ -12,6 +12,8 @@ coverage and a remaining check for each requirement, without a completion score.
 
 ## Managed integration follow-up
 
+The [handoff](verification/2026-12-29-handoff.md) summarizes the six workstreams, evidence and remaining acceptance checks.
+
 The tables below extend the audit baseline at `59760ee`. The subsequent
 [managed CLI](CLI.md#managed-native-turns) imports continuity, opens a
 budgeted SQLite attempt, restores the workspace and adapter session, and
