@@ -28,7 +28,7 @@ func skillCommand(args []string) (any, error) {
 	var query, name, previous string
 	fs.Var(&roots, "root", "scope=directory (repeatable)")
 	switch action {
-	case "install", "update", "restore", "remove", "history", "pin", "unpin", "lock", "unlock", "disable", "enable":
+	case "export", "install", "update", "restore", "remove", "history", "pin", "unpin", "lock", "unlock", "disable", "enable":
 		return profileCommand(action, args[1:])
 	case "list":
 		fs.StringVar(&query, "query", "", "search metadata")
@@ -87,12 +87,15 @@ func skillCommand(args []string) (any, error) {
 func profileCommand(action string, args []string) (any, error) {
 	fs := newFlagSet("skill " + action)
 	r := skill.Request{Action: action}
+	var to string
 	fs.StringVar(&r.Name, "name", "", "skill name")
 	fs.StringVar(&r.Profile, "profile", "", "existing profile directory")
 	if action != "history" {
 		fs.StringVar(&r.Approval, "approve", "", "exact preview approval")
 	}
 	switch action {
+	case "export":
+		fs.StringVar(&to, "to", "", "existing external parent directory")
 	case "install", "update":
 		fs.StringVar(&r.Source, "source", "", "source package directory")
 	case "restore":
@@ -103,6 +106,16 @@ func profileCommand(action string, args []string) (any, error) {
 	}
 	if r.Profile == "" || r.Name == "" {
 		return nil, usagef("skill %s requires --profile and --name", action)
+	}
+	if action == "export" {
+		if to == "" {
+			return nil, usagef("export requires --to")
+		}
+		v, err := skill.Export(r.Profile, r.Name, to, r.Approval)
+		if err != nil {
+			return nil, skillError(err)
+		}
+		return v, nil
 	}
 	if action == "history" {
 		records, err := skill.History(r.Profile, r.Name)
