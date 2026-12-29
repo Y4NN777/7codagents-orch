@@ -238,7 +238,7 @@ diagnostic. Unexpected trailing arguments are usage errors, including
 
 `cmd/orch` is the entry point, `internal/cli` handles command input/output and
 human renderers, `internal/mission` defines lifecycle and DAG rules,
-`internal/store/sqlite` persists state (schema v5), `internal/host/fake`
+`internal/store/sqlite` persists state (schema v6), `internal/host/fake`
 provides deterministic host observations, `internal/workspace` validates,
 copies and baselines disposable Git workspaces, `internal/execution`
 supervises local processes and reads Linux `/proc` identity, and
