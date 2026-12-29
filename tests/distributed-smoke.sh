@@ -91,10 +91,26 @@ jq -e '.error.kind=="delivery_refused"' error >/dev/null
 channel supervise
 worker cancel --remote grant --session daily.2 | jq -e '.result.state=="cancelled"' >/dev/null
 # Identical session IDs in the other database have independent state.
-worker schedule "${daily[@]}" --every 1s "${at[@]}" >/dev/null
+worker schedule "${daily[@]}" --every 1s "${at[@]}" --budget-nusd 15 --reserve-nusd 10 >/dev/null
 worker tick "${daily[@]}" | jq -e '.result.executed=="daily.1"' >/dev/null
 channel deliver
 stop_peer controller
+# The offline timer must preserve the hold across worker replacement.
+stop_peer worker
+start_peer worker
+if worker tick "${daily[@]}" >error; then exit 1; fi
+jq -e '.error.kind=="budget"' error >/dev/null
+worker status --session daily.2 | jq -e '.result.state=="scheduled" and .result.budget.held_nusd==10 and .result.budget.remaining_nusd==5' >/dev/null
+digest=$(worker result --session daily.1 | jq -er '.result.report_digest')
+printf 'first occurrence fixture charge' >worker/bill
+settle_first() {
+  worker settle --session daily.1 --contract-digest "$contract" --report-digest "$digest" --receipt bill --charged-nusd 5 |
+    jq -e '.result.budget | .charged_nusd==5 and .remaining_nusd==10 and .held_nusd==0' >/dev/null
+}
+settle_first
+stop_peer worker
+start_peer worker
+settle_first
 worker tick "${daily[@]}" | jq -e '.result.executed=="daily.2"' >/dev/null
 if worker deliver --ready --channel grant >error; then exit 1; fi
 jq -e '.error.kind=="delivery_unconfirmed"' error >/dev/null
@@ -107,6 +123,7 @@ start_peer controller
 listen
 worker deliver --ready --channel grant >second
 cmp first second
+worker status --session daily.2 | jq -e '.result.budget | .charged_nusd==5 and .held_nusd==10 and .remaining_nusd==0' >/dev/null
 for session in daily.1 daily.2; do
   owner inbox --channel team --session "$session" >receipt
   jq -e '.result.state=="verified"' receipt >/dev/null
