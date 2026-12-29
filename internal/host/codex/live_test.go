@@ -16,6 +16,7 @@ func liveCodexHost(t *testing.T, cfg hosttest.LiveConfig) *codex.Host {
 	t.Helper()
 	return codex.New(codex.Options{
 		IsolationPath: cfg.IsolationPath,
+		SingleResume:  os.Getenv("ORCH_LIVE_SMOKE_RESUME") == "1",
 		Env:           cfg.LaunchEnv(t),
 		StateSource:   liveCodexHome(t),
 		StateRoot:     strings.TrimSpace(os.Getenv("ORCH_LIVE_SMOKE_CODEX_STATE_ROOT")),
