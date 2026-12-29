@@ -1,7 +1,11 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
+	"os"
 
 	"github.com/Y4NN777/7codagents-orch/internal/skill"
 )
@@ -28,7 +32,26 @@ func skillCommand(args []string) (any, error) {
 	var query, name, previous string
 	fs.Var(&roots, "root", "scope=directory (repeatable)")
 	switch action {
-	case "export", "install", "update", "restore", "remove", "history", "pin", "unpin", "lock", "unlock", "disable", "enable":
+	case "evaluate":
+		old := fs.String("previous", "", "previous package")
+		candidate := fs.String("candidate", "", "candidate package")
+		path := fs.String("suite", "", "suite file")
+		if err := parseFlags(fs, args[1:]); err != nil {
+			return nil, err
+		}
+		if *old == "" || *candidate == "" || *path == "" {
+			return nil, usagef("evaluate requires --previous --candidate --suite")
+		}
+		suite, err := readSuite(*path)
+		if err != nil {
+			return nil, err
+		}
+		report, err := skill.Evaluate(*old, *candidate, suite)
+		if err != nil {
+			return nil, skillError(err)
+		}
+		return report, nil
+	case "promote", "export", "install", "update", "restore", "remove", "history", "pin", "unpin", "lock", "unlock", "disable", "enable":
 		return profileCommand(action, args[1:])
 	case "list":
 		fs.StringVar(&query, "query", "", "search metadata")
@@ -87,7 +110,7 @@ func skillCommand(args []string) (any, error) {
 func profileCommand(action string, args []string) (any, error) {
 	fs := newFlagSet("skill " + action)
 	r := skill.Request{Action: action}
-	var to string
+	var to, path string
 	fs.StringVar(&r.Name, "name", "", "skill name")
 	fs.StringVar(&r.Profile, "profile", "", "existing profile directory")
 	if action != "history" {
@@ -96,6 +119,10 @@ func profileCommand(action string, args []string) (any, error) {
 	switch action {
 	case "export":
 		fs.StringVar(&to, "to", "", "existing external parent directory")
+	case "promote":
+		fs.StringVar(&path, "suite", "", "suite file")
+		fs.StringVar(&r.Evidence, "evidence", "", "source identifier")
+		fallthrough
 	case "install", "update":
 		fs.StringVar(&r.Source, "source", "", "source package directory")
 	case "restore":
@@ -130,9 +157,38 @@ func profileCommand(action string, args []string) (any, error) {
 	if (action == "install" || action == "update") && r.Source == "" {
 		return nil, usagef("%s requires --source", action)
 	}
+	if action == "promote" {
+		if path == "" || r.Evidence == "" || r.Source == "" {
+			return nil, usagef("promote requires --source --suite --evidence")
+		}
+		suite, err := readSuite(path)
+		if err != nil {
+			return nil, err
+		}
+		r.Suite = suite
+	}
 	preview, err := skill.Change(r)
 	if err != nil {
 		return nil, skillError(err)
 	}
 	return preview, nil
+}
+
+func readSuite(path string) (skill.Suite, error) {
+	var suite skill.Suite
+	f, err := os.Open(path)
+	if err != nil {
+		return suite, failf("suite", err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
+	if err != nil || len(data) > 1<<20 {
+		return suite, usagef("unreadable or oversized suite")
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if d.Decode(&suite) != nil || d.Decode(new(any)) != io.EOF {
+		return suite, usagef("invalid suite JSON")
+	}
+	return suite, nil
 }

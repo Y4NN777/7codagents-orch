@@ -15,6 +15,8 @@ import (
 var ErrConflict = errors.New("skill profile conflict")
 
 type Request struct {
+	Suite                                            Suite
+	Evidence                                         string
 	Profile, Name, Action, Source, Version, Approval string
 }
 type Controls struct {
@@ -24,6 +26,8 @@ type Controls struct {
 }
 
 type Record struct {
+	Evidence    string `json:"evidence,omitempty"`
+	SuiteDigest string `json:"suite_digest,omitempty"`
 	Controls
 	Sequence int       `json:"sequence"`
 	Action   string    `json:"action"`
@@ -171,6 +175,10 @@ func (p profile) candidate(r Request, history []Record) (Package, string, error)
 // must identify the same profile, actor, action, sequence and content.
 func Change(r Request) (Preview, error) {
 	var v Preview
+	promote := r.Action == "promote"
+	if promote {
+		r.Action = "update"
+	}
 	p, close, err := lockProfile(r.Profile, r.Name)
 	if err != nil {
 		return v, err
@@ -249,6 +257,19 @@ func Change(r Request) (Preview, error) {
 			return v, fmt.Errorf("%w: pinned version", ErrConflict)
 		}
 		v.After = pkg.Digest
+	}
+	if promote {
+		if !toolPattern.MatchString(r.Evidence) {
+			return Preview{}, ErrInvalid
+		}
+		report, err := Evaluate(p.active, r.Source, r.Suite)
+		if err != nil {
+			return Preview{}, err
+		}
+		if !report.Eligible || report.Previous != current || report.Candidate != pkg.Digest {
+			return Preview{}, fmt.Errorf("%w: candidate did not pass matched review", ErrConflict)
+		}
+		v.Evidence, v.SuiteDigest, v.Action = r.Evidence, report.Suite, "promote"
 	}
 	v.Files = pkg.Files
 	b, err := json.Marshal([]any{p.root, v.Record})
