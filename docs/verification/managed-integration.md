@@ -555,3 +555,9 @@ ORCH_VERIFY_DOCKER=1 ORCH_VERIFY_BROWSER=1 ORCH_VERIFY_ISOLATION=1 \
 module from both an explicit package path and a transitive directory
 of an import. The graph now rejects both paths and accepts the nested
 module when selected as the root. Run `go test ./internal/contextpack -run TestGraph`.
+
+`go test ./internal/cli -run '^TestEnrichedContext$'` initially returned
+exit code 0 and one host call after only a dependency directive changed.
+The same launch now returns blocked with zero calls. A new preview has a
+different digest without the dependency text. Restoring the original
+manifest permits the original reviewed launch.

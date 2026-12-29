@@ -769,7 +769,11 @@ byte-only ranking.
   This neither runs scripts nor grants tools. Select an active catalogue
   with only skills authorized for the host.
 - The static graph follows local Go imports from the selected package
-  and records declarations, imports, filenames and file digests. Bounds
+  and records declarations, imports, filenames and file digests. The
+  first file also carries the root `go.mod` digest. Any manifest edit
+  requires a new preview, even when the package names stay unchanged.
+  The graph omits raw dependency directives and does not track `go.sum`
+  or dependencies outside the module. Bounds
   are 256 files, 1 MiB per file and 8 MiB total. Tests are excluded.
   Build tags and replacements are unsupported. A selected package or
   followed import below another `go.mod` blocks compilation. To inspect

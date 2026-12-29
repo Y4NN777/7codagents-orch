@@ -12,11 +12,12 @@ import (
 )
 
 type unit struct {
-	Package string   `json:"package"`
-	File    string   `json:"file"`
-	Imports []string `json:"imports"`
-	Symbols []string `json:"symbols"`
-	Digest  string   `json:"digest"`
+	Package      string   `json:"package"`
+	File         string   `json:"file"`
+	Imports      []string `json:"imports"`
+	Symbols      []string `json:"symbols"`
+	Digest       string   `json:"digest"`
+	ModuleDigest string   `json:"go_mod_digest,omitempty"`
 }
 
 // Graph follows module-local imports without running Go tools or downloading
@@ -114,6 +115,9 @@ func Graph(root, entry string) (Input, error) {
 			return Input{}, ErrRequired
 		}
 	}
+	// Every successful traversal includes the entry package. Bind the
+	// shared manifest once, without duplicating its cost for every file.
+	units[0].ModuleDigest = hash(string(mod))
 	data, err := json.Marshal(units)
 	return Input{"go-graph", string(data)}, err
 }
