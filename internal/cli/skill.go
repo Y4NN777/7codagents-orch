@@ -8,6 +8,8 @@ import (
 
 func skillError(err error) error {
 	switch {
+	case errors.Is(err, skill.ErrConflict):
+		return &codedError{code: ExitBlocked, kind: "skill_conflict", err: err}
 	case errors.Is(err, skill.ErrMissing):
 		return failf("skill_not_found", err)
 	case errors.Is(err, skill.ErrAmbiguous):
@@ -18,7 +20,7 @@ func skillError(err error) error {
 }
 func skillCommand(args []string) (any, error) {
 	if len(args) == 0 {
-		return nil, usagef("skill requires list, inspect, load or doctor")
+		return nil, usagef("skill requires a discovery or profile subcommand")
 	}
 	action := args[0]
 	fs := newFlagSet("skill " + action)
@@ -26,6 +28,8 @@ func skillCommand(args []string) (any, error) {
 	var query, name, previous string
 	fs.Var(&roots, "root", "scope=directory (repeatable)")
 	switch action {
+	case "install", "update", "restore", "remove", "history":
+		return profileCommand(action, args[1:])
 	case "list":
 		fs.StringVar(&query, "query", "", "search metadata")
 	case "inspect", "load", "doctor":
@@ -78,4 +82,44 @@ func skillCommand(args []string) (any, error) {
 		}
 		return map[string]any{"skill": entry, "digest": p.Digest, "files": p.Files}, nil
 	}
+}
+
+func profileCommand(action string, args []string) (any, error) {
+	fs := newFlagSet("skill " + action)
+	r := skill.Request{Action: action}
+	fs.StringVar(&r.Name, "name", "", "skill name")
+	fs.StringVar(&r.Profile, "profile", "", "existing profile directory")
+	if action != "history" {
+		fs.StringVar(&r.Approval, "approve", "", "exact preview approval")
+	}
+	switch action {
+	case "install", "update":
+		fs.StringVar(&r.Source, "source", "", "source package directory")
+	case "restore":
+		fs.StringVar(&r.Version, "digest", "", "previous package digest")
+	}
+	if err := parseFlags(fs, args); err != nil {
+		return nil, err
+	}
+	if r.Profile == "" || r.Name == "" {
+		return nil, usagef("skill %s requires --profile and --name", action)
+	}
+	if action == "history" {
+		records, err := skill.History(r.Profile, r.Name)
+		if err != nil {
+			return nil, skillError(err)
+		}
+		return map[string]any{"history": records}, nil
+	}
+	if action == "restore" && r.Version == "" {
+		return nil, usagef("restore requires --digest")
+	}
+	if (action == "install" || action == "update") && r.Source == "" {
+		return nil, usagef("%s requires --source", action)
+	}
+	preview, err := skill.Change(r)
+	if err != nil {
+		return nil, skillError(err)
+	}
+	return preview, nil
 }
