@@ -4,24 +4,38 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
+	"reflect"
 	"sort"
 	"strings"
 
+	"github.com/Y4NN777/7codagents-orch/internal/contextpack"
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
-func missionContext(open storeOpener, args []string) (any, error) {
+func (a *App) missionContext(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission context")
 	id := fs.String("id", "", "mission")
 	scope := fs.String("scope", "", "private, project or shared")
 	query := fs.String("query", "", "required search terms")
+	format := fs.String("format", "", "auto, json, markdown or toon")
+	prefer := fs.String("prefer", "", "preferred auto rendering")
+	var require stringList
+	fs.Var(&require, "require-note", "required note identifier (repeatable)")
 	limit := fs.Int("max-bytes", 16384, "compact result bytes")
 	if err := parseFlags(fs, args); err != nil {
 		return nil, err
 	}
 	if !mission.ValidID(*id) || (*scope != "project" && *scope != "private" && *scope != "shared") || strings.TrimSpace(*query) == "" || *limit < 1 || *limit > 1<<20 {
 		return nil, usagef("context requires --id --scope --query and a budget of 1 to 1048576 bytes")
+	}
+	if *format != "" {
+		o := contextpack.Options{Scope: *scope, Format: *format, Prefer: *prefer, Budget: *limit, Require: require}
+		return withStore(open, func(st store.Store) (any, error) { return a.compileCurrent(st, *id, *query, o) })
+	}
+	if len(require) > 0 || *prefer != "" {
+		return nil, usagef("rendering options require --format")
 	}
 	return withStore(open, func(st store.Store) (any, error) {
 		ctx := context.Background()
@@ -67,4 +81,74 @@ func missionContext(open storeOpener, args []string) (any, error) {
 		}
 		return result, nil
 	})
+}
+
+func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Options) (contextpack.Result, error) {
+	ctx := context.Background()
+	var empty contextpack.Result
+	m, err := st.LoadMission(ctx, id)
+	if err != nil {
+		return empty, storeError(err)
+	}
+	notes, err := st.SearchNotes(ctx, o.Scope, query)
+	if err != nil {
+		return empty, storeError(err)
+	}
+	result, err := a.contextCache.Compile(m, notes, o)
+	switch {
+	case errors.Is(err, contextpack.ErrBudget):
+		return empty, &codedError{code: ExitBlocked, kind: "context_budget", err: err}
+	case errors.Is(err, contextpack.ErrRequired):
+		return empty, &codedError{code: ExitBlocked, kind: "context_source", err: err}
+	case err != nil:
+		return empty, usagef("context: %v", err)
+	}
+	// A note correction, sharing change, or mission transition can invalidate
+	// a snapshot while its alternative representations are being constructed.
+	latest, err := st.SearchNotes(ctx, o.Scope, query)
+	if err != nil {
+		return empty, storeError(err)
+	}
+	current, err := st.LoadMission(ctx, id)
+	if err != nil {
+		return empty, storeError(err)
+	}
+	if !reflect.DeepEqual(notes, latest) || current.Revision != m.Revision {
+		return empty, storeError(store.ErrStaleRevision)
+	}
+	return result, nil
+}
+
+type contextRequest struct {
+	digest, query string
+	options       contextpack.Options
+	require       stringList
+}
+
+func contextFlags(fs *flag.FlagSet) *contextRequest {
+	r := &contextRequest{}
+	fs.StringVar(&r.digest, "context-digest", "", "reviewed prompt digest")
+	fs.StringVar(&r.query, "context-query", "", "required search terms")
+	fs.StringVar(&r.options.Scope, "context-scope", "", "authorized scope")
+	fs.StringVar(&r.options.Format, "context-format", "auto", "rendering mode")
+	fs.StringVar(&r.options.Prefer, "context-prefer", "", "preferred auto rendering")
+	fs.IntVar(&r.options.Budget, "context-max-bytes", 16384, "prompt byte budget")
+	fs.Var(&r.require, "context-require-note", "required note identifier")
+	return r
+}
+func (r *contextRequest) validate(fs *flag.FlagSet, host, prompt, file string) error {
+	used := false
+	fs.Visit(func(f *flag.Flag) {
+		if strings.HasPrefix(f.Name, "context-") {
+			used = true
+		}
+	})
+	if !used {
+		return nil
+	}
+	r.options.Require = r.require
+	if (host != "codex" && host != "claude" && host != "claude-code") || r.digest == "" || strings.TrimSpace(r.query) == "" || r.options.Scope == "" || r.options.Budget < 1 || r.options.Budget > maxNativePromptBytes || prompt != "" || file != "" {
+		return usagef("compiled native launch requires scope, query, reviewed digest and a valid budget without a separate prompt")
+	}
+	return nil
 }
