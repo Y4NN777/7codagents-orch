@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -93,11 +94,15 @@ func (a *App) workflowCommand(args []string) (any, error) {
 	fs := newFlagSet("workflow " + op)
 	var at string
 	var every time.Duration
+	var budget, reserve int64
+	budgeted := false
 	count := 1
 	if op == "wait" {
 		fs.IntVar(&count, "count", 1, "number of scheduled occurrences")
 	}
 	if op == "schedule" {
+		fs.Int64Var(&budget, "budget-nusd", 0, "total schedule allowance in billionths of a dollar")
+		fs.Int64Var(&reserve, "reserve-nusd", 0, "per-occurrence reservation in billionths of a dollar")
 		fs.DurationVar(&every, "every", 0, "interval between scheduled runs")
 		fs.IntVar(&count, "count", 1, "number of scheduled occurrences")
 		fs.StringVar(&at, "at", "", "RFC3339 due time")
@@ -108,6 +113,14 @@ func (a *App) workflowCommand(args []string) (any, error) {
 	spec := fs.String("spec", "", "workflow JSON")
 	if err := parseFlags(fs, args[1:]); err != nil {
 		return nil, err
+	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "budget-nusd" || f.Name == "reserve-nusd" {
+			budgeted = true
+		}
+	})
+	if budgeted && (reserve <= 0 || reserve > budget) {
+		return nil, usagef("schedule requires a positive --reserve-nusd within --budget-nusd")
 	}
 	if *profile == "" || (op != "capabilities" && *spec == "") || (op == "capabilities" && (*spec != "" || *session != "")) {
 		return nil, usagef("provide --profile and a --spec for execution commands only")
@@ -170,6 +183,18 @@ func (a *App) workflowCommand(args []string) (any, error) {
 					if count < 2 || count > 1000 || every < time.Second || every%time.Second != 0 || !mission.ValidID(fmt.Sprintf("%s.%d", *session, count)) {
 						return nil, usagef("use --count 2..1000 and --every in whole seconds with a bounded session ID")
 					}
+				}
+				if budgeted {
+					occurrences, e := st.ScheduleBudget(ctx, *session, contract, due.Unix(), int64(every/time.Second), count, budget, reserve)
+					if e != nil {
+						return nil, storeError(e)
+					}
+					if count == 1 {
+						return occurrences[0], nil
+					}
+					return map[string]any{"occurrences": occurrences}, nil
+				}
+				if count > 1 {
 					occurrences, e := st.ScheduleSeries(ctx, *session, contract, due.Unix(), int64(every/time.Second), count)
 					if e != nil {
 						return nil, storeError(e)

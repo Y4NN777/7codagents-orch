@@ -33,6 +33,22 @@ func TestScheduleCLI(t *testing.T) {
 		}
 		return e
 	}
+	call(ExitUsage, "schedule", "missing", "--at", "2025-01-01T00:00:00Z", "--budget-nusd", "100")
+	call(0, "schedule", "limited", "--at", "2025-01-01T00:00:00Z", "--every", "1s", "--count", "3", "--budget-nusd", "100", "--reserve-nusd", "60")
+	call(ExitBlocked, "wait", "limited", "--count", "3")
+	if got := call(ExitBlocked, "run", "limited.2"); got.Error.Kind != "budget" {
+		t.Fatal(got.Error)
+	}
+	for _, id := range []string{"limited.1", "limited.2", "limited.3"} {
+		result := resultMap(t, call(0, "status", id))
+		budget := result["budget"].(map[string]any)
+		if budget["remaining_nusd"] != float64(40) || budget["held_nusd"] != float64(60) {
+			t.Fatal(result)
+		}
+		if (result["state"] == "verified") != (id == "limited.1") {
+			t.Fatal(result)
+		}
+	}
 	call(0, "schedule", "daily", "--at", "2025-01-01T00:00:00Z", "--every", "24h", "--count", "3")
 	call(0, "wait", "daily.1")
 	call(ExitInconsistent, "wait", "daily.1")
