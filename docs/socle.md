@@ -30,7 +30,7 @@ isolation (local fixture execution remains file coordination, and the
 bubblewrap-style boundary confines filesystem writes and process namespaces in
 a disposable VM but leaves the host root readable, does not isolate the
 network, and remains fail-closed on the host where `bwrap` cannot map uids);
-authenticated Claude behavior, USD cost, general provider compatibility,
+Codex USD cost, general provider compatibility,
 persistent Codex state or cross-process resume;
 default/automatic wiring of Claude Code or Codex
 into `mission run`; native host output verification; dependency-aware task
@@ -122,7 +122,7 @@ capability/profile tradeoff; `check.sh`, `verify-isolation.sh` and free
 `--check` preflight passed there without any provider call or credential. A later
 [Codex live verification](verification/P0.4-codex-live.md) on another host
 passed one launch and one resume with a bounded opt-in in-memory rollout.
-Claude still requires a signed-in live check. Keep native execution opt-in.
+[Claude Code](verification/P0.4-claude-live.md) passed both turns with a disposable writable profile. Keep native execution opt-in.
 The [first P0.5 slice](verification/P0.5-local.md) enforces independent checks and explicit approval for trusted local fixtures.
 P0.6 exercises the first mixed-mode mission. Retain the full capability vision
 and claim only observed guarantees.

@@ -67,8 +67,8 @@ Currently implemented:
 - Claude Code and Codex host adapters behind the Host port, requiring a verified isolation boundary and deadline.
 - Opt-in local isolation and gated native mission runs.
 
-The [Codex smoke record](docs/verification/P0.4-codex-live.md) covers one
-launch and one resume in a short-lived test process. Native mission runs
+The [Codex](docs/verification/P0.4-codex-live.md) and [Claude Code](docs/verification/P0.4-claude-live.md)
+records each cover one live launch and resume pair. Native mission runs
 still require explicit opt-in. The CLI cannot resume a mission through a
 native adapter. Bubblewrap restricts filesystem writes while leaving the
 network accessible and host root readable. The development container relaxes Docker

@@ -6,7 +6,7 @@ paths. They do not prove a completed feature mission. `host probe --adapter
 claude` or `codex` runs the local CLI version check and a harmless isolation
 boundary probe; native hosts are wired into `mission run` only behind explicit
 `--native-opt-in` plus a verified isolation boundary. One [live Codex adapter smoke](verification/P0.4-codex-live.md)
-passed launch and resume. Claude remains unverified. Normal checks never
+passed launch and resume. [Claude Code](verification/P0.4-claude-live.md) also passed with a temporary writable profile. Normal checks never
 invoke a provider.
 
 ## Build and inspect
