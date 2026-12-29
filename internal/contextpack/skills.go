@@ -60,11 +60,17 @@ func Skills(root, task string, limit int) ([]Input, error) {
 		if len(body) > 16384 {
 			return nil, ErrBudget
 		}
-		id := "skill-" + p.Name
-		if len(id) > 64 {
-			id = "skill-" + hash(p.Name)[7:39]
-		}
+		id := SkillInputID(p.Name)
 		inputs = append(inputs, Input{id, body})
 	}
 	return inputs, nil
+}
+
+// SkillInputID is the stable context key, including for long package names.
+func SkillInputID(name string) string {
+	id := "skill-" + name
+	if len(id) > 64 {
+		return "skill-" + hash(name)[7:39]
+	}
+	return id
 }

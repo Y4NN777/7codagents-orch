@@ -61,15 +61,47 @@ func TestSkillFeedback(t *testing.T) {
 	}
 	report("loaded")
 	call(ExitBlocked, "verify", "--id", "M", "--expect", "4")
-	if report("failed")["proposal"] == nil {
+	failed := report("failed")
+	if failed["proposal"] == nil {
 		t.Fatal("missing review proposal")
 	}
+	profile := t.TempDir()
+	install := []string{"install", "--profile", profile, "--name", "greet", "--source", filepath.Join(root, "greet")}
+	preview := resultMap(t, skillCall(t, 0, install...))
+	skillCall(t, 0, append(install, "--approve", preview["approval"].(string))...)
+	candidate := filepath.Join(skillFixture(t), "greet")
+	suite := filepath.Join(t.TempDir(), "suite.json")
+	for path, body := range map[string]string{
+		filepath.Join(candidate, "SKILL.md"):                 "---\nname: greet\ndescription: greeting\n---\nWrite the done marker",
+		filepath.Join(candidate, "references", "sample.txt"): "done {{input}}",
+		suite: `{"schema_version":"1","cases":[{"resource":"references/sample.txt","input":"Ada","expected":"done Ada"}]}`,
+	} {
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	improve := []string{"improve", "--id", "M", "--receipt", failed["receipt_id"].(string), "--profile", profile, "--name", "greet", "--source", candidate, "--suite", suite}
+	proposal := call(0, improve...)
+	if proposal["applied"] != false || proposal["instructions"] != digest || proposal["evidence"] != failed["receipt_id"] {
+		t.Fatal(proposal)
+	}
+	apply := append(improve, "--approve", proposal["approval"].(string))
+	if applied := call(0, apply...); applied["applied"] != true {
+		t.Fatal(applied)
+	}
+	call(ExitBlocked, improve...) // the active instructions no longer match the failed run
+	restore := []string{"restore", "--profile", profile, "--name", "greet", "--digest", proposal["before"].(string)}
+	token := resultMap(t, skillCall(t, 0, restore...))["approval"].(string)
+	skillCall(t, 0, append(restore, "--approve", token)...)
+	apply = append(improve, "--approve", call(0, improve...)["approval"].(string))
 	if err := os.WriteFile(filepath.Join(ws, "done"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
+	call(ExitBlocked, apply...)
 	if report("stale")["proposal"] != nil {
 		t.Fatal("obsolete suggestion")
 	}
 	call(0, "verify", "--id", "M", "--expect", "4")
 	report("verified")
+	call(ExitBlocked, improve...) // superseded receipt
 }

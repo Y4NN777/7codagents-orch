@@ -15,6 +15,7 @@ import (
 var ErrConflict = errors.New("skill profile conflict")
 
 type Request struct {
+	Instructions                                     string
 	Suite                                            Suite
 	Evidence                                         string
 	Profile, Name, Action, Source, Version, Approval string
@@ -26,8 +27,9 @@ type Controls struct {
 }
 
 type Record struct {
-	Evidence    string `json:"evidence,omitempty"`
-	SuiteDigest string `json:"suite_digest,omitempty"`
+	Instructions string `json:"instructions,omitempty"`
+	Evidence     string `json:"evidence,omitempty"`
+	SuiteDigest  string `json:"suite_digest,omitempty"`
 	Controls
 	Sequence int       `json:"sequence"`
 	Action   string    `json:"action"`
@@ -261,6 +263,13 @@ func Change(r Request) (Preview, error) {
 	if promote {
 		if !toolPattern.MatchString(r.Evidence) {
 			return Preview{}, ErrInvalid
+		}
+		if r.Instructions != "" {
+			active, e := Inspect(p.active)
+			if e != nil || active.Digest != current || fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(active.Instructions()))) != r.Instructions || active.Instructions() == pkg.Instructions() {
+				return Preview{}, ErrConflict
+			}
+			v.Instructions = r.Instructions
 		}
 		report, err := Evaluate(p.active, r.Source, r.Suite)
 		if err != nil {
