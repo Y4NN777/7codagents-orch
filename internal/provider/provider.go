@@ -49,12 +49,11 @@ func (v *verifier) Write(b []byte) (int, error) {
 	v.remaining = v.remaining[len(b):]
 	return len(b), nil
 }
-func (p Adapter) Call(parent context.Context, root, id, tool, input string) (string, error) {
-	if _, ok := parent.Deadline(); !ok || !mission.ValidID(id) || len(input) > 1<<20 || p.script == "" {
+
+// Expected computes the v1 tool contract without invoking an adapter.
+func Expected(tool, input string) (string, error) {
+	if len(input) > 1<<20 {
 		return "", ErrUnavailable
-	}
-	if err := parent.Err(); err != nil {
-		return "", err
 	}
 	var expected string
 	switch tool {
@@ -70,6 +69,20 @@ func (p Adapter) Call(parent context.Context, root, id, tool, input string) (str
 		expected = hash(input)
 	default:
 		return "", ErrUnavailable
+	}
+	return expected, nil
+}
+
+func (p Adapter) Call(parent context.Context, root, id, tool, input string) (string, error) {
+	if _, ok := parent.Deadline(); !ok || !mission.ValidID(id) || len(input) > 1<<20 || p.script == "" {
+		return "", ErrUnavailable
+	}
+	if err := parent.Err(); err != nil {
+		return "", err
+	}
+	expected, err := Expected(tool, input)
+	if err != nil {
+		return "", err
 	}
 	dir, err := os.MkdirTemp(root, "operation-")
 	if err != nil {

@@ -63,9 +63,14 @@ func (s Step) valid() bool {
 }
 
 func (s Step) apply(ctx context.Context, dir, input string) (string, error) {
-	switch s.Tool {
-	case "browser-dom":
+	if s.Tool == "browser-dom" {
 		return render(ctx, dir, input)
+	}
+	return s.transform(input)
+}
+
+func (s Step) transform(input string) (string, error) {
+	switch s.Tool {
 	case "contains", "excludes":
 		if strings.Contains(input, s.Match) != (s.Tool == "contains") {
 			return "", ErrCheck

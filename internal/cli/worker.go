@@ -148,6 +148,10 @@ func matchesSteps(w workflow.Spec, r workflow.Report, fingerprint, expected stri
 	if e != nil || r.Digest != delivery.Digest(raw) || len(r.Steps) == 0 || len(r.Steps) > len(w.Steps) {
 		return false
 	}
+	if !w.ConsistentOutputs(r.Steps) {
+		return false
+	}
+	operations := make(map[string]bool)
 	previous := delivery.Digest([]byte(w.Input))
 	for i, item := range r.Steps {
 		if item.Tool != w.Steps[i].Tool || item.Input != previous || item.Output == "" && (r.Passed || i != len(r.Steps)-1) {
@@ -159,9 +163,10 @@ func matchesSteps(w workflow.Spec, r workflow.Report, fingerprint, expected stri
 			if item.Tool == provider.Upper {
 				action = policy.Delegate
 			}
-			if fingerprint == "" || item.Provider != fingerprint || item.Operation == "" {
+			if fingerprint == "" || item.Provider != fingerprint || item.Operation == "" || operations[item.Operation] {
 				return false
 			}
+			operations[item.Operation] = true
 		default:
 			if item.Provider != "" || item.Operation != "" {
 				return false
