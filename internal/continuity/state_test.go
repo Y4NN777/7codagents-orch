@@ -140,3 +140,36 @@ func setupRestartKey(t *testing.T) {
 	}
 	t.Setenv("ORCH_RESTART_KEY", p)
 }
+
+func TestRecoverReceipt(t *testing.T) {
+	setupRestartKey(t)
+	d := t.TempDir()
+	os.Chmod(d, 0700)
+	k := Key{"codex", "M", "release", "model", t.TempDir()}
+	l, e := Begin(d, k, 0, "base")
+	if e != nil {
+		t.Fatal(e)
+	}
+	s := Snapshot{Session: "session", Artifact: "verified", Context: []byte("cp"), Rollout: []byte("log"), Used: 80}
+	if e = l.Stage(s); e != nil {
+		t.Fatal(e)
+	}
+	l.Close()
+	if _, e = Begin(d, k, 0, "verified"); e == nil {
+		t.Fatal("duplicate")
+	}
+	if _, e = Begin(d, k, 1, "drift"); e == nil {
+		t.Fatal("drift")
+	}
+	next, e := Begin(d, k, 1, "verified")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !next.Recovered || next.Previous.Used != 80 {
+		t.Fatal("lost receipt")
+	}
+	next.Close()
+	if _, e = Begin(d, k, 1, "verified"); e == nil {
+		t.Fatal("recovered twice")
+	}
+}

@@ -25,16 +25,18 @@ type Snapshot struct {
 	Used              int
 }
 type record struct {
+	Staged                     bool
 	Version, Owner, Generation int
 	Key                        Key
 	Pending                    bool
 	Previous                   Snapshot
 }
 type Lease struct {
-	Previous Snapshot
-	file     *os.File
-	state    record
-	box      cipher.AEAD
+	Recovered bool
+	Previous  Snapshot
+	file      *os.File
+	state     record
+	box       cipher.AEAD
 }
 
 func (l *Lease) Close() {
@@ -112,8 +114,10 @@ func Begin(dir string, k Key, generation int, artifact string) (*Lease, error) {
 	if state.Generation != generation {
 		return nil, ErrState
 	}
+	recovered := state.Staged
+	state.Staged = false
 	state.Pending = true
-	l := &Lease{box: box, state: state, file: d, Previous: state.Previous}
+	l := &Lease{Recovered: recovered, box: box, state: state, file: d, Previous: state.Previous}
 	if e = l.save(state); e != nil {
 		return nil, e
 	}
@@ -123,12 +127,17 @@ func Begin(dir string, k Key, generation int, artifact string) (*Lease, error) {
 func valid(k Key, s Snapshot) bool {
 	return s.Session != "" && s.Artifact != "" && len(s.Context) > 0 && s.Used >= 0 && (k.Provider == "codex") == (len(s.Rollout) > 0)
 }
-func (l *Lease) Commit(s Snapshot) error {
+
+// Stage persists a successful terminal result after independent artifact
+// verification. A new controller must supply the same digest and next
+// generation to consume it. An unknown outcome never reaches this point.
+func (l *Lease) Stage(s Snapshot) error {
 	r := l.state
 	if l.file == nil || !r.Pending || !valid(r.Key, s) || s.Used < r.Previous.Used || r.Generation > 0 && r.Previous.Session != s.Session {
 		return ErrState
 	}
 	r.Pending = false
+	r.Staged = true
 	r.Generation++
 	r.Previous = s
 	if e := l.save(r); e != nil {
@@ -171,4 +180,23 @@ func (l *Lease) save(r record) error {
 		return e
 	}
 	return l.file.Sync()
+}
+
+func (l *Lease) Finish() error {
+	r := l.state
+	if l.file == nil || !r.Staged {
+		return ErrState
+	}
+	r.Staged = false
+	if e := l.save(r); e != nil {
+		return e
+	}
+	l.state = r
+	return nil
+}
+func (l *Lease) Commit(s Snapshot) error {
+	if e := l.Stage(s); e != nil {
+		return e
+	}
+	return l.Finish()
 }
