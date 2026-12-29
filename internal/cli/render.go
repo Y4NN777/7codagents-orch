@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Y4NN777/7codagents-orch/internal/host"
+	"github.com/Y4NN777/7codagents-orch/internal/integration"
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
@@ -18,6 +19,8 @@ func renderHuman(result any) string {
 			return ""
 		}
 		return v + "\n"
+	case integration.Review:
+		return renderIntegrationReview(v)
 	case store.Redirect:
 		return renderRedirect(v)
 	case mission.Mission:
@@ -271,5 +274,35 @@ func renderSimulation(m map[string]any) string {
 	if events, ok := m["events"].([]host.Event); ok {
 		fmt.Fprintf(&b, "events: %d\n", len(events))
 	}
+	return b.String()
+}
+
+func renderIntegrationReview(v integration.Review) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Tree  %s\n", v.Tree)
+	shown := make(map[string]bool)
+	for _, edit := range v.Edits {
+		action := "modify"
+		oldMode, oldBlob, _ := strings.Cut(edit.Before, ":")
+		newMode, newBlob, _ := strings.Cut(edit.After, ":")
+		switch {
+		case edit.Before == "absent":
+			action = "add"
+		case edit.After == "absent":
+			action = "delete"
+		case oldBlob == newBlob:
+			action = "chmod"
+		case oldMode != newMode:
+			action = "modify+chmod"
+		}
+		fmt.Fprintf(&b, "%s  %s  %q  %s -> %s\n", action, edit.Task, edit.Path, edit.Before, edit.After)
+		shown[edit.Path] = true
+	}
+	for _, path := range v.Files {
+		if !shown[path] {
+			fmt.Fprintf(&b, "change  %q\n", path)
+		}
+	}
+	fmt.Fprintf(&b, "Approval  %s\n", v.Token)
 	return b.String()
 }
