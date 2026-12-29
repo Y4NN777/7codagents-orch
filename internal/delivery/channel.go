@@ -139,7 +139,8 @@ func (c Config) Send(ctx context.Context, path string, m Message) (string, error
 	if e != nil {
 		return "", e
 	}
-	if ack != Digest(b) {
+	// Storage may already have succeeded even if authorization expired.
+	if ack != Digest(b) || !c.Current(path) {
 		return "", ErrUnknown
 	}
 	return ack, nil

@@ -574,3 +574,13 @@ The receipt remains a point-in-time observation. Recheck at consumption.
 ```bash
 ORCH_VERIFY_ISOLATION=1 go test -race -count=1 ./internal/integration ./internal/cli -run '^Test(Integrate|BatchMission.*|Integration.*)$'
 ```
+
+## Overlapping result delivery
+
+`TestDeliveryRevokedDuringAck` holds the first response after SQLite
+storage, removes the sender grant and exercises an identical and a
+conflicting retry through a separate grant file. Initially the first
+sender accepted a digest after revocation. It now reports unconfirmed
+delivery. Only the identical authorized replay receives a digest and
+the original inbox bytes stay intact. Run
+`go test -race ./internal/delivery -run TestDeliveryRevokedDuringAck`.

@@ -23,6 +23,10 @@ import (
 )
 
 func channelFixture(t *testing.T) (context.Context, *sqlite.DB, Config, Config, func(string, Config) string) {
+	return channelWithStore(t, func(db store.Store) store.Store { return db })
+}
+
+func channelWithStore(t *testing.T, wrap func(store.Store) store.Store) (context.Context, *sqlite.DB, Config, Config, func(string, Config) string) {
 	root := t.TempDir()
 	save := func(name string, data []byte) string {
 		path := filepath.Join(root, name)
@@ -77,7 +81,8 @@ func channelFixture(t *testing.T) (context.Context, *sqlite.DB, Config, Config, 
 	t.Cleanup(func() { db.Close() })
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, listener, path, db) }()
+	backend := wrap(db)
+	go func() { done <- Serve(ctx, listener, path, backend) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -362,5 +367,78 @@ func TestInterruptedLeaseReport(t *testing.T) {
 	expected, _ := json.Marshal(r)
 	if err != nil || string(raw) != string(expected) {
 		t.Fatal(err, string(raw))
+	}
+}
+
+// Pause only the first write between durable storage and acknowledgement.
+type delayedInbox struct {
+	store.Store
+	stored  chan struct{}
+	release chan struct{}
+}
+
+func (d delayedInbox) Receive(ctx context.Context, channel, session string, body []byte) (bool, error) {
+	fresh, err := d.Store.Receive(ctx, channel, session, body)
+	if fresh && err == nil {
+		close(d.stored)
+		select {
+		case <-d.release:
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+	return fresh, err
+}
+
+func TestDeliveryRevokedDuringAck(t *testing.T) {
+	stored, release := make(chan struct{}), make(chan struct{})
+	ctx, db, _, client, config := channelWithStore(t, func(db store.Store) store.Store {
+		return delayedInbox{db, stored, release}
+	})
+	m := Message{Version: 1, Session: "S", Channel: "team", Contract: client.Contract, Workflow: Digest([]byte("workflow")), Report: Digest([]byte("report")), State: "verified"}
+	path := config("sender", client)
+	type response struct {
+		ack string
+		err error
+	}
+	first := make(chan response, 1)
+	go func() {
+		ack, err := client.Send(ctx, path, m)
+		first <- response{ack, err}
+	}()
+	select {
+	case <-stored:
+	case r := <-first:
+		t.Fatal("sender exited before storage", r)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	// A second, independently authorized sender replays the same result.
+	raw, _ := json.Marshal(m)
+	retry := config("retry", client)
+	if ack, err := client.Send(ctx, retry, m); err != nil || ack != Digest(raw) {
+		t.Fatal("identical replay", ack, err)
+	}
+	changed := m
+	changed.Report = Digest([]byte("other"))
+	if _, err := client.Send(ctx, retry, changed); err != ErrDenied {
+		t.Fatal("conflicting replay", err)
+	}
+	close(release)
+	if r := <-first; r.err != ErrUnknown || r.ack != "" {
+		t.Fatalf("revoked sender accepted acknowledgement: %v", r)
+	}
+	if b, err := db.Inbox(ctx, m.Channel, m.Session); err != nil || string(b) != string(raw) {
+		t.Fatal("original message lost", err)
 	}
 }

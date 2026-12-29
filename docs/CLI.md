@@ -1649,7 +1649,9 @@ orch --json --db receiver.db workflow inbox --channel team --session daily.1
 
 The endpoint must reach the listener. For loopback tests use
 `https://127.0.0.1:9443` and an IP subject alternative name.
-The sender checks the complete grant again before every send. The
+The sender checks the complete grant before each send and again before
+accepting the acknowledgement. A grant change during the exchange returns
+`delivery_unconfirmed`. The receiver may already have stored the summary. The
 receiver reloads access rules for each request. Remove the grant
 to revoke access and restart the receiver when rotating TLS material.
 Both peers require TLS 1.3. Avoid reusing a channel for unrelated senders.
