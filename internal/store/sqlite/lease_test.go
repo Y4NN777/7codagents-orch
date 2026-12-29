@@ -70,6 +70,10 @@ func TestRemoteLease(t *testing.T) {
 	if e != nil || d.State != "unknown" || d.Budget.Held != 60 {
 		t.Fatal(d, e)
 	}
+	trace, err := other.DispatchTrace(ctx, a.Session)
+	if err != nil || trace.State != "unknown" || len(trace.Events) != 2 || trace.Events[1].State != "leased" {
+		t.Fatal(trace, err)
+	}
 	if db.Claim(ctx, a, until) == nil || db.Renew(ctx, a, until) == nil || db.ReportLease(ctx, a, []byte("{}")) == nil {
 		t.Fatal("expired authority")
 	}

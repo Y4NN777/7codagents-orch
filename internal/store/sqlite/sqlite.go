@@ -20,7 +20,7 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
-const schemaVersion = 14
+const schemaVersion = 15
 
 // DB is an opened state database.
 type DB struct {
@@ -257,6 +257,20 @@ var migrations = []migration{
  operation TEXT PRIMARY KEY NOT NULL REFERENCES native_turns(operation),
  binding TEXT NOT NULL, source_digest TEXT NOT NULL UNIQUE,
  amount INTEGER NOT NULL CHECK(amount>=0), settled TEXT NOT NULL)`,
+	}},
+	{version: 15, stmts: []string{
+		`CREATE TABLE dispatch_events(
+ session TEXT NOT NULL REFERENCES dispatches(session), sequence INTEGER NOT NULL CHECK(sequence>0),
+ state TEXT NOT NULL, updated TEXT NOT NULL, baseline INTEGER NOT NULL DEFAULT 0 CHECK(baseline IN (0,1)),
+ PRIMARY KEY(session,sequence))`,
+		`INSERT INTO dispatch_events SELECT session,1,state,updated,1 FROM dispatches`,
+		`CREATE TRIGGER dispatch_created AFTER INSERT ON dispatches BEGIN
+ INSERT INTO dispatch_events(session,sequence,state,updated) VALUES(NEW.session,1,NEW.state,NEW.updated);
+ END`,
+		`CREATE TRIGGER dispatch_changed AFTER UPDATE OF state ON dispatches WHEN OLD.state<>NEW.state BEGIN
+ INSERT INTO dispatch_events(session,sequence,state,updated)
+ SELECT NEW.session,max(sequence)+1,NEW.state,NEW.updated FROM dispatch_events WHERE session=NEW.session;
+ END`,
 	}},
 }
 

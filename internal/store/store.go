@@ -31,6 +31,7 @@ type Store interface {
 	CurrentRunMemory(context.Context, string) (map[string]bool, error)
 	NativeTurns(context.Context, string) ([]NativeTurn, error)
 	SettleNative(ctx context.Context, missionID, runID, binding, source string, amount int64) error
+	DispatchTrace(context.Context, string) (DispatchTrace, error)
 	DispatchHistory(context.Context, int) ([]Dispatch, error)
 	Schedule(context.Context, string, string, int64) error
 	ScheduleBudget(context.Context, string, string, int64, int64, int, int64, int64) ([]Dispatch, error)
@@ -110,6 +111,21 @@ type Note struct {
 	Digest         string `json:"digest"`
 	Updated        string `json:"updated"`
 	Stale          bool   `json:"stale"`
+}
+
+// DispatchTrace contains committed state transitions. Expiry is a clock
+// observation, so State can be unknown while the last event remains leased.
+type DispatchTrace struct {
+	Session  string          `json:"session"`
+	Contract string          `json:"contract_digest"`
+	State    string          `json:"state"`
+	Events   []DispatchEvent `json:"events"`
+}
+type DispatchEvent struct {
+	Sequence int    `json:"sequence"`
+	State    string `json:"state"`
+	Updated  string `json:"updated"`
+	Baseline bool   `json:"baseline,omitempty"`
 }
 
 // Dispatch is a durable single-use reservation, including uncertain outcomes.

@@ -197,3 +197,33 @@ func (s *DB) DispatchReport(ctx context.Context, id string) ([]byte, error) {
 	}
 	return data, e
 }
+
+// DispatchTrace reads state and events from a single SQLite snapshot.
+// A single-use dispatch has at most four transitions, including creation.
+func (s *DB) DispatchTrace(ctx context.Context, id string) (store.DispatchTrace, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT d.contract,CASE WHEN d.state='leased' AND l.expires<=unixepoch() THEN 'unknown' ELSE d.state END,
+ e.sequence,e.state,e.updated,e.baseline FROM dispatches d JOIN dispatch_events e USING(session)
+ LEFT JOIN dispatch_leases l USING(session) WHERE d.session=? ORDER BY e.sequence`, id)
+	if err != nil {
+		return store.DispatchTrace{}, err
+	}
+	defer rows.Close()
+	trace := store.DispatchTrace{Session: id}
+	for rows.Next() {
+		var ev store.DispatchEvent
+		if err = rows.Scan(&trace.Contract, &trace.State, &ev.Sequence, &ev.State, &ev.Updated, &ev.Baseline); err != nil {
+			return store.DispatchTrace{}, err
+		}
+		if ev.Sequence != len(trace.Events)+1 {
+			return store.DispatchTrace{}, store.ErrStaleRevision
+		}
+		trace.Events = append(trace.Events, ev)
+	}
+	if err = rows.Err(); err != nil {
+		return store.DispatchTrace{}, err
+	}
+	if len(trace.Events) == 0 {
+		return store.DispatchTrace{}, store.ErrNotFound
+	}
+	return trace, nil
+}
