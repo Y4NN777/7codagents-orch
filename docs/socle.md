@@ -186,6 +186,9 @@ size and full-turn usage.
 tokenizer estimates, profile documents, skill selection and a static Go
 import graph to preview and launch. An embedded controller can carry
 fingerprints across verified native resumes. The [five-turn comparison](verification/session-context.md)
-covers edited artifacts and stopped attempts. Native history is scoped
-to the live host. Durable resume across process restarts and exact
-provider-specific token accounting remain open.
+covers edited artifacts and stopped attempts. [Durable checkpoints](CLI.md#durable-controller-restart) allow a new
+controller to resume confirmed turns under the same native identity.
+[Knowledge projections](CLI.md#mission-knowledge-graph) and [empirical
+selection](CLI.md#cost-aware-selection) are opt-in. Unconfirmed effects,
+host profile loss and exact provider-side accounting require separate
+reconciliation.
