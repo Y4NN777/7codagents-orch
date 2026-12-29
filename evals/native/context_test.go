@@ -23,8 +23,11 @@ func TestChainContext(t *testing.T) {
 		}
 		c := chain{Format: format}
 		text, err := c.context(app, root, "R05")
+		if c.Render == nil || c.Render.SourceID != "bundle" || c.Render.SourceRevision != 1 || c.Render.NoteRevision != 1 || !artifactDigest.MatchString(c.Render.NoteDigest) || c.Render.PromptDigest != sum([]byte(text)) {
+			t.Fatal("missing render evidence")
+		}
 		table, renderErr := renderRules(format, rules())
-		if renderErr != nil || statement("R05")+"\n"+text != examplePrompt("R05", table) {
+		if renderErr != nil || text != examplePrompt("R05", table) {
 			t.Fatal("prompt replay mismatch", err, renderErr)
 		}
 		if err != nil || !strings.Contains(text, "Apply only row R05") || !strings.Contains(text, "MANGO") || c.Tasks != 3 || c.Skill == "" || c.TableBytes == 0 {

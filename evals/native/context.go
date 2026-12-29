@@ -19,7 +19,12 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
+type rendering struct {
+	SourceID, NoteDigest, PromptDigest string
+	SourceRevision, NoteRevision       int64
+}
 type chain struct {
+	Render                         *rendering `json:"render,omitempty"`
 	Row, Parent                    string
 	Scheduled                      bool
 	Format, Skill, TableDigest     string
@@ -160,5 +165,12 @@ func (c *chain) context(app *cli.App, root, id string) (string, error) {
 		return "", err
 	}
 	c.TableBytes = len(table)
-	return heading + "\n" + table, nil
+	text := statement(id) + "\n" + heading + "\n" + table
+	n := notes[0]
+	if n.Scope != "project" || n.ID != "bundle" || n.Mission != "M" || n.SourceRevision < 1 || n.Revision != 1 || !artifactDigest.MatchString(n.Digest) {
+		return "", errors.New("unexpected source identity")
+	}
+	c.Render = &rendering{SourceID: n.ID, NoteDigest: n.Digest, SourceRevision: n.SourceRevision, NoteRevision: n.Revision, PromptDigest: sum([]byte(text))}
+	c.PromptBytes = len(text)
+	return text, nil
 }

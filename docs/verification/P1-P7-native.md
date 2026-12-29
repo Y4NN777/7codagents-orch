@@ -116,3 +116,7 @@ Claude Digest. Keep the original launch opt-in, disposable profiles,
 budget controls and isolation. The harness does not impose the external
 launcher cap. Retain incomplete records separately and investigate before
 retrying. A missing or failed stage invalidates this complete-series audit.
+
+Subsequent runs record the selected note ID, note revision, source mission
+revision, note digest and exact rendered prompt digest before launch. This
+addition was tested offline. The ten original records remain unchanged.

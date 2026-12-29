@@ -28,6 +28,9 @@ func TestChainAudit(t *testing.T) {
 	for _, mutate := range []func(*trial){
 		func(r *trial) { r.Chain.Parent = sum([]byte("wrong")) },
 		func(r *trial) { r.Chain.Scheduled = false },
+		func(r *trial) {
+			r.Chain.Render = &rendering{SourceID: "bundle", SourceRevision: 2, NoteRevision: 1, NoteDigest: r.Chain.TableDigest, PromptDigest: sum([]byte("changed"))}
+		},
 		func(r *trial) { r.Tokens.Output = nil },
 		func(r *trial) { r.Chain.TableBytes++ },
 		func(r *trial) { r.Status = "failed" },
