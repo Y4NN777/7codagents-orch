@@ -7,7 +7,7 @@ tool_or_model: "OpenAI Codex"
 purpose: "Integrate the six managed mission workstreams, exercise failure paths and document evidence."
 files_or_sections_affected:
   - "internal/{cli,contextpack,continuity,execution,host,store}"
-  - "internal/{integration,delivery,knowledge,mediation,skill}"
+  - "internal/{integration,delivery,knowledge,mediation,skill,provider,workflow}"
   - "cmd/orch-mcp and providers/agentzero"
   - "evals/native, ontology/context.ttl, tests and scripts/check.sh"
   - "README, workflows and engineering documentation"

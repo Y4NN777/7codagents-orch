@@ -434,3 +434,41 @@ byte-identical JSON previews for a mixed-case version 1 plan with two
 sibling commits. The prior binary applied the plan. The new one verified
 and rolled it back. Status reported `rolled_back`, the base tree matched,
 the merge remained an ancestor and the checkout stayed clean.
+
+## Distributed result review and interrupted runs
+
+On `a977581`, `TestReviewDerivation` accepted inconsistent intermediate
+results in successful and failed runs, a repeated provider operation,
+an impossible assertion and a changed value after browser capture. The
+first fix rejected valid operations too. The positive controls and the
+negative cases passed on `b29129b`. The [review rules](../CLI.md#review-and-recovery)
+describe when deterministic recomputation resumes after an opaque result.
+
+On `b29129b`, stopping before step one serialized a null step list and
+reviewing an interrupted prefix returned `verification_required`.
+The receiver also accepted a missing step list that would serialize as
+null in SQLite. On `e418a4b`, `TestReviewInterrupted` reopened the
+scheduler database, refused successful review, retained 7 of 10 nUSD and
+recorded the interruptions as unverified. It rejected a wrong prefix
+and a complete result labeled interrupted. `TestInterruptedLeaseReport`
+sent the same explicit empty list twice over loopback mTLS and checked
+the stored bytes. The cancellation and partial-prefix cases exercise
+the report format and review independently of lease expiry.
+
+```bash
+ORCH_VERIFY_ISOLATION=1 go test -race -count=1 ./internal/provider ./internal/workflow ./internal/cli ./internal/delivery \
+  -run 'TestReview|TestWorkflow|TestSchedule|TestProvider|TestChannel|TestInterruptedLeaseReport'
+```
+
+On tree `1f058163ca86e40b8cc1b953afc0f614a6153977`, build and vet
+passed. The static CLI passed [TestDistributedPeers](../../tests/distributed-smoke.sh)
+in 37.51 s. Two Docker Compose services on one physical host exercised
+a remote two-occurrence series. Each replacement succeeded and its
+subsequent assertion failed. Neither report could be reviewed as a
+success. After both services were replaced, a second claim was refused
+with 5 nUSD left against a 10 nUSD reservation. Recording a 5 nUSD
+fixture charge enabled the next claim. Both unverified receipts went
+from scheduler to worker. Replacing the receiver and sending again
+yielded identical acknowledgements and the original report digests.
+The earlier successful series exercises the reverse direction. The
+amounts are test data. No model or separate physical host participated.

@@ -1755,12 +1755,31 @@ orch --json --db scheduler.db workflow review --session audit \
   --report-digest "$REVIEWED_REPORT" --output-digest "$EXPECTED_OUTPUT"
 ```
 
-The review checks policy, workflow digest, input chain, tools, provider
-identity, actions and final output. Successful review produces
-`verified`. A worker assertion alone cannot complete a mission.
-For a reported failed step, replace `--output-digest "$EXPECTED_OUTPUT"`
-with `--failed` to record `unverified`. Both reviewed states are
-eligible for delivery. The receiving controller gets digests only.
+Review checks current policy, workflow digest, input chain, tools,
+provider identity, distinct operation IDs, actions and final output.
+The scheduler also recomputes each deterministic result it can derive
+from the original input, including first-match replacement, assertions,
+ASCII uppercase and SHA-256. This uses no provider calls.
+
+Browser DOM bytes stay on the worker. An assertion must preserve its
+input digest even when its predicate cannot be checked locally. A
+`direct.sha256` step makes its output text known again from the recorded
+input digest, so the scheduler can resume checking subsequent values.
+A consistent chain alone cannot establish which tools actually ran.
+Keep the independent final digest and review the evidence.
+
+Successful review produces `verified`. For a failed step or an interrupted
+run, replace `--output-digest "$EXPECTED_OUTPUT"` with `--failed` to
+record `unverified`. The recorded steps must form a consistent prefix.
+A failed last step has no output digest. A timeout between steps can
+leave a shorter prefix of completed steps, including an explicit
+`"steps":[]` before any output. Missing or null step lists are invalid.
+A full set of completed outputs cannot be reclassified as interrupted.
+
+Both reviewed states are eligible for delivery. The receiving controller
+gets digests only. Review preserves the hold until billing reconciliation.
+A lost lease or stop request without a published report still requires
+separate investigation.
 No automatic takeover or lease reassignment is implemented.
 
 ## Workflow billing reconciliation
