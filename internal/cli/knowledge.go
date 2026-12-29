@@ -13,7 +13,7 @@ import (
 
 func knowledge(open storeOpener, args []string) (any, error) {
 	if len(args) == 0 {
-		return nil, usagef("knowledge requires put, search, share or delete")
+		return nil, usagef("knowledge requires put, search, sessions, share or delete")
 	}
 	op := args[0]
 	fs := newFlagSet("knowledge " + op)
@@ -21,7 +21,7 @@ func knowledge(open storeOpener, args []string) (any, error) {
 	var id, source, path, approval, query string
 	var expect int64
 	switch op {
-	case "search":
+	case "search", "sessions":
 		fs.StringVar(&query, "query", "", "search terms")
 	case "put", "share", "delete":
 		fs.StringVar(&id, "id", "", "note identifier")
@@ -39,10 +39,14 @@ func knowledge(open storeOpener, args []string) (any, error) {
 	if err := parseFlags(fs, args[1:]); err != nil {
 		return nil, err
 	}
-	if *scope != "project" && *scope != "private" && !(op == "search" && *scope == "shared") {
+	read := op == "search" || op == "sessions"
+	if op == "sessions" && strings.TrimSpace(query) == "" {
+		return nil, usagef("sessions requires --query")
+	}
+	if *scope != "project" && *scope != "private" && !(read && *scope == "shared") {
 		return nil, usagef("invalid or missing --scope")
 	}
-	if op != "search" && (!mission.ValidID(id) || expect < 0 || (op != "put" && expect == 0)) {
+	if !read && (!mission.ValidID(id) || expect < 0 || (op != "put" && expect == 0)) {
 		return nil, usagef("invalid --id or --expect")
 	}
 	if op == "share" && approval == "" {
@@ -69,6 +73,12 @@ func knowledge(open storeOpener, args []string) (any, error) {
 	ctx := context.Background()
 	return withStore(open, func(st store.Store) (any, error) {
 		switch op {
+		case "sessions":
+			hits, err := st.SearchSessions(ctx, *scope, query, "")
+			if err != nil {
+				return nil, storeError(err)
+			}
+			return map[string]any{"matches": hits}, nil
 		case "search":
 			notes, err := st.SearchNotes(ctx, *scope, query)
 			if err != nil {

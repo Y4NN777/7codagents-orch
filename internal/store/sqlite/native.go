@@ -115,7 +115,7 @@ func settleNative(ctx context.Context, tx *sql.Tx, a store.Attempt, result store
 
 // visibleNote checks one source in controller event e against the current
 // note and the visibility used when the context was assembled.
-const visibleNote = ` SELECT 1 FROM notes n JOIN missions m ON n.mission_id=m.mission_id
+const visibleNote = ` SELECT n.body FROM notes n JOIN missions m ON n.mission_id=m.mission_id
  WHERE n.body IS NOT NULL AND n.scope=json_extract(src.value,'$.scope')
  AND n.id=json_extract(src.value,'$.id') AND n.revision=json_extract(src.value,'$.revision')
  AND n.digest=json_extract(src.value,'$.digest') AND n.mission_id=json_extract(src.value,'$.mission_id')

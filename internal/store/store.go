@@ -40,6 +40,7 @@ type Store interface {
 	Dispatch(context.Context, string) (Dispatch, error)
 	PutNote(context.Context, Note, int64) (Note, error)
 	ChangeNote(context.Context, string, string, int64, string, string) error
+	SearchSessions(context.Context, string, string, string) ([]SessionMatch, error)
 	SearchNotes(context.Context, string, string) ([]Note, error)
 	Verify(context.Context, string, int64) (mission.Event, error)
 	Readiness(context.Context, string, int64, string) (map[string]any, error)
@@ -163,4 +164,17 @@ type DispatchBudget struct {
 	Held      int64  `json:"held_nusd"`
 	Charged   int64  `json:"charged_nusd"`
 	Remaining int64  `json:"remaining_nusd"`
+}
+
+// SessionMatch identifies a note version selected by a completed launch.
+// The host session identifier and note contents stay inside the store.
+type SessionMatch struct {
+	Mission  string `json:"mission_id"`
+	Run      string `json:"run_id"`
+	Outcome  string `json:"outcome"`
+	Ended    string `json:"ended_at"`
+	Scope    string `json:"note_scope"`
+	Note     string `json:"note_id"`
+	Revision int64  `json:"note_revision"`
+	Digest   string `json:"note_digest"`
 }

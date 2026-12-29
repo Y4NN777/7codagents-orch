@@ -105,16 +105,56 @@ func (s *DB) SearchNotes(ctx context.Context, scope, query string) ([]store.Note
 		if err := rows.Scan(&n.Scope, &n.ID, &n.Revision, &n.Mission, &n.SourceRevision, &n.Body, &n.Digest, &n.Updated, &n.Stale); err != nil {
 			return nil, err
 		}
-		text := strings.ToLower(n.ID + " " + n.Mission + " " + n.Body)
-		match := true
-		for _, term := range terms {
-			if !strings.Contains(text, term) {
-				match = false
+		if matchesNote(terms, n.ID, n.Mission, n.Body) {
+			out = append(out, n)
+			if len(out) == 100 {
 				break
 			}
 		}
-		if match {
-			out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+func matchesNote(terms []string, id, mission, body string) bool {
+	text := strings.ToLower(id + " " + mission + " " + body)
+	for _, term := range terms {
+		if !strings.Contains(text, term) {
+			return false
+		}
+	}
+	return true
+}
+
+// SearchSessions checks the original retrieval scope as well as current
+// visibility. Sharing a note later cannot publish private launch history.
+func (s *DB) SearchSessions(ctx context.Context, scope, query, missionID string) ([]store.SessionMatch, error) {
+	terms := strings.Fields(strings.ToLower(query))
+	if len(terms) == 0 || (scope != "project" && scope != "private" && scope != "shared") {
+		return nil, store.ErrInvalidRun
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT a.mission_id,a.run_id,a.outcome,a.ended_at,
+ json_extract(src.value,'$.scope'),json_extract(src.value,'$.id'),json_extract(src.value,'$.revision'),
+ json_extract(src.value,'$.digest'),json_extract(src.value,'$.mission_id'),(`+visibleNote+`)
+ FROM attempts a LEFT JOIN native_turns n USING(mission_id,attempt)
+ JOIN events e ON e.mission_id=a.mission_id AND e.attempt=a.attempt AND e.run_id=a.run_id
+ JOIN json_each(e.payload_json,'$.context.sources') src ON src.type='object'
+ WHERE e.type='run.started' AND e.source='controller' AND e.host_event_id='' AND a.ended_at<>''
+ AND json_extract(e.payload_json,'$.context.scope')=? AND (?='' OR a.mission_id=?)
+ AND `+currentMemory+`
+ ORDER BY a.ended_at DESC,a.run_id,src.key`, owner("private"), scope, missionID, missionID, owner("private"))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []store.SessionMatch{}
+	for rows.Next() {
+		var v store.SessionMatch
+		var source, body string
+		if err := rows.Scan(&v.Mission, &v.Run, &v.Outcome, &v.Ended, &v.Scope, &v.Note, &v.Revision, &v.Digest, &source, &body); err != nil {
+			return nil, err
+		}
+		if matchesNote(terms, v.Note, source, body) {
+			out = append(out, v)
 			if len(out) == 100 {
 				break
 			}

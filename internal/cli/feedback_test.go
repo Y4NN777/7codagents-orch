@@ -100,9 +100,11 @@ func checkSkillFeedback(t *testing.T, revoke bool) {
 	}
 	apply := append(improve, "--approve", proposal["approval"].(string))
 	if revoke {
+		checkSessionHits(t, db, 1)
 		if code, e := runDB(t, db, "knowledge", "delete", "--scope", "project", "--id", "greet", "--expect", "1"); code != 0 {
 			t.Fatal(e.Error)
 		}
+		checkSessionHits(t, db, 0)
 		call(ExitBlocked, apply...)
 		entry := report("source_revoked")
 		if entry["proposal"] != nil || entry["receipt_id"] != nil {
@@ -121,6 +123,7 @@ func checkSkillFeedback(t *testing.T, revoke bool) {
 	if err := os.WriteFile(filepath.Join(ws, "done"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
+	checkSessionHits(t, db, 0)
 	call(ExitBlocked, apply...)
 	if report("stale")["proposal"] != nil {
 		t.Fatal("obsolete suggestion")
@@ -128,4 +131,28 @@ func checkSkillFeedback(t *testing.T, revoke bool) {
 	call(0, "verify", "--id", "M", "--expect", "4")
 	report("verified")
 	call(ExitBlocked, improve...) // superseded receipt
+}
+
+func checkSessionHits(t *testing.T, db string, want int) {
+	t.Helper()
+	for _, scope := range []string{"project", "private", "shared"} {
+		code, e := runDB(t, db, "knowledge", "sessions", "--scope", scope, "--query", "USERS greet")
+		if code != 0 {
+			t.Fatal(code, e.Error)
+		}
+		hits := resultMap(t, e)["matches"].([]any)
+		count := 0
+		if scope == "project" {
+			count = want
+		}
+		if len(hits) != count {
+			t.Fatal(scope, hits)
+		}
+		if count > 0 {
+			hit := hits[0].(map[string]any)
+			if hit["mission_id"] != "M" || hit["run_id"] != "M-run-1" || hit["note_id"] != "greet" || hit["body"] != nil || hit["native_session_id"] != nil {
+				t.Fatal(hit)
+			}
+		}
+	}
 }
