@@ -98,7 +98,21 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 	}
 	task := m.Goal.Statement + " " + query
 	o.Tokens = x.tokens
-	o.Inputs, err = x.load(task)
+	load := func() ([]contextpack.Input, error) {
+		inputs, e := x.load(task)
+		if e != nil || x.project == "" {
+			return inputs, e
+		}
+		// Scoped note references stay in Sources, so budget omissions never
+		// re-enter through a derived graph and launch rechecks every note.
+		g, e := projectGraph(st, id, x.project, nil)
+		if e != nil {
+			return nil, e
+		}
+		b, e := json.Marshal(g)
+		return append(inputs, contextpack.Input{ID: "mishkan-graph", Body: string(b)}), e
+	}
+	o.Inputs, err = load()
 	if err != nil {
 		return empty, &codedError{code: ExitBlocked, kind: "context_input", err: contextpack.ErrRequired}
 	}
@@ -121,7 +135,7 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 	if err != nil {
 		return empty, storeError(err)
 	}
-	again, loadErr := x.load(task)
+	again, loadErr := load()
 	if loadErr != nil || !reflect.DeepEqual(again, o.Inputs) || !reflect.DeepEqual(notes, latest) || current.Revision != m.Revision {
 		return empty, storeError(store.ErrStaleRevision)
 	}

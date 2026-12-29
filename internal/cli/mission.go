@@ -34,7 +34,7 @@ func withStore(open storeOpener, fn func(store.Store) (any, error)) (any, error)
 // flags and arguments before opening the state database.
 func (a *App) missionCmd(args []string) (any, error) {
 	if len(args) == 0 {
-		return nil, usagef("mission requires a subcommand: create | show | transition | events | task | dag | run | attempts | reconcile | verify | readiness | approve | trace | context")
+		return nil, usagef("mission requires a subcommand: create | show | transition | events | task | dag | run | attempts | reconcile | verify | readiness | approve | trace | graph | context")
 	}
 	open := storeOpener(a.openStore)
 	switch args[0] {
@@ -42,6 +42,8 @@ func (a *App) missionCmd(args []string) (any, error) {
 		return missionCreate(open, args[1:])
 	case "context":
 		return a.missionContext(open, args[1:])
+	case "graph":
+		return missionGraph(open, args[1:])
 	case "trace":
 		return missionTrace(open, args[1:])
 	case "show":
