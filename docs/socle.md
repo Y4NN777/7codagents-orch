@@ -164,3 +164,9 @@ The delegated fixture is deterministic. Direct digest execution uses no model.
 The version header identifies the local contract only. No remote negotiation,
 authenticated auxiliary model, MCP bridge, paid execution, remote session
 recovery or cross-host lease guarantees have been established.
+
+P7 adds [one-time workflow scheduling](CLI.md#one-time-scheduling-and-supervision)
+with a foreground waiter, cancellation, bounded session history and local
+capability reporting. Local timeouts and single-use claims apply. Recurrence,
+financial budgets, automatic delivery, interactive redirection, remote
+backends and confirmed process-tree recovery are still open.
