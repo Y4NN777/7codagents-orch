@@ -126,3 +126,28 @@ func TestSkillTransfer(t *testing.T) {
 	skillCall(t, ExitFailed, "load", "--root", "user="+filepath.Join(first, "skills"), "--name", "greet")
 	skillCall(t, 0, "load", "--root", "user="+filepath.Join(second, "skills"), "--name", "greet", "--file", "references/sample.txt")
 }
+
+func TestSkillPrerequisites(t *testing.T) {
+	root := skillFixture(t)
+	file := filepath.Join(root, "greet", "SKILL.md")
+	if err := os.WriteFile(file, []byte("---\nname: greet\ndescription: Hello\nmetadata:\n  env: [ORCH_SAMPLE_SETUP]\n---\nHello"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"doctor", "--root", "project=" + root, "--name", "greet"}
+	t.Setenv("ORCH_SAMPLE_SETUP", "")
+	skillCall(t, ExitUnsupported, args...)
+	t.Setenv("ORCH_SAMPLE_SETUP", "sensitive-fixture-value")
+	e := skillCall(t, 0, args...)
+	b, _ := json.Marshal(e)
+	if strings.Contains(string(b), "sensitive-fixture-value") {
+		t.Fatal("configuration leaked")
+	}
+	writeInvalid := filepath.Join(root, "bad")
+	if err := os.Mkdir(writeInvalid, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(writeInvalid, "SKILL.md"), []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	skillCall(t, 0, args...)
+}

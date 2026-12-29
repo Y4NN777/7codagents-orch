@@ -42,6 +42,10 @@ func readHeader(path string) (Metadata, error) {
 // Search indexes only the frontmatter in direct child directories.
 // Never choose between two matching origins on the user's behalf.
 func Search(roots []string, query string) ([]Entry, error) {
+	return search(roots, query, "")
+}
+
+func search(roots []string, query, exact string) ([]Entry, error) {
 	result := []Entry{}
 	query = strings.ToLower(strings.TrimSpace(query))
 	for _, spec := range roots {
@@ -71,7 +75,7 @@ func Search(roots []string, query string) ([]Entry, error) {
 			return nil, fmt.Errorf("%w: catalogue too large", ErrInvalid)
 		}
 		for _, child := range children {
-			if !child.IsDir() || strings.HasPrefix(child.Name(), ".") {
+			if (exact != "" && child.Name() != exact) || !child.IsDir() || strings.HasPrefix(child.Name(), ".") {
 				continue
 			}
 			packagePath := filepath.Join(abs, child.Name())
@@ -104,7 +108,7 @@ func Resolve(roots []string, name string) (Entry, error) {
 	if !validName(name) {
 		return Entry{}, ErrInvalid
 	}
-	entries, err := Search(roots, name)
+	entries, err := search(roots, "", name)
 	if err != nil {
 		return Entry{}, err
 	}
@@ -186,6 +190,11 @@ func (e Entry) Missing() []string {
 		}
 		if !supported {
 			missing = append(missing, "platform:"+runtime.GOOS)
+		}
+	}
+	for _, key := range e.Env {
+		if os.Getenv(key) == "" {
+			missing = append(missing, "env:"+key)
 		}
 	}
 	for _, name := range e.Tools {
