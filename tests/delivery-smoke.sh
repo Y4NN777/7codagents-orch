@@ -121,6 +121,19 @@ owner settle --session remote --contract-digest "$contract" --report-digest "$re
 grant sender receiver
 rm receiver.json
 if sender deliver --channel sender.json >/dev/null; then exit 1; fi
+# A failed assertion is a reportable negative result, never a passing one.
+echo '{"version":1,"id":"W","input":"sample","steps":[{"tool":"contains","match":"absent"}]}' >spec
+worker_args=(--session negative --profile policy --spec spec)
+contract=$(owner schedule "${worker_args[@]}" --worker --at 2025-01-01T00:00:00Z --budget-nusd 20 --reserve-nusd 10 | jq -er '.result.contract_digest')
+grant sender receiver
+grant receiver sender
+for role in receiver sender; do
+  jq '.mode="worker" | .sessions=["negative"]' "$role.json" >"$role.tmp"
+  mv "$role.tmp" "$role.json"
+done
+review=$(sender work "${worker_args[@]}" --channel sender.json | jq -er 'select(.result.passed==false) | .result.report_digest')
+if owner review "${worker_args[@]}" --report-digest "$review" --output-digest "$expected" >/dev/null; then exit 1; fi
+owner review "${worker_args[@]}" --report-digest "$review" --failed | jq -e '.result.state=="unverified"' >/dev/null
 if [[ ${ORCH_VERIFY_ISOLATION:-0} == 1 ]]; then
   # Force renewal and then revoke an active claim from the scheduler.
   printf '# orch-provider-v1\nsleep 20\nprintf ABC' >provider

@@ -120,7 +120,9 @@ func (a *App) workflowCommand(args []string) (any, error) {
 	var at, channel, resend string
 	var remoteOnly bool
 	var reviewedReport, expected string
+	var failed bool
 	if op == "review" {
+		fs.BoolVar(&failed, "failed", false, "acknowledge a reported failure without approving success")
 		fs.StringVar(&reviewedReport, "report-digest", "", "exact reported digest under review")
 		fs.StringVar(&expected, "output-digest", "", "independently expected final output digest")
 	}
@@ -217,15 +219,15 @@ func (a *App) workflowCommand(args []string) (any, error) {
 			contract := fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
 			switch op {
 			case "review":
-				if reviewedReport == "" || expected == "" {
-					return nil, usagef("review requires --report-digest and --output-digest")
+				if reviewedReport == "" || failed == (expected != "") {
+					return nil, usagef("review requires --report-digest and either --output-digest or --failed")
 				}
 				if _, e := preflight(p, w, adapter); e != nil {
 					return workflowResult(workflow.Report{}, e)
 				}
 				data, e := st.DispatchReport(ctx, *session)
 				var report workflow.Report
-				if e != nil || delivery.Digest(data) != reviewedReport || policy.DecodeContract(data, &report) != nil || !matchesReview(w, report, fingerprint, expected) || !authorized() {
+				if e != nil || delivery.Digest(data) != reviewedReport || policy.DecodeContract(data, &report) != nil || failed && !matchesFailure(w, report, fingerprint) || !failed && !matchesReview(w, report, fingerprint, expected) || !authorized() {
 					return nil, storeError(store.ErrVerification)
 				}
 				if e = st.ReviewLease(ctx, *session, contract, data); e != nil {

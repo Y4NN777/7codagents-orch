@@ -280,3 +280,19 @@ func TestWorkflowSettle(t *testing.T) {
 	}
 	call(ExitInconsistent, "settle", append(args, "--charged-nusd", "1")...)
 }
+
+func TestReviewFailureEvidence(t *testing.T) {
+	spec := workflow.Spec{Version: 1, ID: "W", Input: "bad", Steps: []workflow.Step{{Tool: "contains", Match: "ok"}}}
+	profile := policy.Profile{Version: 1, WorkspaceRoot: t.TempDir(), TimeoutSeconds: 10, MaxAttempts: 1, Rules: []policy.Rule{{Actor: policy.Controller, Action: policy.Invoke, Resource: "contains", Effect: policy.Allow}}}
+	report, e := workflow.Run(context.Background(), profile, spec)
+	if e == nil || report.Passed {
+		t.Fatal("expected failing check")
+	}
+	if !matchesFailure(spec, report, "") {
+		t.Fatal("negative report could not be reviewed")
+	}
+	report.Passed = true
+	if matchesFailure(spec, report, "") {
+		t.Fatal("success accepted as failure")
+	}
+}
