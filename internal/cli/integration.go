@@ -13,7 +13,7 @@ import (
 
 func integrationCommand(args []string) (any, error) {
 	if len(args) == 0 {
-		return nil, usagef("integration requires preview, apply or rollback")
+		return nil, usagef("integration requires preview, apply, verify or rollback")
 	}
 	action := args[0]
 	fs := newFlagSet("integration " + action)
@@ -23,7 +23,7 @@ func integrationCommand(args []string) (any, error) {
 	case "preview":
 	case "apply":
 		fs.StringVar(&token, "approve", "", "reviewed plan digest")
-	case "rollback":
+	case "verify", "rollback":
 		fs.StringVar(&current, "expect", "", "exact integration commit")
 	default:
 		return nil, usagef("unknown integration action")
@@ -31,7 +31,7 @@ func integrationCommand(args []string) (any, error) {
 	if e := parseFlags(fs, args[1:]); e != nil {
 		return nil, e
 	}
-	if *path == "" || action == "apply" && token == "" || action == "rollback" && current == "" {
+	if *path == "" || action == "apply" && token == "" || (action == "rollback" || action == "verify") && current == "" {
 		return nil, usagef("missing plan or approval")
 	}
 	f, e := os.Open(*path)
@@ -60,6 +60,8 @@ func integrationCommand(args []string) (any, error) {
 		out, e = integration.Preview(ctx, p.Plan)
 	case "apply":
 		out, e = integration.Apply(ctx, p.Plan, token)
+	case "verify":
+		out, e = integration.Verify(ctx, p.Plan, current)
 	case "rollback":
 		var id string
 		id, e = integration.Rollback(ctx, p.Repo, p.ID, current, p.Base)

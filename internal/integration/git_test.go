@@ -86,6 +86,19 @@ func TestIntegrate(t *testing.T) {
 	if _, e = Apply(ctx, p, review.Token); e == nil {
 		t.Fatal("repeat")
 	}
+	if _, e := Verify(ctx, p, left); e == nil {
+		t.Fatal("worker receipt accepted for merged tree")
+	}
+	receipt, e := Verify(ctx, p, result.Commit)
+	if e != nil || receipt.Tree != result.Tree || receipt.Plan != review.Token || receipt.Commit != result.Commit {
+		t.Fatal(receipt, e)
+	}
+	changed := p
+	changed.Changes = append([]Change{}, p.Changes...)
+	changed.Changes[0].Task = "other"
+	if _, e := Verify(ctx, changed, result.Commit); e == nil {
+		t.Fatal("different plan with identical tree")
+	}
 	restored, e := Rollback(ctx, dir, p.ID, result.Commit, base)
 	if e != nil {
 		t.Fatal(e)
@@ -94,6 +107,9 @@ func TestIntegrate(t *testing.T) {
 		t.Fatal("rollback changed checkout")
 	}
 	git("merge-base", "--is-ancestor", result.Commit, restored)
+	if _, e := Verify(ctx, p, result.Commit); e == nil {
+		t.Fatal("stale integration receipt after rollback")
+	}
 	if _, e = Rollback(ctx, dir, p.ID, result.Commit, base); e == nil {
 		t.Fatal("stale rollback")
 	}

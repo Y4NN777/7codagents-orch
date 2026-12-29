@@ -276,7 +276,7 @@ func Apply(ctx context.Context, p Plan, approval string) (Result, error) {
 	for _, c := range p.Changes {
 		args = append(args, "-p", c.Commit)
 	}
-	args = append(args, "-m", "Integrate "+p.ID+"\n\nApproved plan "+v.Token)
+	args = append(args, "-m", integrationMessage(p.ID, v.Token))
 	commit, e := r.id(args...)
 	if e != nil {
 		return Result{}, e
@@ -313,4 +313,50 @@ func Rollback(ctx context.Context, dir, id, current, base string) (string, error
 		return "", ErrConflict
 	}
 	return restored, nil
+}
+
+// Receipt attests to the combined tree at the time of the isolated check.
+// Verify again at consumption because a rollback can advance the reference.
+type Receipt struct {
+	Result
+	Plan string
+}
+
+func Verify(ctx context.Context, p Plan, expected string) (Receipt, error) {
+	if _, ok := ctx.Deadline(); !ok || !oid.MatchString(expected) {
+		return Receipt{}, ErrConflict
+	}
+	v, e := Preview(ctx, p)
+	if e != nil {
+		return Receipt{}, e
+	}
+	r := repo{ctx, p.Repo}
+	name := ref(p.ID)
+	current := func() bool {
+		tip, e := r.id("rev-parse", "--verify", name)
+		return e == nil && tip == expected
+	}
+	if !current() {
+		return Receipt{}, ErrConflict
+	}
+	parents := []string{p.Base}
+	for _, c := range p.Changes {
+		parents = append(parents, c.Commit)
+	}
+	metadata, e := r.git("", "show", "-s", "--format=%T%n%P%n%B", expected)
+	want := v.Tree + "\n" + strings.Join(parents, " ") + "\n" + integrationMessage(p.ID, v.Token)
+	if e != nil || strings.TrimRight(metadata, "\n") != want {
+		return Receipt{}, ErrConflict
+	}
+	if e = r.verify(v.Tree, p.Check); e != nil {
+		return Receipt{}, e
+	}
+	if !current() {
+		return Receipt{}, ErrConflict
+	}
+	return Receipt{Result{expected, v.Tree, name}, v.Token}, nil
+}
+
+func integrationMessage(id, token string) string {
+	return "Integrate " + id + "\n\nApproved plan " + token
 }
