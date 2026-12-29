@@ -98,6 +98,12 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 	}
 	task := m.Goal.Statement + " " + query
 	o.Tokens = x.tokens
+	if x.history != "" || x.workload != "" || x.basis != "" {
+		o.History, err = contextpack.ReadHistory(x.history, x.workload, x.basis)
+		if err != nil {
+			return empty, &codedError{code: ExitBlocked, kind: "context_history", err: contextpack.ErrHistory}
+		}
+	}
 	load := func() ([]contextpack.Input, error) {
 		inputs, e := x.load(task)
 		if e != nil || x.project == "" {
@@ -134,6 +140,12 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 	current, err := st.LoadMission(ctx, id)
 	if err != nil {
 		return empty, storeError(err)
+	}
+	if o.History != nil {
+		history, e := contextpack.ReadHistory(x.history, x.workload, x.basis)
+		if e != nil || !reflect.DeepEqual(history, o.History) {
+			return empty, storeError(store.ErrStaleRevision)
+		}
 	}
 	again, loadErr := load()
 	if loadErr != nil || !reflect.DeepEqual(again, o.Inputs) || !reflect.DeepEqual(notes, latest) || current.Revision != m.Revision {
