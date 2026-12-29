@@ -35,6 +35,7 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 	prompt := fs.String("prompt", "", "prompt text for native hosts (visible in process list; prefer --prompt-file)")
 	promptFile := fs.String("prompt-file", "", "file containing the prompt for native hosts")
 	nativeOptIn := fs.Bool("native-opt-in", false, "explicitly authorize a real native host launch that may contact a provider and incur cost")
+	digestFile := fs.String("digest-file", "", "directly fingerprint a native output file")
 	authorization := fs.String("authorize", "", "approval digest for this launch")
 	isolate := fs.Bool("isolate", false, "run a local worker inside a verified isolation boundary (ORCH_ISOLATION or bwrap)")
 	if err := fs.Parse(args); err != nil {
@@ -152,8 +153,11 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 	default:
 		return nil, usagef("mission run: unknown host %q (want local, fake, mixed, claude-code or codex)", *hostName)
 	}
+	if *digestFile != "" && (!native || !filepath.IsLocal(*digestFile) || filepath.Base(*digestFile) != *digestFile || strings.HasPrefix(*digestFile, ".")) {
+		return nil, usagef("--digest-file requires a native host and a visible workspace leaf")
+	}
 	if *hostName == "mixed" || *hostName == "fake" || native {
-		return a.missionRunHost(open, adapter, canonical, *id, *source, *dest, *scenario, *assignment, nativeText, argv, *timeout, *authorization)
+		return a.missionRunHost(open, adapter, canonical, *id, *source, *dest, *scenario, *assignment, nativeText, argv, *timeout, *authorization, *digestFile)
 	}
 	return withStore(open, func(st store.Store) (any, error) {
 		ctx := context.Background()
