@@ -243,3 +243,40 @@ func TestReviewEvidence(t *testing.T) {
 		t.Fatal("substituted tool")
 	}
 }
+
+func TestWorkflowSettle(t *testing.T) {
+	db := dbPath(t)
+	root := t.TempDir()
+	profile, spec := filepath.Join(root, "policy"), filepath.Join(root, "spec")
+	if e := os.WriteFile(profile, []byte(fmt.Sprintf(`{"version":1,"workspace_root":%q,"timeout_seconds":5,"max_attempts":1,"rules":[{"actor":"controller","action":"invoke","resource":"contains","effect":"allow"}]}`, root)), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(spec, []byte(`{"version":1,"id":"W","input":"ok","steps":[{"tool":"contains","match":"ok"}]}`), 0600); e != nil {
+		t.Fatal(e)
+	}
+	call := func(want int, op string, extra ...string) Envelope {
+		t.Helper()
+		code, r := runDB(t, db, append([]string{"workflow", op, "--session", "job"}, extra...)...)
+		if code != want {
+			t.Fatal(op, code, r.Error)
+		}
+		return r
+	}
+	call(0, "schedule", "--profile", profile, "--spec", spec, "--at", "2025-01-01T00:00:00Z", "--budget-nusd", "100", "--reserve-nusd", "70")
+	call(0, "tick", "--profile", profile, "--spec", spec)
+	r := resultMap(t, call(0, "result"))
+	path := filepath.Join(root, "receipt")
+	if e := os.WriteFile(path, []byte("private billing reference"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	args := []string{"--contract-digest", r["contract_digest"].(string), "--report-digest", r["report_digest"].(string), "--receipt", path}
+	call(ExitUsage, "settle", args...)
+	for range 2 {
+		d := resultMap(t, call(0, "settle", append(args, "--charged-nusd", "0")...))
+		b := d["budget"].(map[string]any)
+		if b["held_nusd"] != float64(0) || b["remaining_nusd"] != float64(100) || d["charge"].(map[string]any)["source_digest"] != delivery.Digest([]byte("private billing reference")) {
+			t.Fatal(d)
+		}
+	}
+	call(ExitInconsistent, "settle", append(args, "--charged-nusd", "1")...)
+}
