@@ -16,7 +16,13 @@ checks prior note access. Current-session eligibility and independent
 verification are separate. SQLite now derives format costs from charged
 attempts and controller receipts. [Git integration](CLI.md#concurrent-git-integration)
 publishes checked disjoint contributions on an isolated reference and
-supports a history-preserving rollback. Native CLI coverage here is
+supports a history-preserving rollback. Version 2 connects verified
+task outputs to Git blobs. The [batch test](../internal/cli/batch_test.go)
+covers concurrent producers, a dependent consumer, SQLite approval,
+preparation, acceptance, stale workspace refusal and rollback. The
+[recovery test](../internal/cli/integration_test.go) reads committed refs
+from fresh commands after discarding responses. It does not simulate a
+machine crash or filesystem loss. Native CLI coverage here is
 injected-host coverage. Recheck live provider behavior independently.
 
 [Result delivery](CLI.md#result-delivery) now transfers terminal workflow

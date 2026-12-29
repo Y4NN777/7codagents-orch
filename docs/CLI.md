@@ -1411,6 +1411,7 @@ The following JSON illustrates the plan. Replace all placeholder IDs.
 ```bash
 orch --json integration preview --plan plan.json
 orch --json integration apply --plan plan.json --approve "$reviewed_token"
+orch --json integration status --plan plan.json
 orch --json integration verify --plan plan.json --expect "$integration_commit"
 orch --json integration rollback --plan plan.json --expect "$integration_commit"
 ```
@@ -1420,9 +1421,15 @@ writes Git objects through a private index. Apply recomputes the reviewed
 tree, runs the base check against a read-only copy with no host network
 and creates one merge commit under refs/orch/integrations/ID. The reference
 must be absent. The current checkout and branches stay untouched. Rollback
-requires that exact tip and its first parent. It appends a commit restoring
-the base tree. A racing or repeated update fails. Inspect the reference
-after an interrupted command before retrying. Promotion to a delivery
+requires that exact tip, the reviewed plan digest, the combined tree and
+all ordered parents. It appends a commit restoring
+the base tree. A racing or repeated update fails. After a lost response,
+run `integration status` with the original plan. It reconstructs the
+candidate and reads the reference without replaying the check. The
+`state` is `unpublished`, `applied` or `rolled_back`. The last two include
+the observed `tip` and original `integration` commit. A different plan,
+unrecognized tip or symbolic alias is refused. An unpublished observation
+cannot exclude an in-flight writer. Keep the compare-and-swap checks. Promotion to a delivery
 branch is a separate reviewed action.
 
 Use `integration verify` before consuming an integration. It reconstructs
@@ -1436,6 +1443,48 @@ or authorize publication, and the commit message provides no signature.
 Limits include 2–32 assignments, regular files only, at most 4096 files
 per tree, 8 MiB per blob, 64 MiB total and a two-minute command deadline.
 Use a fresh ID for another integration. Keep the plan and review record.
+
+### Integrating approved batch results
+
+Version 1 accepts reviewed Git commits without a mission binding.
+For [batch assignments](#coordinated-local-assignments), use version 2
+with the same ORCH_DB as the approved mission. Read the approved receipt
+ID and artifact digest from `orch --json mission trace --id M`. Supply
+every task once, including consumers. Each task owns one file. The
+controller takes the output name from the verified assignment event.
+Use a trusted controller repository with a configured Git identity.
+Replace the placeholders in this draft.
+
+```json
+{"version":2,"repo":"/work/controller","id":"release-18","base":"BASE_SHA",
+ "check":"tests/acceptance.sh",
+ "batch":{"mission":"M","receipt":"RECEIPT_ID","artifact":"ARTIFACT_DIGEST"},
+ "changes":[{"task":"A","paths":["lib/a.txt"]},
+            {"task":"B","paths":["lib/b.txt"]},
+            {"task":"C","paths":["lib/combined.txt"]}]}
+```
+
+```bash
+orch --json integration prepare --plan draft.json | jq -e '.result.plan' > prepared.json
+orch --json integration preview --plan prepared.json
+```
+
+Prepare reads regular files up to 1 MiB from the approved workspace,
+checks all output digests, then creates one sibling commit per task with
+a private index. The commits are initially unreachable. Keep the returned
+plan and avoid pruning Git objects until apply. Preparing again can
+produce different commit IDs. Existing worker commits can also be supplied
+directly in version 2 via each change's `commit` field. All output blobs
+must be regular non-executable files with the exact verified bytes.
+
+Inspect the prepared commits and the preview token. Use the same apply,
+status, verify and rollback commands as above with `prepared.json`.
+Preview, apply and verify require a matching approved workspace. Apply
+rechecks evidence after isolated acceptance before updating the Git ref.
+Keep the database and workspace stable because the filesystem and Git
+reference do not share a transaction. Status and rollback still work
+from the original plan and Git objects when the workspace is unavailable.
+Use verify for the current integration before delivery.
 
 ## Scoped MCP tools
 
