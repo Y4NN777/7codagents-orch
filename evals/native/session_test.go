@@ -8,16 +8,19 @@ import (
 )
 
 func TestSessionFixture(t *testing.T) {
-	for _, arm := range []string{"full", "focused"} {
+	for _, arm := range []string{"full", "focused", "delta"} {
 		f, e := newRelease(t.TempDir())
 		if e != nil {
 			t.Fatal(e)
 		}
 		var cp *contextpack.Checkpoint
 		for i := 0; i < 5; i++ {
-			turn, name, want, e := f.compile(i, "gpt-5.6-luna", cp, "sample", i*10000)
+			turn, name, want, e := f.compile(i, "gpt-5.6-luna", cp, "sample", i*10000, arm == "focused")
 			if e != nil || len(turn.Sources)+turn.Reused != 80 || len(turn.Inputs) < 4 || turn.Tokens <= 0 {
 				t.Fatal(i, e, turn.Tokens)
+			}
+			if i > 0 && arm == "delta" && turn.Reused < 79 {
+				t.Fatal("delta unexpectedly resends active rows", turn.Reused)
 			}
 			if i > 0 && arm == "focused" && turn.Reused != records-len(active) {
 				t.Fatal(turn.Reused)
@@ -31,7 +34,7 @@ func TestSessionFixture(t *testing.T) {
 			if e = f.verify(name, want); e != nil {
 				t.Fatal(e)
 			}
-			if arm == "focused" {
+			if arm != "full" {
 				cp, e = turn.Confirm("sample")
 				if e != nil {
 					t.Fatal(e)
