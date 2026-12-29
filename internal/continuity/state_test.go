@@ -303,3 +303,36 @@ func TestOpenStaged(t *testing.T) {
 		t.Fatal("previous operation reused")
 	}
 }
+
+func TestStageOwnsSnapshotUntilFinish(t *testing.T) {
+	setupRestartKey(t)
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	key := Key{"codex", "M", "release", "model", t.TempDir()}
+	lease, err := Begin(dir, key, 0, "base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
+	s := Snapshot{Session: "one", Context: []byte("run"), Rollout: []byte("transcript"), Artifact: "edited"}
+	if err = lease.Stage(s); err != nil {
+		t.Fatal(err)
+	}
+	// The native adapter wipes the supplied buffer before SQLite settlement.
+	clear(s.Rollout)
+	clear(s.Context)
+	if err = lease.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	lease.Close()
+	next, err := Prepare(dir, key, 1, "edited")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if string(next.Previous.Rollout) != "transcript" || string(next.Previous.Context) != "run" {
+		t.Fatal("finalization overwrote staged bytes")
+	}
+}

@@ -4,6 +4,7 @@
 package continuity
 
 import (
+	"bytes"
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/hex"
@@ -45,6 +46,10 @@ type Lease struct {
 }
 
 func (l *Lease) Close() {
+	clear(l.Previous.Rollout)
+	clear(l.Previous.Context)
+	clear(l.state.Previous.Rollout)
+	clear(l.state.Previous.Context)
 	if l.file != nil {
 		l.file.Close()
 		l.file = nil
@@ -236,6 +241,10 @@ func (l *Lease) Stage(s Snapshot) error {
 	if e := l.save(r); e != nil {
 		return e
 	}
+	// Finish serializes this record again after the caller has released
+	// its sensitive buffers. Retain an owned copy until Close.
+	r.Previous.Rollout = bytes.Clone(s.Rollout)
+	r.Previous.Context = bytes.Clone(s.Context)
 	l.state = r
 	return nil
 }
