@@ -2,6 +2,7 @@ package continuity
 
 import (
 	"bytes"
+	"github.com/Y4NN777/7codagents-orch/internal/workspace"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -171,5 +172,54 @@ func TestRecoverReceipt(t *testing.T) {
 	next.Close()
 	if _, e = Begin(d, k, 1, "verified"); e == nil {
 		t.Fatal("recovered twice")
+	}
+}
+
+func TestInterruptedEffect(t *testing.T) {
+	setupRestartKey(t)
+	d := t.TempDir()
+	os.Chmod(d, 0700)
+	k := Key{"claude-code", "M", "release", "model", t.TempDir()}
+	l, e := Begin(d, k, 0, "before")
+	if e != nil {
+		t.Fatal(e)
+	}
+	id := l.Operation()
+	l.Close()
+	p := filepath.Join(k.Workspace, "effect")
+	if e = os.WriteFile(p, []byte("done"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	digest, e := workspace.ArtifactDigest(k.Workspace)
+	if e != nil {
+		t.Fatal(e)
+	}
+	receipt := Receipt{Operation: id, Before: "before", Terminal: true, Verified: true, Result: Snapshot{Session: "session", Artifact: digest, Context: []byte("ctx")}}
+	for _, change := range []func(*Receipt){
+		func(r *Receipt) { r.Operation = "other" },
+		func(r *Receipt) { r.Before = "wrong" },
+		func(r *Receipt) { r.Verified = false },
+		func(r *Receipt) { r.Terminal = false },
+		func(r *Receipt) { r.Result.Artifact = "stale" },
+	} {
+		bad := receipt
+		change(&bad)
+		if Reconcile(d, k, 0, bad) == nil {
+			t.Fatal("unconfirmed effect accepted")
+		}
+	}
+	if e = Reconcile(d, k, 0, receipt); e != nil {
+		t.Fatal(e)
+	}
+	if Reconcile(d, k, 0, receipt) == nil {
+		t.Fatal("duplicate")
+	}
+	next, e := Begin(d, k, 1, digest)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer next.Close()
+	if next.Operation() == id || next.Previous.Session != "session" {
+		t.Fatal("attempt identity")
 	}
 }
