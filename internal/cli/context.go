@@ -111,7 +111,7 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 		}
 		// Scoped note references stay in Sources, so budget omissions never
 		// re-enter through a derived graph and launch rechecks every note.
-		g, e := projectGraph(st, id, x.project, nil)
+		g, e := projectGraph(st, id, x.project, nil, nil)
 		if e != nil {
 			return nil, e
 		}

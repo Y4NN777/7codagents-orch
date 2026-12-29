@@ -29,6 +29,7 @@ type Graph struct {
 	Edges            []Edge
 }
 type Run struct {
+	Selected           []store.SessionMatch
 	Session, Previous  string
 	ID, Task, Revision string
 	Skills             map[string]string
@@ -82,6 +83,13 @@ func Project(project string, m mission.Mission, tasks []mission.Task, deps []mis
 	}
 	for _, r := range runs {
 		run := add("Run", r.ID, "", "")
+		for _, hit := range r.Selected {
+			if hit.Mission != m.ID || hit.Run != r.ID || hit.Digest == "" || hit.Note == "" || hit.Revision < 1 {
+				return Graph{}, ErrGraph
+			}
+			key := fmt.Sprintf("%s:%s:%d@%s", hit.Scope, hit.Note, hit.Revision, hit.Digest)
+			link(run, "uses", add("Knowledge", key, hit.Digest, "selected"))
+		}
 		if r.Session != "" {
 			link(run, "inSession", add("Session", r.Session, "", ""))
 			if r.Previous != "" {

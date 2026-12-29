@@ -7,6 +7,7 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/host"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -136,6 +137,21 @@ func checkSkillFeedback(t *testing.T, revoke bool) {
 func checkSessionHits(t *testing.T, db string, want int) {
 	t.Helper()
 	for _, scope := range []string{"project", "private", "shared"} {
+		code, graph := runDB(t, db, "mission", "graph", "--id", "M", "--project", "P", "--scope", scope, "--query", "greet", "--from", "Run:M-run-1", "--depth", "1")
+		if code != 0 {
+			t.Fatal(graph.Error)
+		}
+		found := false
+		for _, value := range resultMap(t, graph)["Edges"].([]any) {
+			edge := value.(map[string]any)
+			if edge["Relation"] == "uses" && strings.HasPrefix(edge["To"].(string), "Knowledge:project:greet:1@") {
+				found = true
+			}
+		}
+		if found != (scope == "project" && want == 1) {
+			t.Fatalf("wrong knowledge edge %s found=%v", scope, found)
+		}
+
 		code, e := runDB(t, db, "knowledge", "sessions", "--scope", scope, "--query", "USERS greet")
 		if code != 0 {
 			t.Fatal(code, e.Error)
