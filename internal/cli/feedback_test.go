@@ -63,7 +63,7 @@ func checkSkillFeedback(t *testing.T, revoke bool) {
 	}
 	report := func(status string) map[string]any {
 		t.Helper()
-		entries := call(0, "feedback", "--id", "M")["skills"].([]any)
+		entries := call(0, "feedback", "--id", "M", "--draft")["skills"].([]any)
 		if len(entries) != 1 {
 			t.Fatal(entries)
 		}
@@ -71,11 +71,22 @@ func checkSkillFeedback(t *testing.T, revoke bool) {
 		if entry["status"] != status || entry["instructions"] != digest {
 			t.Fatal(entry)
 		}
+		if status == "failed" {
+			edit, ok := entry["draft"].(map[string]any)
+			if !ok || edit["base"] != digest || edit["receipt_id"] != entry["receipt_id"] || !strings.Contains(edit["append"].(string), "write marker") || edit["path"] != "SKILL.md" {
+				t.Fatal(entry)
+			}
+		} else if entry["draft"] != nil {
+			t.Fatal("draft without live failure", entry)
+		}
 		return entry
 	}
 	report("loaded")
 	call(ExitBlocked, "verify", "--id", "M", "--expect", "4")
 	failed := report("failed")
+	if call(0, "feedback", "--id", "M")["skills"].([]any)[0].(map[string]any)["draft"] != nil {
+		t.Fatal("unexpected disclosure")
+	}
 	if failed["proposal"] == nil {
 		t.Fatal("missing review proposal")
 	}
@@ -84,9 +95,13 @@ func checkSkillFeedback(t *testing.T, revoke bool) {
 	preview := resultMap(t, skillCall(t, 0, install...))
 	skillCall(t, 0, append(install, "--approve", preview["approval"].(string))...)
 	candidate := filepath.Join(skillFixture(t), "greet")
+	base, err := os.ReadFile(filepath.Join(root, "greet", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	suite := filepath.Join(t.TempDir(), "suite.json")
 	for path, body := range map[string]string{
-		filepath.Join(candidate, "SKILL.md"):                 "---\nname: greet\ndescription: greeting\n---\nWrite the done marker",
+		filepath.Join(candidate, "SKILL.md"):                 string(base) + failed["draft"].(map[string]any)["append"].(string),
 		filepath.Join(candidate, "references", "sample.txt"): "done {{input}}",
 		suite: `{"schema_version":"1","cases":[{"resource":"references/sample.txt","input":"Ada","expected":"done Ada"}]}`,
 	} {

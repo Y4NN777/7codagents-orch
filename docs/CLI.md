@@ -1056,7 +1056,7 @@ input ID from context compilation. Each skill may have one binding.
 Run with the reviewed compiled context, then verify the artifact.
 
 ```bash
-orch --json mission feedback --id M
+orch --json mission feedback --id M --draft
 orch --json mission improve --id M --receipt "$failed_receipt" --profile "$profile" --name greet --source new/greet --suite cases.json
 ```
 
@@ -1070,6 +1070,14 @@ relied on specific instructions.
 A `source_revoked` finding retains the instruction digest for audit.
 It cannot authorize a proposal, even with a preview obtained before
 revocation. The controller checks visibility again on each approval.
+
+For a current failed check, optional `--draft` returns a proposed
+`SKILL.md` append with the base instruction digest and receipt ID.
+The draft quotes the approved criterion and can expose project text.
+Review its relevance and confidentiality before copying it to a candidate
+with the matching base. No files change. The draft alone supplies no
+evidence of improved behavior. A stale workspace, revoked source or
+superseding pass withdraws the suggestion on the next read.
 
 A failed check suggests review. Supply a candidate that changes SKILL.md
 and passes the [matched suite](#matched-skill-evaluation). Inspect the

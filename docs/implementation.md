@@ -229,7 +229,7 @@ still requires operator review.
 | SK08 | Local profile pins and locks | Enforce project overrides across managed writers. |
 | SK09 | Profile history and restore | Cross-profile archival and migration. |
 | SK10 | [Matched trials](../internal/skill/evaluation.go) and [mission feedback](CLI.md#mission-skill-feedback) | Observe actual model use and distinguish causes of non-selection. |
-| SK11 | [Receipt-bound review](CLI.md#mission-skill-feedback) of supplied candidates | Generate candidate edits from verified experience. |
+| SK11 | [Receipt-bound review](CLI.md#mission-skill-feedback) with criterion-based draft edits | Infer fixes beyond a regression checklist and validate them on independent missions. |
 | SK12 | [Reviewed promotion and restore](CLI.md#matched-skill-evaluation) | Consolidate overlapping skills and archive obsolete versions. |
 | SK13 | [Offline native discovery](../skills/README.md#native-discovery-experiment) | Validate platform and prerequisite diagnostics across hosts. |
 | SK14 | [Package transfer](../internal/skill/export.go) | Whole-profile migration and sharing policy. |
