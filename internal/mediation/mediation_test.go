@@ -192,3 +192,22 @@ func TestNativeBinding(t *testing.T) {
 		t.Fatal("unbound process")
 	}
 }
+
+func TestDelegatePolicy(t *testing.T) {
+	a := boundFixture{assignment: "ticket"}
+	g := Grant{ID: "demo", Assignment: "ticket", Mission: "m", Revision: 2, Provider: a.Fingerprint(), Calls: []Call{{"agent.delegate", digest("input")}}}
+	p := policy.Profile{Version: 1, MaxAttempts: 1, TimeoutSeconds: 20, WorkspaceRoot: t.TempDir(), RequireIsolation: true}
+	p.Rules = []policy.Rule{{Actor: policy.Controller, Action: policy.Invoke, Resource: "agent.delegate@" + g.Provider, Effect: policy.Allow}}
+	s := Service{adapter: a, grant: g, profile: p, contract: digest("grant")}
+	if s.decide(0).Effect != policy.Deny {
+		t.Fatal("direct invocation authorized delegation")
+	}
+	s.profile.Rules[0].Action = policy.Delegate
+	if s.decide(0).Effect != policy.Allow {
+		t.Fatal("scoped delegation denied")
+	}
+	s.grant.Assignment = "wrong"
+	if s.decide(0).Effect != policy.Deny {
+		t.Fatal("wrong assignment")
+	}
+}

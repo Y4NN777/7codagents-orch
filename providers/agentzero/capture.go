@@ -1,4 +1,4 @@
-// Package agentzero implements the optional native browser provider.
+// Package agentzero implements the optional native Agent Zero provider.
 // Only the trusted controller receives the grant-bound Unix socket.
 package agentzero
 
@@ -37,18 +37,33 @@ func Connect(ctx context.Context, socket, instance, generation string) (Adapter,
 	return Adapter{c, s}, nil
 }
 func (a Adapter) Fingerprint() string {
-	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("7orchbridge/browser.capture/v1/"+a.session.Instance+"/"+a.session.Generation)))
+	capabilities := "browser.capture"
+	if a.session.Delegation {
+		capabilities = "agent.delegate+browser.capture"
+	}
+	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("7orchbridge/"+capabilities+"/v1/"+a.session.Instance+"/"+a.session.Generation)))
 }
 func (a Adapter) Bound(g mediation.Grant) bool {
 	s := a.session
+	for _, call := range g.Calls {
+		if call.Tool == "agent.delegate" && !s.Delegation {
+			return false
+		}
+	}
 	return s.Bound && s.Version == 1 && s.Agent == g.Host && s.Assignment == g.Assignment && s.Mission == g.Mission && s.Revision == g.Revision && s.Grant == g.ID && !g.Expires.After(time.Unix(s.Expires, 0))
 }
 
-// Call performs a second pixel check on the controller before publishing.
-// The provider returns only an artifact digest to the worker-facing service.
+// Call returns a checked screenshot digest or an explicitly untrusted
+// observation. The provider cannot decide mission completion.
 func (a Adapter) Call(ctx context.Context, root, id, tool, input string) (string, error) {
 	deadline, ok := ctx.Deadline()
-	if !ok || a.client == nil || !mission.ValidID(id) || tool != "browser.capture" || len(input) > 100 || !filepath.IsAbs(root) {
+	if !ok || a.client == nil || !mission.ValidID(id) || !filepath.IsAbs(root) {
+		return "", provider.ErrUnavailable
+	}
+	if tool == "agent.delegate" {
+		return a.delegate(ctx, id, input, deadline)
+	}
+	if tool != "browser.capture" || len(input) > 100 {
 		return "", provider.ErrUnavailable
 	}
 	var req struct {
@@ -91,4 +106,29 @@ func (a Adapter) Call(ctx context.Context, root, id, tool, input string) (string
 		return "", provider.ErrResult
 	}
 	return shot.Digest, nil
+}
+
+func (a Adapter) delegate(ctx context.Context, id, input string, deadline time.Time) (string, error) {
+	if !a.session.Delegation || len(input) > 32768 {
+		return "", provider.ErrUnavailable
+	}
+	var req struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal([]byte(input), &req) != nil {
+		return "", provider.ErrResult
+	}
+	canonical, _ := json.Marshal(req)
+	if string(canonical) != input {
+		return "", provider.ErrResult
+	}
+	r, e := a.client.Delegate(ctx, a.session, id, req.Message, deadline)
+	if e != nil || ctx.Err() != nil || r.State != "completed" || r.Input != fmt.Sprintf("sha256:%x", sha256.Sum256(canonical)) {
+		return "", provider.ErrResult
+	}
+	observation, _ := json.Marshal(struct {
+		Untrusted string `json:"untrusted_observation"`
+		Digest    string `json:"digest"`
+	}{r.Response, r.Digest})
+	return string(observation), nil
 }

@@ -149,7 +149,10 @@ func (s *Service) decide(i int) policy.Decision {
 	switch c.Tool {
 	case provider.Upper:
 		action = policy.Delegate
-	case "browser.capture":
+	case "browser.capture", "agent.delegate":
+		if c.Tool == "agent.delegate" {
+			action = policy.Delegate
+		}
 		bound, ok := s.adapter.(interface{ Bound(Grant) bool })
 		if !ok || !bound.Bound(s.grant) {
 			return policy.Decision{Effect: policy.Deny}
@@ -224,7 +227,7 @@ func (s *Service) Invoke(ctx context.Context, tool, input string) (Output, error
 		return Output{}, ErrDenied
 	}
 	step := workflow.Result{Action: policy.Invoke, Provider: s.grant.Provider, Operation: id, Tool: tool, Decision: decision.Digest, Input: c.Input}
-	if tool == provider.Upper {
+	if tool == provider.Upper || tool == "agent.delegate" {
 		step.Action = policy.Delegate
 	}
 	if e == nil {

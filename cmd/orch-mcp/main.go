@@ -29,7 +29,7 @@ type service interface {
 
 func newServer(s service) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "orch", Version: "1.0.0"}, nil)
-	names := map[string]string{"browser_capture": "browser.capture", "direct_sha256": provider.Digest, "delegate_uppercase": provider.Upper}
+	names := map[string]string{"agent_delegate": "agent.delegate", "browser_capture": "browser.capture", "direct_sha256": provider.Digest, "delegate_uppercase": provider.Upper}
 	for name, tool := range names {
 		schema := map[string]any{"type": "object", "properties": map[string]any{"input": map[string]any{"type": "string", "maxLength": 65536}}, "required": []string{"input"}, "additionalProperties": false}
 		server.AddTool(&mcp.Tool{Name: name, Description: "Run the approved " + tool + " operation for this assignment.", InputSchema: schema}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
