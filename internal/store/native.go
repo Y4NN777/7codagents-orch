@@ -7,6 +7,8 @@ var ErrBudget = errors.New("budget unavailable or exhausted")
 // Amounts are integer billionths of a US dollar. A nil cost holds the
 // reservation until an independently attributed charge is available.
 type NativeReservation struct {
+	RedirectID   int64
+	PromptDigest string
 	// GatePID and GateIdentity identify the controller that holds the only
 	// release pipe. Both must be absent for adapters without an exec gate.
 	GatePID                      int    `json:"-"`
@@ -47,4 +49,17 @@ func (c EconomicContext) Mode() string {
 		return "summary"
 	}
 	return "full"
+}
+
+// Redirect binds an operator-reviewed prompt to one native successor.
+// Admitted means reserved for launch, not confirmed provider execution.
+type Redirect struct {
+	ID          int64  `json:"id"`
+	Mission     string `json:"mission_id"`
+	Run         string `json:"run_id"`
+	Digest      string `json:"prompt_digest"`
+	State       string `json:"state"`
+	Created     string `json:"created"`
+	Resolved    string `json:"resolved,omitempty"`
+	AdmittedRun string `json:"admitted_run,omitempty"`
 }

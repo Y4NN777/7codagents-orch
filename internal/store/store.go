@@ -17,6 +17,9 @@ type Lease struct{ Session, Contract, Peer, Channel, Attempt string }
 // Store is the controller's durable state port. A transition and its event
 // are committed atomically, with an optimistic revision check.
 type Store interface {
+	QueueRedirect(ctx context.Context, missionID, runID, digest string) (Redirect, error)
+	WithdrawRedirect(ctx context.Context, missionID string, id int64) error
+	Redirects(ctx context.Context, missionID string) ([]Redirect, error)
 	SettleDispatch(context.Context, Charge) error
 	ScheduleRemote(context.Context, string, string, int64, int64, int, int64, int64) ([]Dispatch, error)
 	Claim(context.Context, Lease, int64) error
@@ -74,6 +77,7 @@ var (
 	ErrVerification        = errors.New("current independent verification and explicit receipt approval required")
 	ErrNotFound            = errors.New("mission not found")
 	ErrMissionExists       = errors.New("mission already exists")
+	ErrRedirect            = errors.New("pending or stale native redirect")
 	ErrStaleRevision       = errors.New("stale revision")
 	ErrInvalidTransition   = errors.New("transition not allowed")
 	ErrReasonRequired      = errors.New("reason required")

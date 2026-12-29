@@ -20,7 +20,7 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
-const schemaVersion = 15
+const schemaVersion = 16
 
 // DB is an opened state database.
 type DB struct {
@@ -271,6 +271,15 @@ var migrations = []migration{
  INSERT INTO dispatch_events(session,sequence,state,updated)
  SELECT NEW.session,max(sequence)+1,NEW.state,NEW.updated FROM dispatch_events WHERE session=NEW.session;
  END`,
+	}},
+	{version: 16, stmts: []string{
+		`CREATE TABLE native_redirects(
+ id INTEGER PRIMARY KEY, mission_id TEXT NOT NULL, attempt INTEGER NOT NULL,
+ digest TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','admitted','withdrawn')),
+ created TEXT NOT NULL, resolved TEXT NOT NULL DEFAULT '', admitted_run TEXT NOT NULL DEFAULT '',
+ FOREIGN KEY(mission_id,attempt) REFERENCES native_turns(mission_id,attempt))`,
+		`CREATE UNIQUE INDEX one_pending_redirect ON native_redirects(mission_id) WHERE state='pending'`,
+		`CREATE INDEX redirect_history ON native_redirects(mission_id,id)`,
 	}},
 }
 

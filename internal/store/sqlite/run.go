@@ -209,6 +209,9 @@ func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int6
 			}
 		}
 		runID := fmt.Sprintf("%s-run-%d", missionID, next)
+		if err := checkRedirect(ctx, tx, missionID, next, runID, input.Native); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO attempts(mission_id, attempt, run_id, workspace, argv_json, host, started_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -246,6 +249,10 @@ func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int6
 				}
 				payload["exec_gate_pid"] = n.GatePID
 				payload["exec_gate_identity"] = n.GateIdentity
+			}
+			if n.RedirectID != 0 {
+				payload["redirect_id"] = n.RedirectID
+				payload["redirect_digest"] = n.PromptDigest
 			}
 			payload["native_operation"] = n.Operation
 			payload["generation"] = n.Generation
