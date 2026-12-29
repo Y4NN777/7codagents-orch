@@ -3,6 +3,7 @@
 package hosttest
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -252,7 +253,13 @@ func RunLiveSmoke(t *testing.T, cfg LiveConfig, h host.Host) {
 		reportedCost += first.costUSD
 	}
 
-	if os.Getenv("ORCH_LIVE_SMOKE_RESUME") == "1" {
+	if err := checkReply(first.events, first.sessionID, "ORCH_LIVE_SMOKE_OK"); err != nil {
+		t.Errorf("launch: %v", err)
+	}
+	if !t.Failed() && reportedCost >= cfg.BudgetUSD && os.Getenv("ORCH_LIVE_SMOKE_RESUME") == "1" {
+		t.Error("authorized budget exhausted before resume")
+	}
+	if !t.Failed() && os.Getenv("ORCH_LIVE_SMOKE_RESUME") == "1" {
 		if caps.Resume == host.Unsupported {
 			t.Fatalf("live smoke resume requested but probe reports resume unsupported")
 		}
@@ -273,6 +280,9 @@ func RunLiveSmoke(t *testing.T, cfg LiveConfig, h host.Host) {
 				Deadline:        time.Now().Add(cfg.Timeout),
 			})
 		})
+		if err := checkReply(second.events, sessionID, "ORCH_LIVE_SMOKE_RESUME_OK"); err != nil {
+			t.Errorf("resume: %v", err)
+		}
 		if second.handle.NativeSessionID != "" && second.handle.NativeSessionID != sessionID {
 			t.Errorf("live-smoke: resume handle native session id = %q, want %q", second.handle.NativeSessionID, sessionID)
 		}
@@ -464,4 +474,33 @@ func liveNumber(value any) (float64, bool) {
 		return n, err == nil
 	}
 	return 0, false
+}
+
+// A handle can echo the requested ID even when the provider never resumed.
+// Require independent session and assistant records without logging content.
+func checkReply(events []host.Event, id, reply string) error {
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(reply)))
+	sessions, replies := 0, 0
+	for _, ev := range events {
+		switch ev.Type {
+		case "session.started":
+			sessions++
+			if id == "" || ev.Payload["session_id"] != id {
+				return fmt.Errorf("unexpected native session")
+			}
+		case host.EventRunOutput:
+			if ev.Payload["stream"] == "assistant" {
+				replies++
+				if ev.Payload["text_sha256"] != digest {
+					return fmt.Errorf("unexpected assistant reply digest")
+				}
+			}
+		case "run.tool_use":
+			return fmt.Errorf("unexpected tool use")
+		}
+	}
+	if sessions != 1 || replies != 1 {
+		return fmt.Errorf("got %d session and %d assistant records, expected one each", sessions, replies)
+	}
+	return nil
 }
