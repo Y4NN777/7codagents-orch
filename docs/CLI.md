@@ -5,16 +5,9 @@ fixture processes, deterministic fake-host simulation and explicit opt-in
 paths. They do not prove a completed feature mission. `host probe --adapter
 claude` or `codex` runs the local CLI version check and a harmless isolation
 boundary probe; native hosts are wired into `mission run` only behind explicit
-`--native-opt-in` plus a verified isolation boundary, and no live native call
-has succeeded in verification. Authorized live smoke attempts in a disposable
-VM failed before a successful turn (expired Claude login; Codex usage limit
-and a read-only `CODEX_HOME` requirement); see
-[`verification/P0.4-vm-live-attempt.md`](verification/P0.4-vm-live-attempt.md).
-A follow-up adds a disposable writable per-run Codex home, a free live
-preflight (`scripts/live-smoke.sh --check`) and an opt-in reproducible
-isolation check (`scripts/verify-isolation.sh`), recorded in
-[`verification/P0.4-isolation-verification.md`](verification/P0.4-isolation-verification.md).
-No live provider call succeeded or was added to checks.
+`--native-opt-in` plus a verified isolation boundary. One [live Codex adapter smoke](verification/P0.4-codex-live.md)
+passed launch and resume. Claude remains unverified. Normal checks never
+invoke a provider.
 
 ## Build and inspect
 
@@ -58,12 +51,8 @@ bubblewrap-style boundary (bubblewrap from `PATH` by default, or an explicit
 `/proc`, `/dev` and `/tmp`, and bind-mounts the workspace writable; it does
 not unshare the network. The Codex adapter additionally requires a disposable
 per-run state directory, described below; it is bind-mounted writable next to
-the workspace. Real `bwrap` enforcement was validated only in a disposable VM
-(workspace writes allowed; `/etc`, host project writes and outside `/tmp`
-artifacts confined; root still readable; network namespace unchanged). On
-this host `bwrap` still fails (`bwrap: setting up uid map: Permission
-denied`), so host enforcement remains unvalidated and fails closed. See
-[`verification/P0.4-vm-live-attempt.md`](verification/P0.4-vm-live-attempt.md).
+the workspace. See the [local boundary and adapter record](verification/P0.4-codex-live.md)
+and [earlier VM limits](verification/P0.4-vm-live-attempt.md).
 
 Where the boundary works (such as that VM), `ORCH_VERIFY_ISOLATION=1
 ./scripts/verify-isolation.sh` reproducibly checks the local `--isolate` path:
@@ -75,7 +64,7 @@ argv with the resolved launcher and workspace bind, and absent escape
 artifacts. It is opt-in, never run by `scripts/check.sh` or CI, makes no
 provider call, and fails closed when the boundary is unavailable. Optional
 local `host probe` results for Claude and Codex are printed; `advisory`
-controls remain unverified live behavior.
+controls remain advisory after a smoke test.
 
 The Claude Code and Codex adapters are library boundaries exercised by
 deterministic stub tests against the shared conformance suite. `host list`
@@ -89,11 +78,7 @@ probe of the isolation boundary before any workspace or state is created.
 Without `--native-opt-in` the command is a usage error (exit 2); when the probe
 reports launch unsupported it exits 4 with the probe detail. This gated path
 has deterministic injected-host tests only: no live mission launch has
-succeeded. Authorized ad-hoc live smoke attempts failed on the account or
-adapter-state checks noted below. Resume remains a library API and is
-stub-tested (`advisory`), with no live verification of CLI flags, stream
-schema, authentication, permission mode behavior or cost; `mission run` does
-not resume. Claude needs a valid login or token. Codex requires a writable
+succeeded. Resume remains a library API. Claude needs a valid login or token. Codex requires a writable
 `CODEX_HOME`: each Codex launch or resume copies the configured state source
 (`ORCH_CODEX_HOME` for the CLI, otherwise an existing `~/.codex`; explicit
 missing paths fail configuration) into a fresh mode-0700 disposable directory
@@ -102,8 +87,11 @@ under `ORCH_CODEX_STATE_ROOT` or the temp directory, binds it writable as both
 is reaped (or after a failed start). Only regular files and directories are
 copied; symlinks and special files are skipped, individual files above 1 MiB
 and content beyond 8 MiB total are skipped, and the source tree is never
-modified. State is not retained between runs, so native resume that depends
-on local Codex rollout state is unverified and not guaranteed. The disposable
+modified. By default no writable state is retained. The opt-in live
+resume test sets SingleResume on a short-lived adapter. It holds one matching
+rollout file of at most 1 MiB in memory for the same mission, assignment,
+workspace and session. It consumes that file once in a new disposable home.
+Treat the rollout as confidential. The disposable
 path is validated through resolved symlinks and rejected if it would overlap
 the workspace or resolve to the filesystem root. Payloads are bounded by the
 host policy: by default native content

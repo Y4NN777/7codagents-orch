@@ -30,11 +30,8 @@ isolation (local fixture execution remains file coordination, and the
 bubblewrap-style boundary confines filesystem writes and process namespaces in
 a disposable VM but leaves the host root readable, does not isolate the
 network, and remains fail-closed on the host where `bwrap` cannot map uids);
-host enforcement; successful live-host behavior, compatibility, cost or
-resume verification (authorized live smoke attempts failed on an expired
-Claude login, Codex read-only `CODEX_HOME` and Codex account usage limit; no
-live turn succeeded, and free `--check` preflight was observed without any
-provider call); Codex state persistence or resume with disposable state;
+authenticated Claude behavior, USD cost, general provider compatibility,
+persistent Codex state or cross-process resume;
 default/automatic wiring of Claude Code or Codex
 into `mission run`; native host output verification; dependency-aware task
 dispatch, approval policy, independent verifier receipts, ontology,
@@ -111,7 +108,7 @@ improvement over direct agent execution.
 P0.4 integration hardening is implemented and deterministically tested:
 payload/delivery limits, schema v4 observation persistence, fake-host mission
 wiring, fail-closed isolation/deadline/stdin handling, resume conformance,
-Claude Code and Codex adapters (stub-tested only), isolation diagnostics,
+Claude Code and Codex adapters with stub conformance, isolation diagnostics,
 opt-in local `--isolate` wrapping and explicit non-default gated native
 mission wiring. Real `bwrap` filesystem-write confinement was validated in a
 disposable VM, and owner-authorized live smoke attempts were executed there
@@ -122,13 +119,10 @@ runs), free live preflight with proxy allowlist enforcement, and an opt-in
 reproducible isolation verification script. A Docker dev container
 (`.devcontainer/`) now provides Go, Git and `bubblewrap` with the required
 capability/profile tradeoff; `check.sh`, `verify-isolation.sh` and free
-`--check` preflight passed there without any provider call or credential. On
-this host `bwrap` still fails closed. The next gated step is supplying valid
-Claude/Codex authentication to the dev container without committing secrets,
-obtaining fresh owner authorization for paid calls and running a live smoke
-with resume, then recording environment, cost and observed behavior in a new
-verification record; only evidence from that record could justify upgrading
-native capability claims or promoting the explicit opt-in native path to
-default/automatic wiring. P0.5 enforces policy and independent verification;
+`--check` preflight passed there without any provider call or credential. A later
+[Codex live verification](verification/P0.4-codex-live.md) on another host
+passed one launch and one resume with a bounded opt-in in-memory rollout.
+Claude still requires a signed-in live check. Keep native execution opt-in.
+P0.5 enforces policy and independent verification;
 P0.6 exercises the first mixed-mode mission. Retain the full capability vision
 and claim only observed guarantees.

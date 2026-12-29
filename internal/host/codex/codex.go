@@ -3,8 +3,8 @@
 // events, preserves unknown records opaquely and supervises the child process
 // group. Native launches and resumes require a non-zero future deadline and a
 // verified bubblewrap-style isolation boundary; failures are fail-closed with
-// host.ErrIsolationUnavailable. The adapter is verified against a deterministic
-// stub only; real Codex compatibility and resume behavior remain unverified.
+// host.ErrIsolationUnavailable. See docs/verification/P0.4-codex-live.md
+// for the scope and limits of the opt-in two-turn smoke.
 package codex
 
 import (
@@ -68,7 +68,7 @@ type Options struct {
 	// StateRoot is the parent directory for disposable per-run state
 	// directories. Empty uses os.TempDir(). Every launch or resume receives
 	// a new mode-0700 directory, bind-mounted writable under the boundary as
-	// HOME and CODEX_HOME, and removed after the run is reaped. State is not
+	// HOME and CODEX_HOME, and removed after the run is reaped. By default state is not
 	// retained between runs, so Codex native session resume cannot rely on
 	// local state kept here.
 	StateRoot string
@@ -598,7 +598,7 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 // Resume continues a recorded Codex session in a new supervised run. The
 // native session ID is required and passed to `codex exec resume`; missing or
 // malformed specs are refused with ErrInvalidSpec rather than starting fresh.
-// Real CLI resume behavior remains unverified until an opt-in live smoke.
+// SingleResume requires a matching local rollout from the preceding launch.
 func (h *Host) Resume(spec host.ResumeSpec) (host.RunHandle, <-chan host.Event, error) {
 	if h.configErr != nil {
 		return host.RunHandle{}, nil, h.configErr
