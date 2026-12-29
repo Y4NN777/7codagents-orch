@@ -4,6 +4,7 @@ package host
 
 import (
 	"errors"
+	"regexp"
 	"time"
 )
 
@@ -78,6 +79,10 @@ type Capabilities struct {
 // vector and is never interpolated into a shell string. Native agent hosts use
 // Prompt instead of Argv; a spec carrying both is invalid.
 type LaunchSpec struct {
+	// Model requests an explicit native model. MaxCostNUSD is an optional
+	// provider-side ceiling. Unsupported native adapters must reject it.
+	Model        string
+	MaxCostNUSD  int64
 	AssignmentID string
 	MissionID    string
 	Workspace    string
@@ -98,6 +103,10 @@ type LaunchSpec struct {
 // sessions fail. RunID and Attempt are controller-assigned durable identity,
 // as in LaunchSpec.
 type ResumeSpec struct {
+	// Model requests an explicit native model. MaxCostNUSD is an optional
+	// provider-side ceiling. Unsupported native adapters must reject it.
+	Model           string
+	MaxCostNUSD     int64
 	RunID           string
 	Attempt         int
 	MissionID       string
@@ -147,3 +156,7 @@ type Host interface {
 	Resume(spec ResumeSpec) (RunHandle, <-chan Event, error)
 	Stop(handle RunHandle) error
 }
+
+var modelName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,127}$`)
+
+func ValidModel(s string) bool { return modelName.MatchString(s) }

@@ -72,6 +72,10 @@ func runStub() int {
 	}
 	wantArgs := []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "default"}
 	resumeArgs := []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "default", "--resume", "sess-stub-1"}
+	if os.Getenv("TEST_MANAGED_ARGS") == "1" {
+		wantArgs = append(wantArgs, "--model", "fixture-model", "--max-budget-usd", "0.125000001")
+		resumeArgs = append(resumeArgs, "--model", "fixture-model", "--max-budget-usd", "0.125000001")
+	}
 	if !reflect.DeepEqual(args, wantArgs) && !(os.Getenv("ORCH_CLAUDE_STUB_ALLOW_RESUME") == "1" && reflect.DeepEqual(args, resumeArgs)) {
 		fmt.Fprintf(os.Stderr, "stub: unexpected argv %q\n", args)
 		return 2
@@ -1399,4 +1403,36 @@ func processAliveOrZombie(pid int) bool {
 	}
 	state := text[idx+2]
 	return state != 'Z' && state != 'X'
+}
+
+func TestManagedArgs(t *testing.T) {
+	h := stubHost(t, "success", "TEST_MANAGED_ARGS=1")
+	spec := stubSpec(t)
+	spec.Model = "fixture-model"
+	spec.MaxCostNUSD = 125000001
+	_, stream, err := h.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := hosttest.Collect(t, stream)
+	if last := events[len(events)-1]; last.Payload["result"] != "success" {
+		t.Fatal(last)
+	}
+	resume := stubResumeSpec(t)
+	resume.RunID = "M-001-run-2"
+	resume.Attempt = 2
+	resume.Model = spec.Model
+	resume.MaxCostNUSD = 125000001
+	_, stream, err = h.Resume(resume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events = hosttest.Collect(t, stream)
+	if last := events[len(events)-1]; last.Payload["result"] != "success" {
+		t.Fatal(last)
+	}
+	spec.Model = "--other"
+	if _, _, err = h.Start(spec); err == nil {
+		t.Fatal("invalid model")
+	}
 }

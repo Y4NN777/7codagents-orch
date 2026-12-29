@@ -286,6 +286,10 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 		return host.RunHandle{}, nil, err
 	}
 	argv := []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", h.mode}
+	argv, err = managedArgs(argv, spec.Model, spec.MaxCostNUSD)
+	if err != nil {
+		return host.RunHandle{}, nil, err
+	}
 	return h.startRun(runRequest{
 		missionID:    spec.MissionID,
 		assignmentID: spec.AssignmentID,
@@ -330,6 +334,10 @@ func (h *Host) Resume(spec host.ResumeSpec) (host.RunHandle, <-chan host.Event, 
 	}
 	argv := []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", h.mode,
 		"--resume", spec.NativeSessionID}
+	argv, err = managedArgs(argv, spec.Model, spec.MaxCostNUSD)
+	if err != nil {
+		return host.RunHandle{}, nil, err
+	}
 	return h.startRun(runRequest{
 		missionID:        spec.MissionID,
 		assignmentID:     spec.AssignmentID,
@@ -1296,4 +1304,20 @@ func exitStatus(waitErr error) (code, signal int) {
 		return exitErr.ExitCode(), 0
 	}
 	return -1, 0
+}
+
+func managedArgs(argv []string, model string, ceiling int64) ([]string, error) {
+	if model != "" {
+		if !host.ValidModel(model) {
+			return nil, host.ErrInvalidSpec
+		}
+		argv = append(argv, "--model", model)
+	}
+	if ceiling < 0 {
+		return nil, host.ErrInvalidSpec
+	}
+	if n := ceiling; n > 0 {
+		argv = append(argv, "--max-budget-usd", fmt.Sprintf("%d.%09d", n/1_000_000_000, n%1_000_000_000))
+	}
+	return argv, nil
 }

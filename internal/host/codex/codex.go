@@ -587,7 +587,12 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 	if err != nil {
 		return host.RunHandle{}, nil, err
 	}
-	argv := []string{"exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check", "-"}
+	argv := []string{"exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check"}
+	argv, err = managedArgs(argv, spec.Model, spec.MaxCostNUSD)
+	if err != nil {
+		return host.RunHandle{}, nil, err
+	}
+	argv = append(argv, "-")
 	return h.startRun(runRequest{
 		missionID:    spec.MissionID,
 		assignmentID: spec.AssignmentID,
@@ -630,7 +635,12 @@ func (h *Host) Resume(spec host.ResumeSpec) (host.RunHandle, <-chan host.Event, 
 	if err != nil {
 		return host.RunHandle{}, nil, err
 	}
-	argv := []string{"exec", "resume", "--json", "--skip-git-repo-check", spec.NativeSessionID, "-"}
+	argv := []string{"exec", "resume", "--json", "--skip-git-repo-check"}
+	argv, err = managedArgs(argv, spec.Model, spec.MaxCostNUSD)
+	if err != nil {
+		return host.RunHandle{}, nil, err
+	}
+	argv = append(argv, spec.NativeSessionID, "-")
 	if h.rollingResume {
 		argv = append([]string{"exec", "--sandbox", "workspace-write"}, argv[1:]...)
 	}
@@ -1682,4 +1692,14 @@ func exitStatus(waitErr error) (code, signal int) {
 		return exitErr.ExitCode(), 0
 	}
 	return -1, 0
+}
+
+func managedArgs(argv []string, model string, ceiling int64) ([]string, error) {
+	if ceiling != 0 || model != "" && !host.ValidModel(model) {
+		return nil, host.ErrInvalidSpec
+	}
+	if model != "" {
+		argv = append(argv, "--model", model)
+	}
+	return argv, nil
 }

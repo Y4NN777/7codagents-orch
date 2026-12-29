@@ -51,6 +51,10 @@ func runStub() int {
 	}
 	launchArgs := []string{"exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check", "-"}
 	resumeArgs := []string{"exec", "resume", "--json", "--skip-git-repo-check", "thread-stub-1", "-"}
+	if os.Getenv("TEST_MANAGED_ARGS") == "1" {
+		launchArgs = []string{"exec", "--json", "--sandbox", "workspace-write", "--skip-git-repo-check", "--model", "fixture-model", "-"}
+		resumeArgs = []string{"exec", "resume", "--json", "--skip-git-repo-check", "--model", "fixture-model", "thread-stub-1", "-"}
+	}
 	if os.Getenv("TEST_ROLLING") == "1" {
 		resumeArgs = append([]string{"exec", "--sandbox", "workspace-write"}, resumeArgs[1:]...)
 	}
@@ -1276,5 +1280,42 @@ func TestRollingResume(t *testing.T) {
 	resume.RunID = "fourth"
 	if _, _, err := h.Resume(resume); err == nil {
 		t.Fatal("forgotten session")
+	}
+}
+
+func TestManagedArgs(t *testing.T) {
+	h := stubHost(t, "success", "TEST_MANAGED_ARGS=1")
+	spec := stubSpec(t)
+	spec.Model = "fixture-model"
+
+	_, stream, err := h.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := hosttest.Collect(t, stream)
+	if last := events[len(events)-1]; last.Payload["result"] != "success" {
+		t.Fatal(last)
+	}
+	resume := stubResumeSpec(t)
+	resume.RunID = "M-001-run-2"
+	resume.Attempt = 2
+	resume.Model = spec.Model
+
+	_, stream, err = h.Resume(resume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events = hosttest.Collect(t, stream)
+	if last := events[len(events)-1]; last.Payload["result"] != "success" {
+		t.Fatal(last)
+	}
+	spec.MaxCostNUSD = 1
+	if _, _, err = h.Start(spec); err == nil {
+		t.Fatal("unsupported ceiling")
+	}
+	spec.MaxCostNUSD = 0
+	spec.Model = "--other"
+	if _, _, err = h.Start(spec); err == nil {
+		t.Fatal("invalid model")
 	}
 }
