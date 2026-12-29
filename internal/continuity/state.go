@@ -4,11 +4,11 @@
 package continuity
 
 import (
-	"bytes"
-	"crypto/sha256"
+	"crypto/cipher"
+
 	"encoding/json"
 	"errors"
-	"fmt"
+
 	"golang.org/x/sys/unix"
 	"io"
 	"os"
@@ -34,6 +34,7 @@ type Lease struct {
 	Previous Snapshot
 	file     *os.File
 	state    record
+	box      cipher.AEAD
 }
 
 func (l *Lease) Close() {
@@ -83,7 +84,11 @@ func Begin(dir string, k Key, generation int, artifact string) (*Lease, error) {
 	if !private(d, true) || unix.Flock(int(d.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
 		return nil, ErrState
 	}
-	state := record{Version: 1, Owner: os.Getuid(), Key: k}
+	box, e := envelope(real, workspace)
+	if e != nil {
+		return nil, ErrState
+	}
+	state := record{Version: 2, Owner: os.Getuid(), Key: k}
 	f, e := os.OpenFile(filepath.Join(dir, "state"), os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if e == nil {
 		defer f.Close()
@@ -91,9 +96,13 @@ func Begin(dir string, k Key, generation int, artifact string) (*Lease, error) {
 			return nil, ErrState
 		}
 		data, e := io.ReadAll(io.LimitReader(f, limit+1))
-		check, b, found := bytes.Cut(data, []byte("\n"))
+		if e != nil || len(data) > limit || len(data) < box.NonceSize() {
+			return nil, ErrState
+		}
+		b, e := box.Open(nil, data[:box.NonceSize()], data[box.NonceSize():], []byte(real))
+		defer clear(b)
 		var saved record
-		if e != nil || len(data) > limit || !found || string(check) != fmt.Sprintf("%x", sha256.Sum256(b)) || json.Unmarshal(b, &saved) != nil || saved.Version != 1 || saved.Owner != state.Owner || saved.Key != k || saved.Pending || saved.Previous.Artifact != artifact || !valid(k, saved.Previous) {
+		if e != nil || json.Unmarshal(b, &saved) != nil || saved.Version != 2 || saved.Owner != state.Owner || saved.Key != k || saved.Pending || saved.Previous.Artifact != artifact || !valid(k, saved.Previous) {
 			return nil, ErrState
 		}
 		state = saved
@@ -104,7 +113,7 @@ func Begin(dir string, k Key, generation int, artifact string) (*Lease, error) {
 		return nil, ErrState
 	}
 	state.Pending = true
-	l := &Lease{state: state, file: d, Previous: state.Previous}
+	l := &Lease{box: box, state: state, file: d, Previous: state.Previous}
 	if e = l.save(state); e != nil {
 		return nil, e
 	}
@@ -136,16 +145,18 @@ func (l *Lease) save(r record) error {
 	if e != nil || len(b)+65 > limit {
 		return ErrState
 	}
+	defer clear(b)
 	dir := l.file.Name()
+	ciphertext, e := seal(l.box, dir, b)
+	if e != nil {
+		return e
+	}
 	f, e := os.CreateTemp(dir, ".pending-")
 	if e != nil {
 		return e
 	}
 	defer os.Remove(f.Name())
-	_, e = fmt.Fprintf(f, "%x\n", sha256.Sum256(b))
-	if e == nil {
-		_, e = f.Write(b)
-	}
+	_, e = f.Write(ciphertext)
 	if e == nil {
 		e = f.Sync()
 	}
