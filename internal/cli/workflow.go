@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Y4NN777/7codagents-orch/internal/delivery"
+	"github.com/Y4NN777/7codagents-orch/internal/execution"
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
 	"github.com/Y4NN777/7codagents-orch/internal/policy"
 	"github.com/Y4NN777/7codagents-orch/internal/provider"
@@ -35,6 +36,23 @@ func contractFile(path string, max int64) ([]byte, error) {
 	return data, nil
 }
 func (a *App) workflowCommand(args []string) (any, error) {
+	if len(args) > 0 && args[0] == "docker-cleanup" {
+		fs := newFlagSet("workflow docker-cleanup")
+		id := fs.String("container", "", "full Docker container ID")
+		op := fs.String("operation", "", "reviewed provider operation ID")
+		if err := parseFlags(fs, args[1:]); err != nil {
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := execution.RemoveStopped(ctx, *id, *op); err != nil {
+			if errors.Is(err, execution.ErrInvalidSpec) {
+				return nil, usagef("provide a full --container ID and --operation")
+			}
+			return nil, &codedError{code: ExitBlocked, kind: "container_unconfirmed", err: err}
+		}
+		return map[string]any{"container": *id, "operation": *op, "removed": true}, nil
+	}
 	if len(args) > 0 && args[0] == "events" {
 		return a.workflowEvents(args[1:])
 	}
@@ -149,6 +167,7 @@ func (a *App) workflowCommand(args []string) (any, error) {
 		fs.StringVar(&at, "at", "", "RFC3339 due time")
 	}
 	session := fs.String("session", "", "single-use dispatch identifier")
+	backend := fs.String("provider-backend", "local", "local or docker for v1 provider tools")
 	script := fs.String("provider", "", "trusted v1 provider file")
 	profile := fs.String("profile", "", "controller policy")
 	spec := fs.String("spec", "", "workflow JSON")
@@ -160,6 +179,9 @@ func (a *App) workflowCommand(args []string) (any, error) {
 			budgeted = true
 		}
 	})
+	if *backend != "local" && (*backend != "docker" || *script == "") {
+		return nil, usagef("select local or docker with --provider")
+	}
 	if op == "work" && channel == "" {
 		return nil, usagef("work requires --channel")
 	}
@@ -188,7 +210,11 @@ func (a *App) workflowCommand(args []string) (any, error) {
 	var adapter *provider.Adapter
 	if *script != "" {
 		data, readErr := contractFile(*script, 65536)
-		a, err := provider.New(data)
+		build := provider.New
+		if *backend == "docker" {
+			build = provider.NewDocker
+		}
+		a, err := build(data)
 		if readErr != nil || err != nil {
 			return nil, &codedError{code: ExitUnsupported, kind: "provider", err: provider.ErrUnavailable}
 		}
@@ -390,6 +416,9 @@ func capabilities(p policy.Profile, adapter *provider.Adapter) map[string]any {
 		case tool == "browser-dom" || tool == provider.Upper || tool == provider.Digest:
 			tools[tool] = "allowed_unverified"
 			paths := []string{"/usr/bin/bwrap"}
+			if tool != "browser-dom" && adapter != nil && adapter.Docker() {
+				paths = []string{"/usr/bin/docker"}
+			}
 			if tool == "browser-dom" {
 				paths = append(paths, "/opt/google/chrome/chrome")
 			}
@@ -403,7 +432,16 @@ func capabilities(p policy.Profile, adapter *provider.Adapter) map[string]any {
 			tools[tool] = "allowed"
 		}
 	}
-	return map[string]any{"backend": "local", "timeout_seconds": p.TimeoutSeconds, "tools": tools, "executed": false}
+	result := map[string]any{"backend": "local", "timeout_seconds": p.TimeoutSeconds, "tools": tools, "executed": false}
+	if adapter != nil {
+		result["provider_digest"] = adapter.Fingerprint()
+		result["provider_backend"] = "local"
+		if adapter.Docker() {
+			result["provider_backend"] = "docker"
+			result["provider_image"] = execution.DockerImage
+		}
+	}
+	return result
 }
 
 func executeClaim(ctx context.Context, st store.Store, id, contract string, p policy.Profile, w workflow.Spec, adapter *provider.Adapter, authorized func() bool) (any, error) {
@@ -428,6 +466,9 @@ func executeClaim(ctx context.Context, st store.Store, id, contract string, p po
 	if reserved {
 		stop()
 		<-joined
+		if errors.Is(err, execution.ErrContainerUnknown) {
+			return report, &codedError{code: ExitBlocked, kind: "container_unconfirmed", err: err}
+		}
 		if !authorized() {
 			_ = st.CancelDispatch(ctx, id)
 			report.Passed = false

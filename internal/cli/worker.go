@@ -5,9 +5,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/Y4NN777/7codagents-orch/internal/delivery"
+	"github.com/Y4NN777/7codagents-orch/internal/execution"
 	"github.com/Y4NN777/7codagents-orch/internal/policy"
 	"github.com/Y4NN777/7codagents-orch/internal/provider"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
@@ -120,6 +122,9 @@ func runLeased(ctx context.Context, c delivery.Config, path string, st store.Sto
 	stop()
 	<-joined
 	<-done
+	if errors.Is(e, execution.ErrContainerUnknown) {
+		return deliveryError(delivery.ErrUnknown)
+	}
 	if interrupted || !valid() {
 		_ = st.CancelDispatch(ctx, attempt)
 		return deliveryError(delivery.ErrUnknown)
