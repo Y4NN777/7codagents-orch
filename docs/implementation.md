@@ -26,7 +26,13 @@ the observed tip each time. A [publication race](../internal/integration/git_tes
 holds two commands at the final evidence check and verifies exactly
 one reference update succeeds. Machine crashes and filesystem loss
 remain untested. Native CLI coverage here is
-injected-host coverage. Recheck live provider behavior independently.
+injected-host coverage. The [controller crash test](../internal/cli/recovery_process_test.go)
+uses separate real Linux processes for controller and worker and simulated
+Claude Code and Codex adapters. It terminates the controller at its first
+stream read. Reconciliation refuses the live worker, records loss after
+confirmed exit and retains the unpriced reservation. Crashes before the
+handle is recorded remain unresolved. Recheck live provider behavior
+independently.
 
 [Result delivery](CLI.md#result-delivery) now transfers terminal workflow
 summaries over mutual TLS to a SQLite inbox. The [loopback check](../tests/delivery-smoke.sh)
