@@ -343,3 +343,23 @@ func TestRunOnStartErrorTerminates(t *testing.T) {
 	}
 	waitGone(t, startedPID, 2*time.Second)
 }
+
+func TestRunBoundsHookAfterChildExit(t *testing.T) {
+	spec := shSpec(t, "exit 0")
+	spec.Timeout = 150 * time.Millisecond
+	release := make(chan struct{})
+	defer close(release)
+	spec.OnStart = func(context.Context, int, string) error { <-release; return nil }
+	done := make(chan struct{})
+	var r Result
+	var e error
+	go func() { defer close(done); r, e = Run(context.Background(), spec) }()
+	select {
+	case <-done:
+		if e != nil || r.Outcome != Exited {
+			t.Fatal(r.Outcome, e)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("exited child left supervisor waiting for OnStart")
+	}
+}
