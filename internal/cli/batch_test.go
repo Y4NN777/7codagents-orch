@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
 func TestBatchMission(t *testing.T)       { checkBatchMission(t, "raw") }
@@ -195,6 +197,31 @@ func batchIntegration(t *testing.T, db, receipt, digest string, format string) f
 	left["Task"], right["Task"] = "B", "A"
 	run(ExitBlocked, "preview")
 	left["Task"], right["Task"] = "A", "B"
+	if format == "raw" {
+		t.Run("rollback during evidence refresh", func(t *testing.T) {
+			plan["ID"] = "verification-race"
+			defer func() { plan["ID"] = "batch" }()
+			approval := run(0, "preview")["Token"].(string)
+			tip := run(0, "apply", "--approve", approval)["Commit"].(string)
+			opens := 0
+			open := func() (store.Store, error) {
+				opens++
+				if opens == 2 {
+					// The isolated check passed. Roll back before the final
+					// batch evidence read completes, without changing SQLite.
+					run(0, "rollback", "--expect", tip)
+				}
+				return (&App{DBPath: db}).openStore()
+			}
+			out, err := integrationCommand(open, []string{"verify", "--plan", filepath.Join(repo, "plan"), "--expect", tip})
+			if opens != 2 || run(0, "status")["state"] != "rolled_back" {
+				t.Fatal("rollback was not exercised")
+			}
+			if blocked, ok := err.(*codedError); !ok || blocked.code != ExitBlocked || out != nil {
+				t.Fatalf("verification returned a stale receipt: %v, %v", out, err)
+			}
+		})
+	}
 	merged := run(0, "apply", "--approve", token)["Commit"].(string)
 	run(0, "verify", "--expect", merged)
 	if format == "bundle" && git("show", merged+":lib/extra") != "BA" {

@@ -561,3 +561,16 @@ exit code 0 and one host call after only a dependency directive changed.
 The same launch now returns blocked with zero calls. A new preview has a
 different digest without the dependency text. Restoring the original
 manifest permits the original reviewed launch.
+
+## Rollback during batch verification
+
+The regression in `TestBatchMission/rollback_during_evidence_refresh`
+rolls back the applied integration at the second SQLite open, after
+isolated acceptance. Initially the command returned a receipt while
+status already reported rolled_back. Verification now samples the Git tip
+after refreshing batch evidence and returns blocked with no receipt.
+The receipt remains a point-in-time observation. Recheck at consumption.
+
+```bash
+ORCH_VERIFY_ISOLATION=1 go test -race -count=1 ./internal/integration ./internal/cli -run '^Test(Integrate|BatchMission.*|Integration.*)$'
+```

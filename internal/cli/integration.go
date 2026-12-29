@@ -82,9 +82,10 @@ func integrationCommand(open storeOpener, args []string) (any, error) {
 			out, e = integration.Apply(ctx, p.Plan, token)
 		}
 	case "verify":
-		out, e = integration.Verify(ctx, p.Plan, current)
-		if e == nil && p.Batch != nil {
-			e = check()
+		if p.Batch != nil {
+			out, e = integration.VerifyBatch(ctx, p.Plan, current, check)
+		} else {
+			out, e = integration.Verify(ctx, p.Plan, current)
 		}
 	case "rollback":
 		var id string

@@ -389,6 +389,23 @@ type Receipt struct {
 }
 
 func Verify(ctx context.Context, p Plan, expected string) (Receipt, error) {
+	if p.Batch != nil {
+		return Receipt{}, ErrConflict
+	}
+	return verify(ctx, p, expected, nil)
+}
+
+// VerifyBatch refreshes evidence after isolated acceptance and before
+// observing the final Git tip. A rollback during either step invalidates
+// the receipt even if the approved batch workspace is unchanged.
+func VerifyBatch(ctx context.Context, p Plan, expected string, check func() error) (Receipt, error) {
+	if p.Batch == nil || check == nil {
+		return Receipt{}, ErrConflict
+	}
+	return verify(ctx, p, expected, check)
+}
+
+func verify(ctx context.Context, p Plan, expected string, check func() error) (Receipt, error) {
 	if _, ok := ctx.Deadline(); !ok || !oid.MatchString(expected) {
 		return Receipt{}, ErrConflict
 	}
@@ -410,6 +427,11 @@ func Verify(ctx context.Context, p Plan, expected string) (Receipt, error) {
 	}
 	if e = r.verify(v.Tree, p.Check); e != nil {
 		return Receipt{}, e
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return Receipt{}, err
+		}
 	}
 	if !current() {
 		return Receipt{}, ErrConflict

@@ -312,4 +312,17 @@ func checkContendedPublication(t *testing.T, ctx context.Context, p Plan) {
 	if err != nil || observed.State != "applied" || observed.Tip != a.result.Commit {
 		t.Fatal(observed, err)
 	}
+	if _, err := Verify(ctx, p, observed.Tip); err != ErrConflict {
+		t.Fatal("batch verification needs evidence", err)
+	}
+	if _, err := VerifyBatch(ctx, p, observed.Tip, nil); err != ErrConflict {
+		t.Fatal("missing batch evidence callback", err)
+	}
+	checked := false
+	if _, err := VerifyBatch(ctx, p, observed.Tip, func() error {
+		checked = true
+		return ErrConflict
+	}); !checked || err != ErrConflict {
+		t.Fatal("withdrawn batch evidence accepted", err)
+	}
 }

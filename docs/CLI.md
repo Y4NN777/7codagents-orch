@@ -1991,6 +1991,8 @@ Inspect the prepared commits and the preview token. Use the same apply,
 status, verify and rollback commands as above with `prepared.json`.
 Preview, apply and verify require a matching approved workspace. Apply
 rechecks evidence after isolated acceptance before updating the Git ref.
+Verify refreshes the same evidence before its final Git tip check. A rollback
+during that refresh blocks the receipt even if the workspace still matches.
 Keep the database and workspace stable because the filesystem and Git
 reference do not share a transaction. Status and rollback still work
 from the original plan and Git objects when the workspace is unavailable.
