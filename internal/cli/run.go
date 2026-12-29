@@ -35,6 +35,7 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 	prompt := fs.String("prompt", "", "prompt text for native hosts (visible in process list; prefer --prompt-file)")
 	promptFile := fs.String("prompt-file", "", "file containing the prompt for native hosts")
 	nativeOptIn := fs.Bool("native-opt-in", false, "explicitly authorize a real native host launch that may contact a provider and incur cost")
+	authorization := fs.String("authorize", "", "approval digest for this launch")
 	isolate := fs.Bool("isolate", false, "run a local worker inside a verified isolation boundary (ORCH_ISOLATION or bwrap)")
 	if err := fs.Parse(args); err != nil {
 		return nil, usagef("mission run: %v", err)
@@ -147,7 +148,7 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 		return nil, usagef("mission run: unknown host %q (want local, fake, claude-code or codex)", *hostName)
 	}
 	if *hostName == "fake" || native {
-		return a.missionRunHost(open, adapter, canonical, *id, *source, *dest, *scenario, *assignment, nativeText, argv, *timeout)
+		return a.missionRunHost(open, adapter, canonical, *id, *source, *dest, *scenario, *assignment, nativeText, argv, *timeout, *authorization)
 	}
 	return withStore(open, func(st store.Store) (any, error) {
 		ctx := context.Background()
@@ -164,9 +165,9 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 			}
 		}
 
-		ws, err := workspace.Materialize(*source, *dest)
+		ws, input, err := prepareWorkspace(st, current, *source, *dest, "local", *authorization, *timeout, localBoundary == "/usr/bin/bwrap", append([]string{localBoundary}, argv...)...)
 		if err != nil {
-			return nil, workspaceError(err)
+			return nil, err
 		}
 		discardWorkspace := func() { _ = ws.Remove() }
 
@@ -195,7 +196,7 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 			return nil, &codedError{code: ExitBlocked, kind: "worker_cancelled", err: errors.New("run cancelled before start")}
 		}
 
-		m, attempt, _, err := st.BeginRun(ctx, *id, current.Revision, ws.Root, runArgv, time.Now())
+		m, attempt, _, err := st.BeginLocalRun(ctx, *id, current.Revision, input, runArgv, time.Now())
 		if err != nil {
 			// The attempt was never opened; do not leave a fresh workspace
 			// behind for a run that does not exist in the journal.

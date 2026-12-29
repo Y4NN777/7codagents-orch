@@ -415,3 +415,11 @@ ORCH_VERIFY_ISOLATION=1 go test -race -count=1 ./internal/verification ./interna
 ```
 
 See [P0.5 native evidence and limits](verification/P0.5-native.md).
+
+### Mission policy
+
+Use [a versioned JSON policy](../policies/README.md) with `mission create
+--policy FILE`. Governed launches require a positive `--timeout`. A blocked
+`approval_required` response identifies the exact launch to review and repeat
+with `mission run ... --authorize DIGEST`. A `policy_denied` response cannot
+be overridden with a digest. Both return the blocked exit code.
