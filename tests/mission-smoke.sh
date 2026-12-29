@@ -76,4 +76,30 @@ has "$OUT" '"valid": true' "$(printf '"order": [\n      "T-0",\n      "T-1"\n   
 expect 1 mission task add --id M-DAG --task T-2 --needs T-404
 has "$OUT" '"kind": "invalid_dag"'
 
+# P0.5. Exercise the two prewritten checks in separate snapshots.
+fixture=$root/tests/fixtures/feature-repo
+pins=()
+for name in acceptance regression; do
+  digest=$(sha256sum "$fixture/tests/$name.sh")
+  pins+=(--criterion "$name:$name passes" --constraint "check:$name:${digest%% *}:tests/$name.sh")
+done
+expect 0 mission create --id M-VERIFY --goal "verify greeting" "${pins[@]}"
+expect 0 mission transition --id M-VERIFY --to Ready --expect 1
+expect 0 mission run --id M-VERIFY --host fake --source "$fixture" --workspace "$work/fixture"
+expect 3 mission transition --id M-VERIFY --to Succeeded --expect 4
+expect 0 mission verify --id M-VERIFY --expect 4
+has "$OUT" '"decision": "READY"' '"criterion_id": "acceptance"' '"criterion_id": "regression"'
+receipt=$(sed -n 's/.*"receipt_id": "\([^"]*\)".*/\1/p' <<<"$OUT")
+[[ -n $receipt ]] || fail "missing receipt"
+printf 'exit 1\n' >"$work/fixture/greet.sh"
+expect 3 mission approve --id M-VERIFY --expect 4 --receipt "$receipt"
+expect 3 mission verify --id M-VERIFY --expect 4
+has "$OUT" '"decision": "FAILED"'
+cp "$fixture/greet.sh" "$work/fixture/greet.sh"
+expect 3 mission approve --id M-VERIFY --expect 4 --receipt "$receipt"
+expect 0 mission verify --id M-VERIFY --expect 4
+receipt=$(sed -n 's/.*"receipt_id": "\([^"]*\)".*/\1/p' <<<"$OUT")
+expect 0 mission approve --id M-VERIFY --expect 4 --receipt "$receipt"
+has "$OUT" '"state": "Succeeded"' '"revision": 5'
+
 printf 'mission smoke: PASSED\n'
