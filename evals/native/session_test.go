@@ -84,3 +84,32 @@ func TestRankedDelta(t *testing.T) {
 		t.Fatal(e, next.Reused)
 	}
 }
+
+func TestArchivedGraphScope(t *testing.T) {
+	f, err := newArchivedRelease(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	compile := func(f release) (contextpack.Turn, error) {
+		turn, _, _, err := f.compile(0, "gpt-5.6-luna", nil, "", 0, "full")
+		return turn, err
+	}
+	old, err := compile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := newRelease(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := compile(live)
+	if err != nil || old.Digest == current.Digest {
+		t.Fatal("live graph lost its manifest", err)
+	}
+	if err := os.WriteFile(filepath.Join(f.work, "go.mod"), []byte("module dispatch\ngo 1.22\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := compile(f); err == nil {
+		t.Fatal("changed archive fixture accepted")
+	}
+}

@@ -4,6 +4,7 @@
 package continuity
 
 import (
+	"bytes"
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/hex"
@@ -36,6 +37,7 @@ type record struct {
 	Previous                   Snapshot
 }
 type Lease struct {
+	prepared  bool
 	Recovered bool
 	Previous  Snapshot
 	file      *os.File
@@ -44,6 +46,10 @@ type Lease struct {
 }
 
 func (l *Lease) Close() {
+	clear(l.Previous.Rollout)
+	clear(l.Previous.Context)
+	clear(l.state.Previous.Rollout)
+	clear(l.state.Previous.Context)
 	if l.file != nil {
 		l.file.Close()
 		l.file = nil
@@ -58,7 +64,36 @@ func private(f *os.File, dir bool) bool {
 	return ok && int(st.Uid) == os.Getuid() && info.Mode().Perm()&0077 == 0 && ((dir && info.IsDir()) || (!dir && info.Mode().IsRegular() && st.Nlink == 1))
 }
 func Begin(dir string, k Key, generation int, artifact string) (*Lease, error) {
-	return acquire(dir, k, generation, artifact, nil)
+	l, e := Prepare(dir, k, generation, artifact)
+	if e != nil {
+		return nil, e
+	}
+	if e = l.Reserve(); e != nil {
+		l.Close()
+		return nil, e
+	}
+	return l, nil
+}
+
+// Prepare locks and validates the previous turn without publishing a new
+// dispatch. A rejected SQLite transaction can close it without consuming it.
+func Prepare(dir string, k Key, generation int, artifact string) (*Lease, error) {
+	return acquire(dir, k, generation, artifact, nil, "")
+}
+
+// Reserve must succeed after the SQLite attempt opens and before host I/O.
+func (l *Lease) Reserve() error {
+	if l.file == nil || !l.prepared {
+		return ErrState
+	}
+	l.prepared = false
+	r := l.state
+	r.Pending = true
+	if e := l.save(r); e != nil {
+		return e
+	}
+	l.state = r
+	return nil
 }
 
 // Receipt is supplied only by a trusted independent supervisor after checking
@@ -76,7 +111,7 @@ func Reconcile(dir string, k Key, generation int, r Receipt) error {
 	if !r.Terminal || !r.Verified || r.Operation == "" {
 		return ErrState
 	}
-	l, e := acquire(dir, k, generation, r.Before, &r)
+	l, e := acquire(dir, k, generation, r.Before, &r, "")
 	if e != nil {
 		return e
 	}
@@ -88,7 +123,16 @@ func Reconcile(dir string, k Key, generation int, r Receipt) error {
 	return l.Commit(r.Result)
 }
 
-func acquire(dir string, k Key, generation int, artifact string, receipt *Receipt) (*Lease, error) {
+// OpenStaged locks a terminal snapshot without allocating a new operation.
+// The caller must match the controller's records before calling Finish.
+func OpenStaged(dir string, k Key, generation int, artifact, operation string) (*Lease, error) {
+	if operation == "" || generation < 1 {
+		return nil, ErrState
+	}
+	return acquire(dir, k, generation, artifact, nil, operation)
+}
+
+func acquire(dir string, k Key, generation int, artifact string, receipt *Receipt, staged string) (*Lease, error) {
 	if generation < 0 || artifact == "" || k.Mission == "" || k.Assignment == "" || k.Model == "" || !filepath.IsAbs(k.Workspace) || (k.Provider != "codex" && k.Provider != "claude-code") {
 		return nil, ErrState
 	}
@@ -152,6 +196,13 @@ func acquire(dir string, k Key, generation int, artifact string, receipt *Receip
 	if state.Generation != generation {
 		return nil, ErrState
 	}
+	if staged != "" {
+		if !state.Staged || state.Attempt != staged {
+			return nil, ErrState
+		}
+		ok = true
+		return &Lease{box: box, state: state, file: d, Previous: state.Previous, Recovered: true}, nil
+	}
 	if receipt != nil {
 		if !state.Pending || state.Attempt != receipt.Operation || state.Before != artifact {
 			return nil, ErrState
@@ -167,11 +218,7 @@ func acquire(dir string, k Key, generation int, artifact string, receipt *Receip
 	state.Before = artifact
 	recovered := state.Staged
 	state.Staged = false
-	state.Pending = true
-	l := &Lease{Recovered: recovered, box: box, state: state, file: d, Previous: state.Previous}
-	if e = l.save(state); e != nil {
-		return nil, e
-	}
+	l := &Lease{prepared: true, Recovered: recovered, box: box, state: state, file: d, Previous: state.Previous}
 	ok = true
 	return l, nil
 }
@@ -194,6 +241,10 @@ func (l *Lease) Stage(s Snapshot) error {
 	if e := l.save(r); e != nil {
 		return e
 	}
+	// Finish serializes this record again after the caller has released
+	// its sensitive buffers. Retain an owned copy until Close.
+	r.Previous.Rollout = bytes.Clone(s.Rollout)
+	r.Previous.Context = bytes.Clone(s.Context)
 	l.state = r
 	return nil
 }

@@ -98,13 +98,15 @@ This is the current `internal/host` contract; later fields such as policy profil
 
 ## External infrastructure integration (A and B)
 
-Decision: integrate Agent Zero as the initial optional external provider, not as the core orchestrator or a mandatory runtime. Use its distributed image as an external dependency; no Python source enters the first-party Go/Bash core. The provider is a real integration dependency, not a reference architecture to imitate. Alternative providers must implement the same observable contracts. The direct bridge is an implementation hypothesis requiring a spike; both modes are in scope.
+Decision: integrate Agent Zero as the initial optional external provider, not as the core orchestrator or a mandatory runtime. Use its distributed image as an external dependency; no Python source enters the first-party Go/Bash core. The provider is a real integration dependency, not a reference architecture to imitate. Alternative providers must implement the same observable contracts. [7orchbridge](https://github.com/Y4NN777/7orchbridge/blob/305dd9d24e20214219eb2855377e2f917f76a16f/docs/ARCHITECTURE.md) owns the image lifecycle, native plugin, private API and Go SDK. The provider adapter here will use that SDK. Mission policy, grants, budget, worker-facing MCP and independent verification remain here. Workers receive neither Docker access nor upstream credentials.
+
+The following upstream interfaces guide bridge development. The process fixture only tests the orchestration contract. Integration requires a mixed mission using authenticated delegation (A) and a direct operation with model transport disabled (B), with evidence verified by this repository.
 
 ### Transport and implementation choices
 
 | Surface | Observed upstream interface | Use in 7 |
 |---|---|---|
-| Mode A | HTTP `POST /api_message`, `X-API-KEY`; `context_id`, `message`, `project_name`, `agent_profile`, `lifetime_hours`, attachments; returns context and response | Go net/http adapter; task delegation with bounded input and durable context mapping. |
+| Mode A | HTTP `POST /api_message`, `X-API-KEY`; `context_id`, `message`, `project_name`, `agent_profile`, `lifetime_hours`, attachments; returns context and response | 7orchbridge HTTP adapter; task delegation with bounded input and durable context mapping. |
 | Logs/files | `GET/POST /api_log_get`, `POST /api_files_get` | Inspect results and collect approved artifacts; verify exact schemas against pinned source. |
 | Termination | `POST /api_terminate_chat` removes chat context and persisted chat | Not a confirmed process-stop contract; collect evidence before cleanup; test provider/runtime cancellation. |
 | Native MCP | `send_message`, `finish_chat` in helpers/mcp_server.py | Alternative A transport, not direct browser/desktop tools; keep raw endpoint behind policy. |

@@ -28,7 +28,13 @@ type Graph struct {
 	Nodes            []Node
 	Edges            []Edge
 }
+type SkillObservation struct {
+	Skill, Status, Report, Event, Receipt, Criterion string
+}
 type Run struct {
+	Observations       []SkillObservation
+	Selected           []store.SessionMatch
+	Session, Previous  string
 	ID, Task, Revision string
 	Skills             map[string]string
 }
@@ -69,6 +75,10 @@ func Project(project string, m mission.Mission, tasks []mission.Task, deps []mis
 	for _, d := range deps {
 		link("Task:"+d.TaskID, "dependsOn", "Task:"+d.PrerequisiteID)
 	}
+	knowledge := func(scope, id string, revision int64, digest string) string {
+		key := fmt.Sprintf("%s:%s:%d@%s", scope, id, revision, digest)
+		return add("Knowledge", key, digest, "untrusted")
+	}
 	for _, n := range notes {
 		if n.Stale || n.Mission != m.ID || n.SourceRevision != m.Revision {
 			continue
@@ -76,11 +86,26 @@ func Project(project string, m mission.Mission, tasks []mission.Task, deps []mis
 		if n.Digest == "" || n.ID == "" {
 			return Graph{}, ErrGraph
 		}
-		key := fmt.Sprintf("%s:%s:%d", n.Scope, n.ID, n.Revision)
-		link(root, "references", add("Knowledge", key, n.Digest, "untrusted"))
+		link(root, "references", knowledge(n.Scope, n.ID, n.Revision, n.Digest))
+	}
+	latest := map[string]Receipt{}
+	for _, receipt := range receipts {
+		latest[receipt.Run] = receipt
 	}
 	for _, r := range runs {
 		run := add("Run", r.ID, "", "")
+		for _, hit := range r.Selected {
+			if hit.Mission != m.ID || hit.Run != r.ID || hit.Digest == "" || hit.Note == "" || hit.Revision < 1 {
+				return Graph{}, ErrGraph
+			}
+			link(run, "uses", knowledge(hit.Scope, hit.Note, hit.Revision, hit.Digest))
+		}
+		if r.Session != "" {
+			link(run, "inSession", add("Session", r.Session, "", ""))
+			if r.Previous != "" {
+				link(run, "resumes", "Run:"+r.Previous)
+			}
+		}
 		if r.Task != "" {
 			link("Task:"+r.Task, "executedBy", run)
 		} else {
@@ -91,9 +116,62 @@ func Project(project string, m mission.Mission, tasks []mission.Task, deps []mis
 		}
 		for id, digest := range r.Skills {
 			if strings.HasPrefix(id, "skill-") && digest != "" {
-				link(run, "uses", add("SkillVersion", id+"@"+digest, digest, ""))
+				link(run, "uses", add("SkillVersion", id+"@"+digest, digest, "selected"))
 			}
 		}
+		for _, o := range r.Observations {
+			digest := r.Skills[o.Skill]
+			if digest == "" || !strings.HasPrefix(o.Skill, "skill-") || o.Status == "" {
+				return Graph{}, ErrGraph
+			}
+			key := r.ID + "/" + o.Skill
+			observation := add("SkillObservation", key, "", o.Status)
+			link(observation, "observedIn", run)
+			link(observation, "forSkill", "SkillVersion:"+o.Skill+"@"+digest)
+			if o.Report != "" {
+				switch o.Report {
+				case "conflicting":
+					if o.Event != "" {
+						return Graph{}, ErrGraph
+					}
+				case "used", "skipped", "unknown":
+					if o.Event == "" {
+						return Graph{}, ErrGraph
+					}
+				default:
+					return Graph{}, ErrGraph
+				}
+				reportID := key
+				if o.Event != "" {
+					reportID = o.Event + "/" + o.Skill
+				}
+				link(observation, "reportedBy", add("SkillReport", reportID, "", o.Report))
+			}
+			if o.Receipt != "" {
+				v := latest[r.ID]
+				if v.ID != o.Receipt || v.Content != "matching" || o.Criterion == "" {
+					return Graph{}, ErrGraph
+				}
+				valid := false
+				for _, result := range v.Results {
+					if result.ID != o.Criterion {
+						continue
+					}
+					status := result.Status
+					if status == "passed" && v.Decision == "READY" {
+						status = "verified"
+					}
+					valid = status == o.Status
+				}
+				if !valid {
+					return Graph{}, ErrGraph
+				}
+				link(observation, "checkedBy", "Evidence:"+o.Receipt+"/"+o.Criterion)
+			} else if o.Status == "verified" || o.Status == "passed" || o.Status == "failed" {
+				return Graph{}, ErrGraph
+			}
+		}
+
 	}
 	for _, r := range receipts {
 		if r.Digest == "" || r.ID == "" || r.Decision == "" {
@@ -139,6 +217,22 @@ func Project(project string, m mission.Mission, tasks []mission.Task, deps []mis
 func (g Graph) Around(start string, depth int) (Graph, error) {
 	if depth < 0 || depth > 8 {
 		return Graph{}, ErrGraph
+	}
+	// Legacy reference queries omitted the digest. Resolve only a unique
+	// visible version, never an arbitrary match across different digests.
+	if strings.HasPrefix(start, "Knowledge:") && !strings.Contains(start, "@") {
+		var resolved string
+		for _, n := range g.Nodes {
+			if n.Kind == "Knowledge" && strings.HasPrefix(n.ID, start+"@") {
+				if resolved != "" {
+					return Graph{}, ErrGraph
+				}
+				resolved = n.ID
+			}
+		}
+		if resolved != "" {
+			start = resolved
+		}
 	}
 	found := map[string]bool{start: true}
 	frontier := found
@@ -188,7 +282,7 @@ func (g Graph) Turtle() string {
 			kind = "mishkan:" + n.Kind
 		case "Run", "Verification":
 			kind += ", prov:Activity"
-		case "Evidence", "ArtifactVersion":
+		case "Evidence", "ArtifactVersion", "SkillObservation", "SkillReport":
 			kind += ", prov:Entity"
 		}
 		fmt.Fprintf(&b, "%s a %s ; orch:revision %d", iri(n.ID), kind, g.Revision)

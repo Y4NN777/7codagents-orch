@@ -26,18 +26,27 @@ func missionGraph(open storeOpener, args []string) (any, error) {
 	}
 	return withStore(open, func(st store.Store) (any, error) {
 		var notes []store.Note
+		var matches []store.SessionMatch
 		var e error
 		if *scope != "" {
+			matches, e = st.SearchSessions(context.Background(), *scope, *query, *id)
+			if e != nil {
+				return nil, storeError(e)
+			}
 			notes, e = st.SearchNotes(context.Background(), *scope, *query)
 			if e != nil {
 				return nil, storeError(e)
 			}
 		}
-		g, e := projectGraph(st, *id, *project, notes)
+		g, e := projectGraph(st, *id, *project, notes, matches)
 		if e != nil {
 			return nil, e
 		}
 		if *scope != "" {
+			after, err := st.SearchSessions(context.Background(), *scope, *query, *id)
+			if err != nil || !reflect.DeepEqual(matches, after) {
+				return nil, storeError(store.ErrStaleRevision)
+			}
 			latest, err := st.SearchNotes(context.Background(), *scope, *query)
 			if err != nil || !reflect.DeepEqual(notes, latest) {
 				return nil, storeError(store.ErrStaleRevision)
@@ -55,7 +64,7 @@ func missionGraph(open storeOpener, args []string) (any, error) {
 		return g, nil
 	})
 }
-func projectGraph(st store.Store, id, project string, notes []store.Note) (graph.Graph, error) {
+func projectGraph(st store.Store, id, project string, notes []store.Note, matches []store.SessionMatch) (graph.Graph, error) {
 	var empty graph.Graph
 	trace, e := traceData(st, &id)
 	if e != nil {
@@ -65,6 +74,44 @@ func projectGraph(st store.Store, id, project string, notes []store.Note) (graph
 	if e != nil {
 		return empty, storeError(e)
 	}
+	turns, e := st.NativeTurns(context.Background(), id)
+	if e != nil {
+		return empty, storeError(e)
+	}
+	byRun := map[string]int{}
+	for i, r := range turns {
+		if r.Generation != i {
+			return empty, graph.ErrGraph
+		}
+		if r.Session != "" && r.Session == turns[0].Session {
+			byRun[r.RunID] = i
+		}
+	}
+	selected := map[string][]store.SessionMatch{}
+	for _, match := range matches {
+		selected[match.Run] = append(selected[match.Run], match)
+	}
+	current, err := st.CurrentRunMemory(context.Background(), id)
+	if err != nil {
+		return empty, storeError(err)
+	}
+	findings, err := skillFindings(trace, events, current, false)
+	if err != nil {
+		return empty, err
+	}
+	observations := map[string][]graph.SkillObservation{}
+	for _, f := range findings {
+		if f.Instructions == "" || !current[f.Run] {
+			continue
+		}
+		o := graph.SkillObservation{Skill: f.Skill, Status: f.Status, Report: f.ReportedUse, Event: f.ReportEvent}
+		switch f.Status {
+		case "passed", "verified", "failed":
+			o.Receipt = f.Receipt
+			o.Criterion = f.Criterion
+		}
+		observations[f.Run] = append(observations[f.Run], o)
+	}
 	var runs []graph.Run
 	for _, event := range events {
 		if event.Sequence > trace["sequence"].(int64) {
@@ -73,9 +120,15 @@ func projectGraph(st store.Store, id, project string, notes []store.Note) (graph
 		if event.Source != "controller" || event.Type != "run.started" {
 			continue
 		}
-		r := graph.Run{ID: event.RunID}
+		r := graph.Run{ID: event.RunID, Selected: selected[event.RunID], Observations: observations[event.RunID]}
+		if i, ok := byRun[r.ID]; ok {
+			r.Session = turns[0].RunID
+			if i > 0 {
+				r.Previous = turns[i-1].RunID
+			}
+		}
 		r.Revision, _ = event.Payload["base_revision"].(string)
-		if c, ok := event.Payload["context"]; ok {
+		if c, ok := event.Payload["context"]; ok && current[r.ID] {
 			raw, _ := json.Marshal(c)
 			var manifest store.ContextManifest
 			if json.Unmarshal(raw, &manifest) != nil {
@@ -102,6 +155,10 @@ func projectGraph(st store.Store, id, project string, notes []store.Note) (graph
 			return empty, graph.ErrGraph
 		}
 		receipts = append(receipts, r)
+	}
+	latest, err := st.CurrentRunMemory(context.Background(), id)
+	if err != nil || !reflect.DeepEqual(latest, current) {
+		return empty, storeError(store.ErrStaleRevision)
 	}
 	return graph.Project(project, trace["mission"].(mission.Mission), trace["tasks"].([]mission.Task), trace["dependencies"].([]mission.Dependency), notes, runs, receipts)
 }

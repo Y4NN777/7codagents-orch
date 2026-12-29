@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -34,10 +35,12 @@ func TestEnduranceEvidence(t *testing.T) {
 			order[0], order[2] = order[2], order[0]
 		}
 		history := contextpack.History{Workload: "release", Basis: basis}
+		var training contextpack.History
+		var held []restartRecord
 		var last time.Time
 		var spent float64
 		for _, format := range order {
-			fx, e := newRelease(t.TempDir())
+			fx, e := newArchivedRelease(t.TempDir())
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -81,7 +84,11 @@ func TestEnduranceEvidence(t *testing.T) {
 				if i == 1 {
 					mode, kind = "restart-ranked", "full"
 				}
-				turn, name, want, e := fx.render(i-1, model, cp, session, used, mode, format, h)
+				turn, name, want, e := fx.render(i-1, model, cp, session, used, mode, format, historicalPool(h, cp))
+				// The archived estimator used "full" for both populations.
+				if turn.Economy != nil && turn.Economy.Mode == "resend" {
+					turn.Economy.Mode = "full"
+				}
 				if e != nil || r.Arm != mode || r.Format != turn.Format || r.PromptDigest != turn.Digest || r.PromptTokens != turn.Tokens || r.Remaining != turn.TokenLimit || r.Reused != turn.Reused || r.Sent != len(turn.Sources) || !reflect.DeepEqual(r.Estimate, turn.Economy) || h != nil && i > 1 && r.Estimate == nil {
 					t.Fatal("selection", provider, format, i, e)
 				}
@@ -104,10 +111,17 @@ func TestEnduranceEvidence(t *testing.T) {
 					t.Fatal("cost")
 				}
 				spent += *cost
+				if format == "auto" {
+					held = append(held, r)
+				}
 				if r.Sent == records {
 					kind = "full"
 				}
 				history.Rows = append(history.Rows, contextpack.Observation{ID: session + "-" + strconv.Itoa(i), Workload: "release", Model: model, Basis: basis, Format: r.Format, Mode: kind, USD: *cost, Verified: true})
+				if format == "auto" && i == 1 {
+					training = history
+					training.Rows = slices.Clone(history.Rows)
+				}
 				cp, e = turn.Confirm(session)
 				if e != nil {
 					t.Fatal(e)
@@ -118,9 +132,26 @@ func TestEnduranceEvidence(t *testing.T) {
 		if spent > 10 {
 			t.Fatal("budget", provider, spent)
 		}
+		checkHeldOutRelease(t, model, training, held)
 		t.Log(provider, spent)
 	}
 	if dec.Decode(new(restartRecord)) != io.EOF {
 		t.Fatal("unexpected data")
 	}
+}
+
+// historicalPool reconstructs the original mixed estimator exclusively for
+// the frozen campaign. Keep the production ledger and its labels untouched.
+func historicalPool(h *contextpack.History, cp *contextpack.Checkpoint) *contextpack.History {
+	if h == nil || cp == nil {
+		return h
+	}
+	copyHistory := *h
+	copyHistory.Rows = slices.Clone(h.Rows)
+	for i, r := range copyHistory.Rows {
+		if r.Mode == "full" {
+			copyHistory.Rows[i].Mode = "resend"
+		}
+	}
+	return &copyHistory
 }

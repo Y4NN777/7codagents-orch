@@ -53,6 +53,19 @@ func TestEnrichedContext(t *testing.T) {
 	for i := 4; i < len(args); i += 2 {
 		launch = append(launch, "--context-"+strings.TrimPrefix(args[i], "--"), args[i+1])
 	}
+	mod := filepath.Join(root, "go.mod")
+	if err := os.WriteFile(mod, []byte("module demo\nrequire private.invalid/route v1.0.1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := runApp(t, app, launch...); c != ExitBlocked || calls != 0 {
+		t.Fatalf("changed module metadata admitted with stale digest: code %d, calls %d", c, calls)
+	}
+	if c, refreshed := runDB(t, db, args...); c != 0 || strings.Contains(resultMap(t, refreshed)["text"].(string), "private.invalid") || resultMap(t, refreshed)["digest"] == m["digest"] {
+		t.Fatal("expected a new digest without raw module contents")
+	}
+	if err := os.WriteFile(mod, []byte("module demo\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	for _, body := range []string{"Changed", "Regions"} {
 		if err := os.WriteFile(filepath.Join(root, "project.md"), []byte(body), 0600); err != nil {
 			t.Fatal(err)

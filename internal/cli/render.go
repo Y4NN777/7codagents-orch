@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Y4NN777/7codagents-orch/internal/host"
+	"github.com/Y4NN777/7codagents-orch/internal/integration"
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
@@ -18,6 +19,10 @@ func renderHuman(result any) string {
 			return ""
 		}
 		return v + "\n"
+	case integration.Review:
+		return renderIntegrationReview(v)
+	case store.Redirect:
+		return renderRedirect(v)
 	case mission.Mission:
 		return renderMission(v)
 	case mission.Event:
@@ -40,7 +45,46 @@ func renderHuman(result any) string {
 	}
 }
 
+func renderDispatchEvent(session string, e store.DispatchEvent) string {
+	mark := ""
+	if e.Baseline {
+		mark = "  (baseline)"
+	}
+	return fmt.Sprintf("%s  #%d  %s  %s%s\n", session, e.Sequence, e.State, e.Updated, mark)
+}
+
+func renderRedirect(r store.Redirect) string {
+	line := fmt.Sprintf("#%d  %s  %s", r.ID, r.Run, r.State)
+	if r.AdmittedRun != "" {
+		line += "  " + r.AdmittedRun
+	}
+	return line + "  " + r.Digest + "\n"
+}
+
 func renderMap(m map[string]any) string {
+	if plan, ok := m["redirect"].(store.RedirectPlan); ok {
+		return fmt.Sprintf("Redirect plan  %s  %s  after #%d\nInstruction  %s\nContract  %s\nUse --json to export the grant fragment.\n", plan.Mission, plan.Run, plan.After, plan.Digest, m["contract_digest"])
+	}
+	if entries, ok := m["redirects"].([]store.Redirect); ok {
+		var b strings.Builder
+		fmt.Fprintf(&b, "Redirects  %d\n", len(entries))
+		for _, r := range entries {
+			b.WriteString(renderRedirect(r))
+		}
+		return b.String()
+	}
+	if id, ok := m["id"].(int64); ok && m["state"] == "withdrawn" {
+		return fmt.Sprintf("#%d  %v  withdrawn\n", id, m["mission_id"])
+	}
+	if events, ok := m["events"].([]store.DispatchEvent); ok {
+		session, _ := m["session"].(string)
+		var b strings.Builder
+		for _, e := range events {
+			b.WriteString(renderDispatchEvent(session, e))
+		}
+		fmt.Fprintf(&b, "%s  %v  cursor %v\n", session, m["state"], m["cursor"])
+		return b.String()
+	}
 	if id, ok := m["receipt_id"].(string); ok {
 		return fmt.Sprintf("receipt: %s decision: %v\n", id, m["decision"])
 	}
@@ -230,5 +274,35 @@ func renderSimulation(m map[string]any) string {
 	if events, ok := m["events"].([]host.Event); ok {
 		fmt.Fprintf(&b, "events: %d\n", len(events))
 	}
+	return b.String()
+}
+
+func renderIntegrationReview(v integration.Review) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Tree  %s\n", v.Tree)
+	shown := make(map[string]bool)
+	for _, edit := range v.Edits {
+		action := "modify"
+		oldMode, oldBlob, _ := strings.Cut(edit.Before, ":")
+		newMode, newBlob, _ := strings.Cut(edit.After, ":")
+		switch {
+		case edit.Before == "absent":
+			action = "add"
+		case edit.After == "absent":
+			action = "delete"
+		case oldBlob == newBlob:
+			action = "chmod"
+		case oldMode != newMode:
+			action = "modify+chmod"
+		}
+		fmt.Fprintf(&b, "%s  %s  %q  %s -> %s\n", action, edit.Task, edit.Path, edit.Before, edit.After)
+		shown[edit.Path] = true
+	}
+	for _, path := range v.Files {
+		if !shown[path] {
+			fmt.Fprintf(&b, "change  %q\n", path)
+		}
+	}
+	fmt.Fprintf(&b, "Approval  %s\n", v.Token)
 	return b.String()
 }

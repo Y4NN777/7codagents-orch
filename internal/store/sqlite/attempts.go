@@ -52,7 +52,8 @@ func scanAttempts(rows *sql.Rows) ([]store.Attempt, error) {
 // run.reconciled. A recorded process that is alive refuses with
 // ErrAttemptAlive even when force is set. An attempt with no recorded process,
 // no start identity, a nil check or an unknown liveness result refuses with
-// ErrAttemptUnverifiable unless force is set. A definitely dead process is
+// ErrAttemptUnverifiable unless force is set on an unmanaged attempt.
+// Managed turns require definitive death. A definitely dead process is
 // reconciled without force. Refusals write nothing.
 func (s *DB) ReconcileAttempt(ctx context.Context, missionID string, attemptNumber int, now time.Time, check func(pid int, identity string) store.Liveness, force bool) (mission.Mission, store.Attempt, mission.Event, error) {
 	if attemptNumber < 1 {
@@ -80,6 +81,36 @@ func (s *DB) ReconcileAttempt(ctx context.Context, missionID string, attemptNumb
 		if !attempt.Active() {
 			return fmt.Errorf("%w: %s attempt %d", store.ErrAttemptNotActive, missionID, attemptNumber)
 		}
+		// Only a gated attempt can prove a negative dispatch. RecordProcess
+		// commits before the adapter releases its child, and cannot succeed
+		// after this transaction closes the attempt.
+		notStarted := false
+		if attempt.PID == 0 && attempt.PIDStart == "" {
+			var gatePID int
+			var gateID string
+			err := tx.QueryRowContext(ctx, `SELECT json_extract(e.payload_json,'$.exec_gate_pid'),json_extract(e.payload_json,'$.exec_gate_identity')
+ FROM events e JOIN native_turns n USING(mission_id,attempt)
+ WHERE e.mission_id=? AND e.attempt=? AND e.run_id=? AND e.source='controller' AND e.host_event_id=''
+ AND e.type='run.started' AND json_extract(e.payload_json,'$.native_operation')=n.operation
+ AND json_type(e.payload_json,'$.exec_gate_pid')='integer'
+ AND json_type(e.payload_json,'$.exec_gate_identity')='text'`, missionID, attemptNumber, attempt.RunID).Scan(&gatePID, &gateID)
+			if err != nil && err != sql.ErrNoRows {
+				return err
+			}
+			if err == nil {
+				if check == nil || gatePID <= 0 || gateID == "" {
+					return store.ErrAttemptUnverifiable
+				}
+				switch check(gatePID, gateID) {
+				case store.LivenessAlive:
+					return store.ErrAttemptAlive
+				case store.LivenessDead:
+					notStarted = true
+				default:
+					return store.ErrAttemptUnverifiable
+				}
+			}
+		}
 		status := store.LivenessUnknown
 		if attempt.PID > 0 && attempt.PIDStart != "" && check != nil {
 			status = check(attempt.PID, attempt.PIDStart)
@@ -89,9 +120,27 @@ func (s *DB) ReconcileAttempt(ctx context.Context, missionID string, attemptNumb
 				status = store.LivenessUnknown
 			}
 		}
+		if notStarted {
+			status = store.LivenessDead
+			res, err := tx.ExecContext(ctx, `UPDATE native_turns SET charged=0 WHERE mission_id=? AND attempt=? AND charged IS NULL`, missionID, attemptNumber)
+			if err := changed(res, err); err != nil {
+				return err
+			}
+		}
 		if status == store.LivenessAlive {
 			return fmt.Errorf("%w: %s attempt %d pid %d",
 				store.ErrAttemptAlive, missionID, attemptNumber, attempt.PID)
+		}
+		if status == store.LivenessUnknown && force {
+			// A controller crash may precede recording the adapter handle. An
+			// unobservable native process can still have effects and incur charges.
+			var managed bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM native_turns WHERE mission_id=? AND attempt=?)`, missionID, attemptNumber).Scan(&managed); err != nil {
+				return err
+			}
+			if managed {
+				return fmt.Errorf("%w: managed attempt requires confirmed process exit", store.ErrAttemptUnverifiable)
+			}
 		}
 		if status == store.LivenessUnknown && !force {
 			return fmt.Errorf("%w: %s attempt %d pid %d",
@@ -100,6 +149,8 @@ func (s *DB) ReconcileAttempt(ctx context.Context, missionID string, attemptNumb
 		at := now.UTC()
 		reason := fmt.Sprintf("worker lost: %s attempt %d process %d liveness unverified", missionID, attemptNumber, attempt.PID)
 		switch {
+		case notStarted:
+			reason = "controller exited before native process registration"
 		case attempt.PID == 0:
 			reason = fmt.Sprintf("worker lost: %s attempt %d recorded no process", missionID, attemptNumber)
 		case status == store.LivenessDead:
@@ -138,6 +189,10 @@ func (s *DB) ReconcileAttempt(ctx context.Context, missionID string, attemptNumb
 			"liveness": string(status),
 			"forced":   force && status == store.LivenessUnknown,
 		})
+		if notStarted {
+			reconciled.Payload["dispatch"] = "not_started"
+			reconciled.Payload["liveness_subject"] = "controller"
+		}
 		reconciled.RunID = attempt.RunID
 		reconciled.Attempt = attempt.Attempt
 		if err := insertEvent(ctx, tx, reconciled); err != nil {

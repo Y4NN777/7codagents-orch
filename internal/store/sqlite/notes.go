@@ -105,15 +105,7 @@ func (s *DB) SearchNotes(ctx context.Context, scope, query string) ([]store.Note
 		if err := rows.Scan(&n.Scope, &n.ID, &n.Revision, &n.Mission, &n.SourceRevision, &n.Body, &n.Digest, &n.Updated, &n.Stale); err != nil {
 			return nil, err
 		}
-		text := strings.ToLower(n.ID + " " + n.Mission + " " + n.Body)
-		match := true
-		for _, term := range terms {
-			if !strings.Contains(text, term) {
-				match = false
-				break
-			}
-		}
-		if match {
+		if matchesNote(terms, n.ID, n.Mission, n.Body) {
 			out = append(out, n)
 			if len(out) == 100 {
 				break
@@ -121,4 +113,138 @@ func (s *DB) SearchNotes(ctx context.Context, scope, query string) ([]store.Note
 		}
 	}
 	return out, rows.Err()
+}
+
+func matchesNote(terms []string, id, mission, body string) bool {
+	text := strings.ToLower(id + " " + mission + " " + body)
+	for _, term := range terms {
+		if !strings.Contains(text, term) {
+			return false
+		}
+	}
+	return true
+}
+
+// SearchSessions checks the original retrieval scope as well as current
+// visibility. Sharing a note later cannot publish private launch history.
+func (s *DB) SearchSessions(ctx context.Context, scope, query, missionID string) ([]store.SessionMatch, error) {
+	out := []store.SessionMatch{}
+	err := s.visitSessions(ctx, scope, query, missionID, false, func(v store.SessionMatch, _ string) bool {
+		out = append(out, v)
+		return len(out) < 100
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Scan all matching attempts in one snapshot, independently of search pagination.
+// Consecutive rows belong to the same run until the run ID changes.
+func (s *DB) SummarizeSessions(ctx context.Context, scope, query, missionID string) (store.SessionSummary, error) {
+	return s.summarize(ctx, scope, query, missionID, false)
+}
+
+// SummarizeNative excludes independent runs. The resume transaction checks
+// every original source of every managed generation again before admission.
+func (s *DB) SummarizeNative(ctx context.Context, scope, query, missionID string) (store.SessionSummary, error) {
+	return s.summarize(ctx, scope, query, missionID, true)
+}
+
+func (s *DB) summarize(ctx context.Context, scope, query, missionID string, nativeOnly bool) (store.SessionSummary, error) {
+	if !mission.ValidID(missionID) {
+		return store.SessionSummary{}, store.ErrInvalidRun
+	}
+	summary := store.SessionSummary{Mission: missionID, Scope: scope, Outcomes: map[string]int{}, Excerpts: []store.SessionExcerpt{}}
+	terms := strings.Fields(strings.ToLower(query))
+	last := ""
+	seen := map[string]bool{}
+	err := s.visitSessions(ctx, scope, query, missionID, nativeOnly, func(v store.SessionMatch, body string) bool {
+		summary.MatchedPairs++
+		if last != v.Run {
+			if last == "" {
+				summary.LatestRun, summary.LatestOutcome = v.Run, v.Outcome
+			}
+			last = v.Run
+			summary.Runs++
+			summary.Outcomes[v.Outcome]++
+		}
+		if len(summary.Excerpts) < 8 {
+			text, cut := focusedExcerpt(body, terms)
+			if !seen[text] {
+				seen[text] = true
+				summary.Excerpts = append(summary.Excerpts, store.SessionExcerpt{SessionMatch: v, Text: text, Truncated: cut})
+			}
+		}
+		return true
+	})
+	if err != nil {
+		return store.SessionSummary{}, err
+	}
+	return summary, nil
+}
+
+func (s *DB) visitSessions(ctx context.Context, scope, query, missionID string, nativeOnly bool, visit func(store.SessionMatch, string) bool) error {
+	terms := strings.Fields(strings.ToLower(query))
+	if len(terms) == 0 || (scope != "project" && scope != "private" && scope != "shared") {
+		return store.ErrInvalidRun
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT a.mission_id,a.run_id,a.outcome,a.ended_at,
+ json_extract(src.value,'$.scope'),json_extract(src.value,'$.id'),json_extract(src.value,'$.revision'),
+ json_extract(src.value,'$.digest'),json_extract(src.value,'$.mission_id'),(`+visibleNote+`)
+ FROM attempts a LEFT JOIN native_turns n USING(mission_id,attempt)
+ JOIN events e ON e.mission_id=a.mission_id AND e.attempt=a.attempt AND e.run_id=a.run_id
+ JOIN json_each(e.payload_json,'$.context.sources') src ON src.type='object'
+ WHERE e.type='run.started' AND e.source='controller' AND e.host_event_id='' AND a.ended_at<>''
+ AND json_extract(e.payload_json,'$.context.scope')=? AND (?='' OR a.mission_id=?)
+ AND (NOT ? OR n.generation IS NOT NULL)
+ AND `+currentMemory+`
+ ORDER BY a.ended_at DESC,a.run_id,src.key`, owner("private"), scope, missionID, missionID, nativeOnly, owner("private"))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v store.SessionMatch
+		var source, body string
+		if err := rows.Scan(&v.Mission, &v.Run, &v.Outcome, &v.Ended, &v.Scope, &v.Note, &v.Revision, &v.Digest, &source, &body); err != nil {
+			return err
+		}
+		if matchesNote(terms, v.Note, source, body) && !visit(v, body) {
+			break
+		}
+	}
+	return rows.Err()
+}
+
+// Prefer a window around the first matching term. A query may also match
+// only metadata, in which case retain the beginning of the note.
+func focusedExcerpt(body string, terms []string) (string, bool) {
+	const limit = 256
+	text := strings.Join(strings.Fields(body), " ")
+	if len(text) <= limit {
+		return text, false
+	}
+	lower := strings.ToLower(text)
+	hit := len(lower)
+	for _, term := range terms {
+		if at := strings.Index(lower, term); at >= 0 && at < hit {
+			hit = at
+		}
+	}
+	start := 0
+	if hit < len(lower) {
+		// Unicode case mapping can change the number of bytes per rune.
+		offset := utf8.RuneCountInString(lower[:hit])
+		at := len(string([]rune(text)[:offset]))
+		start = max(0, min(at-64, len(text)-limit))
+		for !utf8.RuneStart(text[start]) {
+			start++
+		}
+	}
+	end := min(len(text), start+limit)
+	for end < len(text) && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	return text[start:end], true
 }

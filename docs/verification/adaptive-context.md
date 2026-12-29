@@ -77,3 +77,83 @@ o200k_base on each text as a common proxy. Neither tool is a runtime
 dependency. Live reproduction requires separately authorized local hosts,
 isolated profiles, budget enforcement and ORCH_EVAL_CONFIRM=YES before
 invoking the native harness with `--live-long PROVIDER FORMAT`.
+
+## Offline stage holdout
+
+Replay the [24 historical observations](../../evals/results/long.jsonl)
+using the [compiler evaluation](../../evals/native/holdout.go) at `80513df`.
+
+```bash
+go run ./evals/native --holdout-long < evals/results/long.jsonl
+```
+
+The audit requires complete matched inputs and all trials passing. For
+each provider and stage, the compiler sees the other two stages' three
+fixed formats, six samples total. It sees no historical auto prices.
+All 80 notes fit. The reconstructed fixture uses a synthetic workspace
+label, a 128,000-token window and an 8,192-token reserve. The replay picked
+Markdown in all six folds. The table looks up its observed price in
+the held-out fixed arm and compares it with that stage's historical auto
+trial, which selected TOON. Negative changes indicate lower cost.
+
+| Provider and basis | Stage | Markdown USD | Historical auto USD | Change |
+|---|---|---:|---:|---:|
+| Claude Code reported | route | 0.05273190 | 0.05646840 | −6.62% |
+| Claude Code reported | quota | 0.04121600 | 0.03733370 | +10.40% |
+| Claude Code reported | fallback | 0.03843590 | 0.04411250 | −12.87% |
+| Codex estimate | route | 0.00421786 | 0.00486858 | −13.37% |
+| Codex estimate | quota | 0.00415178 | 0.00413000 | +0.53% |
+| Codex estimate | fallback | 0.00421334 | 0.00432334 | −2.54% |
+
+Summed across stages the difference is −4.01% for Claude Code and
+−5.55% for Codex. Markdown took 75.019 seconds on Claude Code against
+49.246 for auto. Cache reads totaled 162,958 versus 183,796 tokens for
+Claude Code and 153,549 versus 175,426 for Codex. The output includes
+trial order, cache counters, elapsed time and training cost per success.
+
+Only three related stages are available per provider. Each fold can use
+later stages, so the replay is retrospective. The ranges above reflect
+stage variability. They cannot establish a confidence interval or a
+general saving. An independent workload with repeated randomized trials
+and failure accounting remains necessary. The replay makes no model calls.
+
+## Transfer to a different workload
+
+At `23a4ddc`, the offline harness can train on the [matched handoff
+series](P1-P7-native.md) and hold out the entire catalog. Run from
+the repository root with no model credentials.
+
+```bash
+cat evals/results/chain.jsonl evals/results/chain-controls.jsonl evals/results/long.jsonl |
+  go run ./evals/native --holdout-workload
+```
+
+The first ten trials supply four Claude and six Codex observations.
+Two Codex controls were collected after observing source drift. Only
+JSON and TOON appear in training. All 24 catalog trials are reserved
+for scoring. The current compiler reconstructs the target examples and
+retains all 80 notes at every stage. Each prediction is a historical
+training mean, not a calibrated forecast for the larger input.
+
+| Provider | Selected | Training USD per success | Three selected trials USD | Historical auto USD | Change | Change omitting one target stage |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Claude Code reported | JSON | 0.02764425 | 0.13959510 | 0.13791460 | +1.22% | −3.58% to +4.00% |
+| Codex estimate | TOON | 0.00164289 | 0.01275768 | 0.01332192 | −4.24% | −6.65% to −0.47% |
+
+For each omission, sum the selected fixed-arm costs on the other two
+stages, divide by their summed auto costs and subtract one. These ranges
+describe sensitivity to the tasks included. The stages share a parent
+chain and the ranges do not estimate statistical confidence.
+
+Claude used 165,951 cache-read tokens on the selected trials against
+183,796 on auto and took 53.833 versus 49.246 seconds. Dropping quota
+reverses the sign of the cost comparison. Codex used 153,364 versus
+175,426 cache-read tokens and took 57.736 versus 100.388 seconds.
+Both Codex arms used the same TOON inputs. Their cost difference shows
+run variation. Markdown had the lowest historical total on the catalog
+for both providers but had no training examples in the handoff series.
+
+The regression test changes every Claude catalog price without changing
+any selection. Raising a Claude training price changes only the Claude
+selection. Incomplete series and mixed records are rejected. The harness
+does not modify production history. Keep workload boundaries in SQLite.

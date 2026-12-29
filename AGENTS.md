@@ -28,11 +28,13 @@ Both auxiliary agent delegation (A) and direct capability invocation (B) are req
 
 ## Start here
 
-Continue the managed feature mission (increment 1 in v0.6, previously called B). Preserve P0.1/P0.2 and their verification records. P0.3 now provides trusted local fixture workspaces, supervision and crash reconciliation; read its evidence and limits before extending it. Next, P0.4 adds native host conformance. Run bounded A and B integration spikes in disposable environments before committing to a provider bridge; do not block unrelated native work. Keep deterministic fake-host and fixture checks before real hosts. Compare with direct agent execution under matched conditions; one smoke run does not establish general improvement. Later increments retain the full capability vision.
-
-Use `docs/goals/` for current behavioral slices and acceptance checks.
-Keep planned work distinct from observed results in the README and foundation
-record. A completed prerequisite does not establish completion of P0.3.
+P0 is closed. Start with the [implementation review](docs/implementation.md)
+and the [six integration checks](docs/goals/2026-12-29-p1-p7.md#recommended-order-and-exit-checks).
+The [managed checks](docs/verification/managed-integration.md) distinguish
+local fixtures, container trials and native sessions. Preserve the original
+P0 evidence. Exercise deterministic hosts before paid runs and compare
+direct and managed execution under matched conditions. Verify delegation
+and direct invocation separately.
 
 The README is the user entry point: explain the purpose, useful outcomes and
 actual availability briefly. Keep command reference, implementation details,

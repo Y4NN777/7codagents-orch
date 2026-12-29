@@ -68,7 +68,7 @@ The socle supports the first managed feature mission (increment 1, previously ca
 | ADR-012 | Exit status alone is not evidence; record revision, commands and observed output. | accepted | AI assertions do not establish results. |
 | ADR-013 | Transition and event commit atomically with optimistic revision; rejected writes leave no state or journal change. Sequence per mission. | accepted | P0.2 state and journal semantics. |
 | ADR-014 | Persist task dependencies; validate DAG on insertion and on demand with deterministic order. | accepted | P0.2 partial FR03 coverage; ADR-004 remains open. |
-| ADR-015 | Agent Zero is the initial optional external provider. | accepted | Reuse its operational infrastructure without replacing the core or native coding agents. |
+| ADR-015 | Agent Zero is the initial optional external provider. | accepted | Use [7orchbridge](https://github.com/Y4NN777/7orchbridge) for runtime integration. Keep mission control and native coding agents here. |
 | ADR-032 | P0.4 follow-up validation: real `bwrap` filesystem-write confinement was validated in a disposable Ubuntu 26.04 VM (`bubblewrap 0.11.1`, `uidmap`, Go `1.26.8`, unprivileged user namespace restriction disabled in the VM only), not on the host where `bwrap` still fails and paths fail closed. In the VM, `mission run --host local --isolate` recorded the wrapped argv, allowed only workspace writes, mounted fresh `/tmp`, kept the host root readable and left the network namespace unchanged. Owner-authorized live smoke attempts with resume (`0.50 USD` cap per adapter, `120 s`) were executed with temporary copied logins and failed before a successful turn: Claude reported an expired/time-limited login, Codex needed a writable `CODEX_HOME` under the boundary and reported an account usage limit when given one in a writable diagnostic workspace. No live native launch or resume succeeded; no host boundary claim or automatic native wiring is promoted. | accepted; amends ADR-029–031 | Records VM-only enforcement and honest live-attempt failures; defines account re-authentication, quota and writable per-run Codex state as the next gate before capability claims. |
 | ADR-033 | P0.4 follow-up disposable Codex state and free verification: Codex `Options.StateSource`/`StateRoot` (CLI `ORCH_CODEX_HOME`/`ORCH_CODEX_STATE_ROOT`; live test overrides `ORCH_LIVE_SMOKE_CODEX_HOME`/`ORCH_LIVE_SMOKE_CODEX_STATE_ROOT`) copy a configured state source (`ORCH_CODEX_HOME` or existing `~/.codex`) into a fresh mode-0700 per-run directory outside the workspace, skip symlinks and special files, bound copied files to 1 MiB each and 8 MiB total, override `HOME` and `CODEX_HOME`, bind the directory writable through the shared isolation boundary (`ArgsWithWritable` after the fresh `/tmp` mount, validated by symlink-resolving `ValidateWritable` that rejects root and workspace overlap), and remove it after success, failure, start failure or `Preflight`. State is not retained between runs, so Codex native resume relying on local state is unverified and not guaranteed. The live harness adds free `TestLiveCheck`/`--check` preflight (probe, boundary, adapter state readiness), refuses before probe/launch when proxy variables present in the environment are missing from `ORCH_LIVE_SMOKE_ENV_KEYS`, and restricts usage diagnostics to numeric counters with plain key names. `ORCH_VERIFY_ISOLATION=1 scripts/verify-isolation.sh` reproducibly checks local `--isolate` writes, confinement, namespace invariants, recorded wrapped argv, escape absence and local probes with no provider call; it fails closed. In the VM the real-boundary disposable-state test, Codex/Claude free checks with temporary fake Codex state and the verification script passed; on this host `--check` and the script failed closed on `bwrap` uid-map denial. No live provider call was made. | accepted; amends ADR-029–032 | Unblocks Codex's writable-home requirement without placing credentials in the workspace or modifying the source, and adds reproducible local and preflight verification without claiming live compatibility or persistence. |
 | ADR-034 | P0.4 dev container verification: `.devcontainer/Dockerfile` provides Go `1.24`, Git and `bubblewrap` without agent CLIs or credentials, and `.devcontainer/devcontainer.json` mounts the workspace, sets `remoteEnv.PATH` for Go and `safe.directory` for the mounted repository, and adds `--cap-add=SYS_ADMIN`, `--security-opt=apparmor=unconfined` and `--security-opt=seccomp=unconfined` so nested `bwrap` can create namespaces. This is a development environment, not a hardened security boundary; untrusted code and credentials must not be placed in it. On this Linux Docker host, `@devcontainers/cli@0.80.0` started the container, `./scripts/check.sh` and `ORCH_VERIFY_ISOLATION=1 ./scripts/verify-isolation.sh` passed, and free `scripts/live-smoke.sh --check` passed for Claude Code and Codex when operator-provided CLIs (no credentials) and fake Codex state were present. No live provider call was made; authentication, live turns, resume, cost and the host `bwrap` path remain unverified. | accepted; amends ADR-032–033 | Replaces the VM-centric verification path with a reproducible Docker dev container, records its required capability/security tradeoff honestly, and keeps live compatibility unclaimed. |
@@ -161,15 +161,18 @@ workflow catalogue remain open.
 
 P6 adds an [optional local process provider](CLI.md#optional-process-provider).
 The delegated fixture is deterministic. Direct digest execution uses no model.
-The version header identifies the local contract only. No remote negotiation,
-authenticated auxiliary model, MCP bridge, paid execution, remote session
-recovery or cross-host lease guarantees have been established.
+The version header identifies the local contract only. The later [bridge qualification](verification/managed-integration.md#offline-bridge-recheck-on-schema-v15)
+covers direct MCP capture on an isolated Agent Zero instance. A model-backed
+mixed assignment and cross-session resource sharing remain unqualified.
 
 P7 adds [one-time workflow scheduling](CLI.md#one-time-scheduling-and-supervision)
 with a foreground waiter, cancellation, bounded session history and local
-capability reporting. Local timeouts and single-use claims apply. Recurrence,
-financial budgets, automatic delivery, interactive redirection, remote
-backends and confirmed process-tree recovery are still open.
+capability reporting. Local timeouts and single-use claims apply. Later increments added [recurring workflows](CLI.md#recurring-local-workflows),
+transactional allowances, [result delivery](CLI.md#result-delivery) and
+[resumable workflow events](CLI.md#workflow-events). A timer or foreground
+process must drive execution and delivery. Two containers on one physical
+machine exercised the mTLS channel. Separate-host conformance and interactive
+redirection of an active external process remain open.
 
 The [native P1–P7 experiment](verification/P1-P7-native.md) connected
 these local increments across four Claude Code to Codex handoffs. The
@@ -199,7 +202,9 @@ The [implementation review](implementation.md) distinguishes the shipped
 CLI from the Go controller and native experiments. Private restart records
 now require a separate key. A verified stage can be consumed once by a
 new controller. An interrupted attempt needs a trusted matching supervisor
-receipt and a fresh artifact digest. Controller recovery and cost recording
-are separate from the managed SQLite transaction. See the [operator
+receipt and a fresh artifact digest. The SQLite reservation is atomic with admission of a pending
+[next-turn redirect](CLI.md#redirecting-a-native-mission). The protected
+filesystem checkpoint and database still require reconciliation across
+a crash. See the [operator
 contract](CLI.md#durable-controller-restart) before starting a new session.
 Historical verification records retain the behavior of their tested versions.

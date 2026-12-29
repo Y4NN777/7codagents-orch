@@ -15,6 +15,22 @@ import (
 // Reconstruct just the prompt data. The policy label is never used for I/O.
 // Synthetic notes omit timestamp-dependent database digests.
 func examplesLong(provider, label string, out io.Writer) error {
+	enc := json.NewEncoder(out)
+	return eachLongExample(provider, label, func(_ int, m mission.Mission, notes []store.Note) error {
+		for _, format := range []string{"markdown", "json", "toon", "auto"} {
+			r, err := contextpack.Compile(m, notes, contextpack.Options{Format: format, Budget: 65536, Scope: "project"})
+			if err != nil {
+				return err
+			}
+			if err := enc.Encode(r); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func eachLongExample(provider, label string, visit func(int, mission.Mission, []store.Note) error) error {
 	if provider != "codex" && provider != "claude-code" || !filepath.IsAbs(label) || filepath.Clean(label) != label {
 		return errors.New("expected provider and absolute workspace label")
 	}
@@ -29,7 +45,7 @@ func examplesLong(provider, label string, out io.Writer) error {
 	for i := records; i > 0; i-- {
 		notes = append(notes, store.Note{Scope: "project", ID: region(i), Mission: "M", Revision: 1, SourceRevision: 2, Body: catalog(i)})
 	}
-	enc := json.NewEncoder(out)
+
 	var parent []string
 	for step, name := range columns {
 		f, err := longFixture(filepath.Join(base, name), step, parent)
@@ -39,14 +55,8 @@ func examplesLong(provider, label string, out io.Writer) error {
 		parent = append(parent, f.want)
 		f.goal.Constraints = append(f.goal.Constraints, policy)
 		m := mission.Mission{ID: "M", Revision: 2, Goal: f.goal}
-		for _, format := range []string{"markdown", "json", "toon", "auto"} {
-			r, err := contextpack.Compile(m, notes, contextpack.Options{Format: format, Budget: 65536, Scope: "project"})
-			if err != nil {
-				return err
-			}
-			if err := enc.Encode(r); err != nil {
-				return err
-			}
+		if err := visit(step, m, notes); err != nil {
+			return err
 		}
 	}
 	return nil

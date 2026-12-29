@@ -223,3 +223,116 @@ func TestInterruptedEffect(t *testing.T) {
 		t.Fatal("attempt identity")
 	}
 }
+
+func TestPrepareWithoutDispatch(t *testing.T) {
+	setupRestartKey(t)
+	d := t.TempDir()
+	os.Chmod(d, 0700)
+	k := Key{"claude-code", "M", "task", "model", t.TempDir()}
+	a, e := Prepare(d, k, 0, "before")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if a.Stage(Snapshot{Session: "one", Artifact: "after", Context: []byte("x")}) == nil {
+		t.Fatal("unreserved stage")
+	}
+	a.Close()
+	b, e := Prepare(d, k, 0, "before")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = b.Reserve(); e != nil {
+		t.Fatal(e)
+	}
+	if b.Reserve() == nil {
+		t.Fatal("second reservation")
+	}
+	b.Close()
+	if _, e = Prepare(d, k, 0, "before"); e == nil {
+		t.Fatal("blind replay")
+	}
+}
+
+func TestOpenStaged(t *testing.T) {
+	setupRestartKey(t)
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	k := Key{"claude-code", "M", "edit", "model", t.TempDir()}
+	l, err := Begin(dir, k, 0, "base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := l.Operation()
+	if err := l.Stage(Snapshot{Session: "one", Artifact: "edited", Context: []byte("run-1")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenStaged(dir, k, 1, "edited", op); err == nil {
+		t.Fatal("concurrent recovery")
+	}
+	l.Close()
+	for _, bad := range []string{"", "wrong"} {
+		if _, err := OpenStaged(dir, k, 1, "edited", bad); err == nil {
+			t.Fatal("wrong operation")
+		}
+	}
+	if _, err := OpenStaged(dir, k, 1, "other", op); err == nil {
+		t.Fatal("drift")
+	}
+	l, err = OpenStaged(dir, k, 1, "edited", op)
+	if err != nil || l.Operation() != op || string(l.Previous.Context) != "run-1" {
+		t.Fatal(err)
+	}
+	if err := l.Reserve(); err == nil {
+		t.Fatal("new dispatch from recovery")
+	}
+	if err := l.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	if _, err := OpenStaged(dir, k, 1, "edited", op); err == nil {
+		t.Fatal("duplicate recovery")
+	}
+	next, err := Prepare(dir, k, 1, "edited")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if next.Operation() == op || next.Recovered {
+		t.Fatal("previous operation reused")
+	}
+}
+
+func TestStageOwnsSnapshotUntilFinish(t *testing.T) {
+	setupRestartKey(t)
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	key := Key{"codex", "M", "release", "model", t.TempDir()}
+	lease, err := Begin(dir, key, 0, "base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
+	s := Snapshot{Session: "one", Context: []byte("run"), Rollout: []byte("transcript"), Artifact: "edited"}
+	if err = lease.Stage(s); err != nil {
+		t.Fatal(err)
+	}
+	// The native adapter wipes the supplied buffer before SQLite settlement.
+	clear(s.Rollout)
+	clear(s.Context)
+	if err = lease.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	lease.Close()
+	next, err := Prepare(dir, key, 1, "edited")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if string(next.Previous.Rollout) != "transcript" || string(next.Previous.Context) != "run" {
+		t.Fatal("finalization overwrote staged bytes")
+	}
+}

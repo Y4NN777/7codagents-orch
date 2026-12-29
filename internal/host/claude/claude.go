@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/Y4NN777/7codagents-orch/internal/host"
+	"github.com/Y4NN777/7codagents-orch/internal/host/isolation"
 )
 
 const (
@@ -286,7 +287,12 @@ func (h *Host) Start(spec host.LaunchSpec) (host.RunHandle, <-chan host.Event, e
 		return host.RunHandle{}, nil, err
 	}
 	argv := []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", h.mode}
+	argv, err = managedArgs(argv, spec.Model, spec.MaxCostNUSD)
+	if err != nil {
+		return host.RunHandle{}, nil, err
+	}
 	return h.startRun(runRequest{
+		register:     spec.RegisterProcess,
 		missionID:    spec.MissionID,
 		assignmentID: spec.AssignmentID,
 		workspace:    workspace,
@@ -330,7 +336,12 @@ func (h *Host) Resume(spec host.ResumeSpec) (host.RunHandle, <-chan host.Event, 
 	}
 	argv := []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", h.mode,
 		"--resume", spec.NativeSessionID}
+	argv, err = managedArgs(argv, spec.Model, spec.MaxCostNUSD)
+	if err != nil {
+		return host.RunHandle{}, nil, err
+	}
 	return h.startRun(runRequest{
+		register:         spec.RegisterProcess,
 		missionID:        spec.MissionID,
 		assignmentID:     spec.AssignmentID,
 		workspace:        workspace,
@@ -344,6 +355,7 @@ func (h *Host) Resume(spec host.ResumeSpec) (host.RunHandle, <-chan host.Event, 
 }
 
 type runRequest struct {
+	register         func(int, string) error
 	missionID        string
 	assignmentID     string
 	workspace        string
@@ -461,7 +473,13 @@ func (h *Host) startRun(req runRequest) (host.RunHandle, <-chan host.Event, erro
 			break
 		}
 	}
-	if err := cmd.Start(); err != nil {
+	var identity string
+	if req.register != nil {
+		identity, err = isolation.StartRegistered(cmd, processIdentity, req.register)
+	} else {
+		err = cmd.Start()
+	}
+	if err != nil {
 		h.mu.Unlock()
 		closePipes(stdinR, stdinW, stdoutR, stdoutW, stderrR, stderrW)
 		return host.RunHandle{}, nil, fmt.Errorf("claude: start: %w", err)
@@ -469,7 +487,9 @@ func (h *Host) startRun(req runRequest) (host.RunHandle, <-chan host.Event, erro
 	_ = stdinR.Close()
 	stdoutW.Close()
 	stderrW.Close()
-	identity, err := processIdentity(cmd.Process.Pid)
+	if req.register == nil {
+		identity, err = processIdentity(cmd.Process.Pid)
+	}
 	if err != nil {
 		h.mu.Unlock()
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -1297,3 +1317,23 @@ func exitStatus(waitErr error) (code, signal int) {
 	}
 	return -1, 0
 }
+
+func managedArgs(argv []string, model string, ceiling int64) ([]string, error) {
+	if model != "" {
+		if !host.ValidModel(model) {
+			return nil, host.ErrInvalidSpec
+		}
+		argv = append(argv, "--model", model)
+	}
+	if ceiling < 0 {
+		return nil, host.ErrInvalidSpec
+	}
+	if n := ceiling; n > 0 {
+		argv = append(argv, "--max-budget-usd", fmt.Sprintf("%d.%09d", n/1_000_000_000, n%1_000_000_000))
+	}
+	return argv, nil
+}
+
+// RegistersBeforeExec guarantees that a supplied callback must succeed
+// before the native launcher can execute, for both Start and Resume.
+func (*Host) RegistersBeforeExec() bool { return true }

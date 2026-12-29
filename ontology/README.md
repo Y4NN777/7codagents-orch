@@ -29,3 +29,27 @@ by the operator is a label, never an access grant. It does not import
 external MISHKAN records, infer cross-project links or run a graph server.
 
 Not here: the SQLite schema (ADR-001) or retrieval code.
+
+### Knowledge version identity
+
+The mission's `references` edge and a run's `uses` edge point to the
+same node for an identical scope, note ID, revision and digest. Its ID
+has the form `Knowledge:scope:id:revision@digest`. Selection is recorded
+on the edge. The node stays `untrusted` even when selected. For
+`mission graph --from`, an older ID without the digest resolves only
+when the visible version is unique. Use a full ID when comparing
+versions. Current permissions and source freshness are checked before
+building the projection.
+
+### Skill evidence
+
+A `SkillObservation` belongs to one run (`observedIn`) and one selected
+instruction version (`forSkill`). The existing run-to-version `uses`
+edge records inclusion. A separate `reportedBy` edge records the
+optional self-report. For example, a worker can report `skipped` even
+if the artifact passes. The `checkedBy` edge targets the criterion
+evidence in the latest matching verification for that run. The graph
+retains old verification events as history. It drops this edge when
+the workspace changes and omits affected skill observations when
+source authorization is lost. SHACL validates graph structure. The
+controller checks run identity, receipt currency and source permissions.

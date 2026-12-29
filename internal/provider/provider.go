@@ -24,7 +24,10 @@ const (
 var ErrUnavailable = errors.New("provider unavailable or incompatible")
 var ErrResult = errors.New("provider result unverified")
 
-type Adapter struct{ script string }
+type Adapter struct {
+	script string
+	docker bool
+}
 
 func New(data []byte) (Adapter, error) {
 	if len(data) > 65536 || !strings.HasPrefix(string(data), "# orch-provider-v1\n") || len(data) <= len("# orch-provider-v1\n") {
@@ -32,8 +35,24 @@ func New(data []byte) (Adapter, error) {
 	}
 	return Adapter{script: string(data)}, nil
 }
-func hash(data string) string         { return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(data))) }
-func (p Adapter) Fingerprint() string { return hash(p.script) }
+func hash(data string) string { return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(data))) }
+
+// NewDocker is explicit. Local authorizations never transfer to a container.
+func NewDocker(data []byte) (Adapter, error) {
+	a, err := New(data)
+	if err != nil {
+		return Adapter{}, err
+	}
+	a.docker = true
+	return a, nil
+}
+func (p Adapter) Docker() bool { return p.docker }
+func (p Adapter) Fingerprint() string {
+	if p.docker {
+		return hash("docker-v1\x00" + execution.DockerImage + "\x00" + p.script)
+	}
+	return hash(p.script)
+}
 
 // Compare every output byte during streaming. Never retain provider diagnostics.
 type verifier struct {
@@ -49,12 +68,11 @@ func (v *verifier) Write(b []byte) (int, error) {
 	v.remaining = v.remaining[len(b):]
 	return len(b), nil
 }
-func (p Adapter) Call(parent context.Context, root, id, tool, input string) (string, error) {
-	if _, ok := parent.Deadline(); !ok || !mission.ValidID(id) || len(input) > 1<<20 || p.script == "" {
+
+// Expected computes the v1 tool contract without invoking an adapter.
+func Expected(tool, input string) (string, error) {
+	if len(input) > 1<<20 {
 		return "", ErrUnavailable
-	}
-	if err := parent.Err(); err != nil {
-		return "", err
 	}
 	var expected string
 	switch tool {
@@ -71,6 +89,37 @@ func (p Adapter) Call(parent context.Context, root, id, tool, input string) (str
 	default:
 		return "", ErrUnavailable
 	}
+	return expected, nil
+}
+
+func (p Adapter) Call(parent context.Context, root, id, tool, input string) (string, error) {
+	if _, ok := parent.Deadline(); !ok || !mission.ValidID(id) || len(input) > 1<<20 || p.script == "" {
+		return "", ErrUnavailable
+	}
+	if err := parent.Err(); err != nil {
+		return "", err
+	}
+	expected, err := Expected(tool, input)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	v := &verifier{remaining: expected, stop: cancel}
+	if p.docker {
+		job := execution.DockerJob{Operation: id, Script: p.script, Tool: tool, Input: input}
+		err = job.Run(ctx, v)
+		if errors.Is(err, execution.ErrContainerUnknown) {
+			return "", err
+		}
+		if parent.Err() != nil {
+			return "", parent.Err()
+		}
+		if err != nil || ctx.Err() != nil || v.remaining != "" {
+			return "", ErrResult
+		}
+		return expected, nil
+	}
 	dir, err := os.MkdirTemp(root, "operation-")
 	if err != nil {
 		return "", err
@@ -83,9 +132,6 @@ func (p Adapter) Call(parent context.Context, root, id, tool, input string) (str
 	}
 	args := execution.IsolatedBash("/usr/bin/bwrap", dir, "provider.sh")
 	args = append(args, tool, id)
-	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
-	v := &verifier{remaining: expected, stop: cancel}
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	cmd.Dir = dir
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}

@@ -84,5 +84,6 @@ by hand, and run `scripts/ai-usage.sh --check` before submitting.
 | 2026-12-20 | [2026-12-20 - P0.4 disposable Codex state, free live preflight and reproducible isolation check](docs/ai-usage/2026-12-20-p0.4-isolation-verification.md) | Y4NN777 |
 | 2026-12-20 | [2026-12-20 - P0.4 remaining limits (isolation diagnostics, gated native mission wiring, opt-in local isolation)](docs/ai-usage/2026-12-20-p0.4-limits.md) | Y4NN777 |
 | 2026-12-20 | [2026-12-20 - P0.4 VM isolation validation and authorized live smoke attempts](docs/ai-usage/2026-12-20-p0.4-vm-live-attempt.md) | Y4NN777 |
+| 2026-12-29 | [Managed mission, context, delivery and provider integration](docs/ai-usage/2026-12-29-managed-integration.md) | Y4NN777 |
 
 <!-- END AI-USAGE RECORDS -->

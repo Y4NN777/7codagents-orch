@@ -30,7 +30,7 @@ func auditRestart(in io.Reader, out io.Writer) error {
 			return e
 		}
 		defer os.RemoveAll(dir)
-		fixture, e := newRelease(dir)
+		fixture, e := newArchivedRelease(dir)
 		if e != nil {
 			return e
 		}

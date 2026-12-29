@@ -185,3 +185,49 @@ func TestSkillEvaluation(t *testing.T) {
 		t.Fatal(err, string(data))
 	}
 }
+
+func TestSkillConsolidateCLI(t *testing.T) {
+	profile := t.TempDir()
+	apply := func(args ...string) map[string]any {
+		t.Helper()
+		preview := resultMap(t, skillCall(t, 0, args...))
+		if preview["applied"] != false {
+			t.Fatal(preview)
+		}
+		done := resultMap(t, skillCall(t, 0, append(args, "--approve", preview["approval"].(string))...))
+		if done["approval_digest"] != preview["approval"] || done["applied"] != true {
+			t.Fatal(done)
+		}
+		return done
+	}
+	put := func(p, s string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(s), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"greet", "farewell"} {
+		dir := filepath.Join(t.TempDir(), name)
+		if err := os.MkdirAll(filepath.Join(dir, "references"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		put(filepath.Join(dir, "SKILL.md"), "---\nname: "+name+"\ndescription: words\n---\n"+name)
+		put(filepath.Join(dir, "references", "common"), "hi {{input}}")
+		if name == "farewell" {
+			put(filepath.Join(dir, "references", "exit"), "bye {{input}}")
+		}
+		apply("install", "--profile", profile, "--name", name, "--source", dir)
+	}
+	suite := filepath.Join(t.TempDir(), "cases.json")
+	put(suite, `{"schema_version":"1","cases":[{"resource":"references/common","input":"A","expected":"hi A"},{"resource":"references/exit","input":"B","expected":"bye B"}]}`)
+	merge := apply("consolidate", "--profile", profile, "--name", "greet", "--from", "farewell", "--suite", suite)
+	if merge["comparison"].(map[string]any)["gains"] != float64(1) {
+		t.Fatal(merge)
+	}
+	archive := apply("archive", "--profile", profile, "--name", "farewell", "--into", "greet")
+	if archive["peer_digest"] != merge["after"] || archive["disabled"] != merge["peer_digest"] {
+		t.Fatal(archive)
+	}
+	apply("enable", "--profile", profile, "--name", "farewell")
+	apply("restore", "--profile", profile, "--name", "greet", "--digest", merge["before"].(string))
+}

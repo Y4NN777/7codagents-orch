@@ -209,11 +209,17 @@ func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int6
 			}
 		}
 		runID := fmt.Sprintf("%s-run-%d", missionID, next)
+		if err := checkRedirect(ctx, tx, missionID, next, runID, input); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO attempts(mission_id, attempt, run_id, workspace, argv_json, host, started_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			missionID, next, runID, workspace, string(argvJSON), hostName, formatTime(at)); err != nil {
 			return fmt.Errorf("insert attempt: %w", err)
+		}
+		if err := reserveNative(ctx, tx, missionID, next, hostName, input); err != nil {
+			return err
 		}
 		seq, err := nextSequence(ctx, tx, missionID)
 		if err != nil {
@@ -235,6 +241,22 @@ func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int6
 		}
 		if input.Context != nil {
 			payload["context"] = input.Context
+		}
+		if n := input.Native; n != nil {
+			if n.GatePID != 0 || n.GateIdentity != "" {
+				if n.GatePID <= 0 || strings.TrimSpace(n.GateIdentity) == "" {
+					return store.ErrInvalidRun
+				}
+				payload["exec_gate_pid"] = n.GatePID
+				payload["exec_gate_identity"] = n.GateIdentity
+			}
+			if n.RedirectID != 0 {
+				payload["redirect_id"] = n.RedirectID
+				payload["redirect_digest"] = n.PromptDigest
+			}
+			payload["native_operation"] = n.Operation
+			payload["generation"] = n.Generation
+			payload["reserved_nusd"] = n.Reserve
 		}
 		started = makeEvent(missionID, seq, "run.started", "", at, payload)
 		started.RunID = runID
@@ -588,6 +610,9 @@ func (s *DB) FinishRun(ctx context.Context, missionID, runID string, result stor
 		}
 		if !attempt.Active() {
 			return fmt.Errorf("%w: %q", store.ErrAttemptNotActive, runID)
+		}
+		if err := settleNative(ctx, tx, attempt, result); err != nil {
+			return err
 		}
 		at := now.UTC()
 		reason := strings.TrimSpace(result.Reason)

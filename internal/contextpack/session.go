@@ -53,7 +53,7 @@ func Continue(prev *Checkpoint, session string, m mission.Mission, notes []store
 	if e != nil {
 		return Turn{}, e
 	}
-	for _, mode := range []string{"focused", "full"} {
+	for _, mode := range []string{"focused", "resend"} {
 		opt := o
 		opt.mode = mode
 		if mode == "focused" {
@@ -100,7 +100,7 @@ func continueMode(prev *Checkpoint, session string, m mission.Mission, notes []s
 		data, _ := json.Marshal(n)
 		marks[key] = hash(string(data))
 		if prev != nil && prev.known[key] != "" {
-			if o.mode != "full" && marks[key] == prev.known[key] && !slices.Contains(required, n.ID) {
+			if o.mode != "resend" && marks[key] == prev.known[key] && !slices.Contains(required, n.ID) {
 				c.known[key] = marks[key]
 				t.Reused++
 				continue

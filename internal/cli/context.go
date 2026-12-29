@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -18,6 +19,7 @@ func (a *App) missionContext(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission context")
 	var x enrichment
 	x.flags(fs, "")
+	resume := fs.Bool("history-resume", false, "preview a resumed prompt with JSONL history")
 	id := fs.String("id", "", "mission")
 	scope := fs.String("scope", "", "private, project or shared")
 	query := fs.String("query", "", "required search terms")
@@ -32,8 +34,11 @@ func (a *App) missionContext(open storeOpener, args []string) (any, error) {
 	if !mission.ValidID(*id) || (*scope != "project" && *scope != "private" && *scope != "shared") || strings.TrimSpace(*query) == "" || *limit < 1 || *limit > 1<<20 {
 		return nil, usagef("context requires --id --scope --query and a budget of 1 to 1048576 bytes")
 	}
+	if *resume && (*format == "" || x.history == "" || x.history == "sqlite:start" || x.history == "sqlite:resume") {
+		return nil, usagef("--history-resume needs a rendering and a JSONL history")
+	}
 	if *format != "" {
-		o := contextpack.Options{Scope: *scope, Format: *format, Prefer: *prefer, Budget: *limit, Require: require}
+		o := contextpack.Options{Resumed: *resume, Scope: *scope, Format: *format, Prefer: *prefer, Budget: *limit, Require: require}
 		return withStore(open, func(st store.Store) (any, error) { return a.compileCurrent(st, *id, *query, o, x) })
 	}
 	if x != (enrichment{}) || len(require) > 0 || *prefer != "" {
@@ -98,31 +103,70 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 	}
 	task := m.Goal.Statement + " " + query
 	o.Tokens = x.tokens
+	o.Resumed = o.Resumed || x.history == "sqlite:resume"
+	// Summary text derives only from already disclosed managed turns.
+	// The admission transaction rechecks their entire source lineage.
+	var summary store.SessionSummary
+	if x.summary {
+		summary, err = st.SummarizeNative(ctx, o.Scope, query, id)
+		if err != nil {
+			return empty, storeError(err)
+		}
+		if summary.Runs == 0 {
+			return empty, &codedError{code: ExitBlocked, kind: "context_source", err: contextpack.ErrRequired}
+		}
+	}
+	var expected []string
+	for _, line := range m.Goal.Constraints {
+		if parts := strings.Split(line, ":"); len(parts) == 3 && parts[0] == "skill" && strings.HasPrefix(parts[1], "skill-") && mission.ValidID(parts[1]) {
+			expected = append(expected, parts[1])
+		}
+	}
+	load := func() ([]contextpack.Input, map[string]string, error) {
+		inputs, discovery, e := x.load(task, expected)
+		if e == nil && x.summary {
+			b, err := json.Marshal(summary)
+			if err != nil {
+				return nil, nil, err
+			}
+			inputs = append(inputs, contextpack.Input{ID: store.SessionSummaryInput, Body: string(b)})
+		}
+		if e != nil || x.project == "" {
+			return inputs, discovery, e
+		}
+		// Scoped note references stay in Sources, so budget omissions never
+		// re-enter through a derived graph and launch rechecks every note.
+		g, e := projectGraph(st, id, x.project, nil, nil)
+		if e != nil {
+			return nil, nil, e
+		}
+		b, e := json.Marshal(g)
+		return append(inputs, contextpack.Input{ID: "mishkan-graph", Body: string(b)}), discovery, e
+	}
+	var discovery map[string]string
+	o.Inputs, discovery, err = load()
+	if err != nil {
+		return empty, &codedError{code: ExitBlocked, kind: "context_input", err: contextpack.ErrRequired}
+	}
+	// A request with zero matched skills adds no reporting instructions.
+	x.reports = slices.ContainsFunc(o.Inputs, func(in contextpack.Input) bool { return in.ID == store.SkillReportInput })
 	if x.history != "" || x.workload != "" || x.basis != "" {
-		o.History, err = contextpack.ReadHistory(x.history, x.workload, x.basis)
+		o.History, err = x.readHistory(ctx, st, o.Scope)
 		if err != nil {
 			return empty, &codedError{code: ExitBlocked, kind: "context_history", err: contextpack.ErrHistory}
 		}
 	}
-	load := func() ([]contextpack.Input, error) {
-		inputs, e := x.load(task)
-		if e != nil || x.project == "" {
-			return inputs, e
+	selection := notes
+	if x.summary {
+		// A required note always retains its full text. Only suppress exact
+		// versions already represented by excerpts, never fresh corrections.
+		covered := map[string]bool{}
+		for _, excerpt := range summary.Excerpts {
+			covered[excerpt.Digest] = true
 		}
-		// Scoped note references stay in Sources, so budget omissions never
-		// re-enter through a derived graph and launch rechecks every note.
-		g, e := projectGraph(st, id, x.project, nil)
-		if e != nil {
-			return nil, e
-		}
-		b, e := json.Marshal(g)
-		return append(inputs, contextpack.Input{ID: "mishkan-graph", Body: string(b)}), e
+		selection = slices.DeleteFunc(slices.Clone(notes), func(n store.Note) bool { return covered[n.Digest] && !slices.Contains(o.Require, n.ID) })
 	}
-	o.Inputs, err = load()
-	if err != nil {
-		return empty, &codedError{code: ExitBlocked, kind: "context_input", err: contextpack.ErrRequired}
-	}
-	result, err := a.contextCache.Compile(m, notes, o)
+	result, err := a.contextCache.Compile(m, selection, o)
 	switch {
 	case errors.Is(err, contextpack.ErrBudget):
 		return empty, &codedError{code: ExitBlocked, kind: "context_budget", err: err}
@@ -142,15 +186,22 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 		return empty, storeError(err)
 	}
 	if o.History != nil {
-		history, e := contextpack.ReadHistory(x.history, x.workload, x.basis)
+		history, e := x.readHistory(ctx, st, o.Scope)
 		if e != nil || !reflect.DeepEqual(history, o.History) {
 			return empty, storeError(store.ErrStaleRevision)
 		}
 	}
-	again, loadErr := load()
-	if loadErr != nil || !reflect.DeepEqual(again, o.Inputs) || !reflect.DeepEqual(notes, latest) || current.Revision != m.Revision {
+	if x.summary {
+		again, e := st.SummarizeNative(ctx, o.Scope, query, id)
+		if e != nil || !reflect.DeepEqual(again, summary) {
+			return empty, storeError(store.ErrStaleRevision)
+		}
+	}
+	again, reasons, loadErr := load()
+	if loadErr != nil || !reflect.DeepEqual(reasons, discovery) || !reflect.DeepEqual(again, o.Inputs) || !reflect.DeepEqual(notes, latest) || current.Revision != m.Revision {
 		return empty, storeError(store.ErrStaleRevision)
 	}
+	result.SkillDiscovery = discovery
 	return result, nil
 }
 
@@ -188,4 +239,20 @@ func (r *contextRequest) validate(fs *flag.FlagSet, host, prompt, file string) e
 		return usagef("compiled native launch requires scope, query, reviewed digest and a valid budget without a separate prompt")
 	}
 	return nil
+}
+
+func (x enrichment) readHistory(ctx context.Context, st store.Store, scope string) (*contextpack.History, error) {
+	if x.history != "sqlite:start" && x.history != "sqlite:resume" {
+		return contextpack.ReadHistory(x.history, x.workload, x.basis)
+	}
+	selection := store.EconomicContext{Scope: scope, Resume: x.history == "sqlite:resume", Summary: x.summary, Reports: x.reports}
+	samples, e := st.EconomicEvidence(ctx, x.workload, x.tokens.Model, x.basis, selection)
+	if e != nil {
+		return nil, e
+	}
+	h := &contextpack.History{Workload: x.workload, Basis: x.basis}
+	for _, v := range samples {
+		h.Rows = append(h.Rows, contextpack.Observation{ID: v.RunID, Model: x.tokens.Model, Workload: x.workload, Basis: x.basis, Format: v.Format, Mode: selection.Mode(), USD: float64(v.Cost) / 1e9, Verified: v.Verified})
+	}
+	return h, nil
 }

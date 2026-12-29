@@ -20,7 +20,7 @@ import (
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
-const schemaVersion = 7
+const schemaVersion = 16
 
 // DB is an opened state database.
 type DB struct {
@@ -223,6 +223,63 @@ var migrations = []migration{
 	}},
 	{version: 7, stmts: []string{
 		`ALTER TABLE dispatches ADD COLUMN due INTEGER NOT NULL DEFAULT 0`,
+	}},
+	{version: 8, stmts: []string{
+		`CREATE TABLE native_turns(
+ mission_id TEXT NOT NULL, attempt INTEGER NOT NULL,
+ operation TEXT NOT NULL UNIQUE, generation INTEGER NOT NULL CHECK(generation>=0),
+ assignment TEXT NOT NULL,model TEXT NOT NULL,
+ ceiling INTEGER NOT NULL CHECK(ceiling>0), reserved INTEGER NOT NULL CHECK(reserved>0 AND reserved<=ceiling),
+ charged INTEGER CHECK(charged>=0), artifact TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(mission_id,generation), UNIQUE(mission_id,attempt),
+ FOREIGN KEY(mission_id,attempt) REFERENCES attempts(mission_id,attempt) ON DELETE CASCADE)`,
+	}},
+	{version: 9, stmts: []string{
+		`ALTER TABLE dispatches ADD COLUMN report TEXT CHECK(report IS NULL OR json_valid(report))`,
+	}},
+	{version: 10, stmts: []string{
+		`CREATE TABLE delivery_inbox(channel TEXT NOT NULL,session TEXT NOT NULL,body TEXT NOT NULL CHECK(json_valid(body)),received TEXT NOT NULL,PRIMARY KEY(channel,session))`,
+	}},
+	{version: 11, stmts: []string{
+		`CREATE TABLE dispatch_budgets(series TEXT PRIMARY KEY, ceiling INTEGER NOT NULL CHECK(ceiling>0), reserve INTEGER NOT NULL CHECK(reserve>0 AND reserve<=ceiling))`,
+		`ALTER TABLE dispatches ADD COLUMN series TEXT REFERENCES dispatch_budgets(series)`,
+		`CREATE INDEX dispatch_budget_states ON dispatches(series,state)`,
+	}},
+	{version: 12, stmts: []string{
+		`ALTER TABLE dispatches ADD COLUMN remote INTEGER NOT NULL DEFAULT 0 CHECK(remote IN (0,1))`,
+		`CREATE TABLE dispatch_leases(session TEXT PRIMARY KEY REFERENCES dispatches(session), peer TEXT NOT NULL,channel TEXT NOT NULL,attempt TEXT NOT NULL,expires INTEGER NOT NULL, UNIQUE(peer,channel,attempt))`,
+	}},
+	{version: 13, stmts: []string{
+		`CREATE TABLE dispatch_charges(dispatch_id TEXT PRIMARY KEY REFERENCES dispatches(session), report_digest TEXT NOT NULL, source_digest TEXT NOT NULL UNIQUE, amount INTEGER NOT NULL CHECK(amount>=0), settled TEXT NOT NULL)`,
+	}},
+	{version: 14, stmts: []string{
+		`CREATE TABLE native_charges(
+ operation TEXT PRIMARY KEY NOT NULL REFERENCES native_turns(operation),
+ binding TEXT NOT NULL, source_digest TEXT NOT NULL UNIQUE,
+ amount INTEGER NOT NULL CHECK(amount>=0), settled TEXT NOT NULL)`,
+	}},
+	{version: 15, stmts: []string{
+		`CREATE TABLE dispatch_events(
+ session TEXT NOT NULL REFERENCES dispatches(session), sequence INTEGER NOT NULL CHECK(sequence>0),
+ state TEXT NOT NULL, updated TEXT NOT NULL, baseline INTEGER NOT NULL DEFAULT 0 CHECK(baseline IN (0,1)),
+ PRIMARY KEY(session,sequence))`,
+		`INSERT INTO dispatch_events SELECT session,1,state,updated,1 FROM dispatches`,
+		`CREATE TRIGGER dispatch_created AFTER INSERT ON dispatches BEGIN
+ INSERT INTO dispatch_events(session,sequence,state,updated) VALUES(NEW.session,1,NEW.state,NEW.updated);
+ END`,
+		`CREATE TRIGGER dispatch_changed AFTER UPDATE OF state ON dispatches WHEN OLD.state<>NEW.state BEGIN
+ INSERT INTO dispatch_events(session,sequence,state,updated)
+ SELECT NEW.session,max(sequence)+1,NEW.state,NEW.updated FROM dispatch_events WHERE session=NEW.session;
+ END`,
+	}},
+	{version: 16, stmts: []string{
+		`CREATE TABLE native_redirects(
+ id INTEGER PRIMARY KEY, mission_id TEXT NOT NULL, attempt INTEGER NOT NULL,
+ digest TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending','admitted','withdrawn')),
+ created TEXT NOT NULL, resolved TEXT NOT NULL DEFAULT '', admitted_run TEXT NOT NULL DEFAULT '',
+ FOREIGN KEY(mission_id,attempt) REFERENCES native_turns(mission_id,attempt))`,
+		`CREATE UNIQUE INDEX one_pending_redirect ON native_redirects(mission_id) WHERE state='pending'`,
+		`CREATE INDEX redirect_history ON native_redirects(mission_id,id)`,
 	}},
 }
 

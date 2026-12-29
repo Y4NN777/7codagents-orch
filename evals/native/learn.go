@@ -42,7 +42,9 @@ func learn(in io.Reader, out io.Writer, workload string) error {
 			row.Format = s.Format
 			if s.Turn > 1 {
 				row.Mode = s.Arm
-				if row.Mode == "ranked" {
+				if row.Mode == "full" {
+					row.Mode = "resend"
+				} else if row.Mode == "ranked" {
 					row.Mode = "delta"
 				}
 			}

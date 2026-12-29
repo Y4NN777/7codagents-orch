@@ -32,3 +32,29 @@ func TestGraph(t *testing.T) {
 		t.Fatal("symlink")
 	}
 }
+
+func TestGraphNestedModule(t *testing.T) {
+	root := t.TempDir()
+	for file, body := range map[string]string{
+		"go.mod":               "module demo\n",
+		"main.go":              "package main\nimport _ \"demo/sub/routes\"\n",
+		"sub/go.mod":           "module demo/sub\n",
+		"sub/routes/router.go": "package routes\nfunc Dispatch(){}",
+	} {
+		p := filepath.Join(root, file)
+		if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, entry := range []string{".", "sub/routes"} {
+		if _, err := Graph(root, entry); err != ErrRequired {
+			t.Errorf("entry %q crossed a module boundary, got %v", entry, err)
+		}
+	}
+	if _, err := Graph(filepath.Join(root, "sub"), "routes"); err != nil {
+		t.Fatal("explicit nested root", err)
+	}
+}

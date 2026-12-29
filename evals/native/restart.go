@@ -64,7 +64,7 @@ func runRestart(root, provider string, turn int, out io.Writer, dispatch dispatc
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root || turn < 1 || turn > 5 {
 		return continuity.ErrState
 	}
-	f := release{filepath.Join(root, "work"), filepath.Join(root, "reference"), filepath.Join(root, "context")}
+	f := release{work: filepath.Join(root, "work"), reference: filepath.Join(root, "reference"), context: filepath.Join(root, "context")}
 	dir := filepath.Join(root, "private")
 	if turn == 1 {
 		if e := os.Mkdir(root, 0700); e != nil {
@@ -164,8 +164,10 @@ func runRestart(root, provider string, turn int, out io.Writer, dispatch dispatc
 		}
 		if cost != nil {
 			kind := "focused"
-			if turn == 1 || s.Sent == records {
+			if turn == 1 {
 				kind = "full"
+			} else if s.Sent == records {
+				kind = "resend"
 			}
 			obs := contextpack.Observation{ID: s.SessionHash + "-" + strconv.Itoa(turn), Workload: "release", Basis: basis, Model: model, Format: s.Format, Mode: kind, USD: *cost, Verified: e == nil}
 			if err := contextpack.Record(path, obs); err != nil {

@@ -343,3 +343,41 @@ func TestRunOnStartErrorTerminates(t *testing.T) {
 	}
 	waitGone(t, startedPID, 2*time.Second)
 }
+
+func TestRunBoundsHookAfterChildExit(t *testing.T) {
+	spec := shSpec(t, "exit 0")
+	spec.Timeout = 150 * time.Millisecond
+	release := make(chan struct{})
+	defer close(release)
+	spec.OnStart = func(context.Context, int, string) error { <-release; return nil }
+	done := make(chan struct{})
+	var r Result
+	var e error
+	go func() { defer close(done); r, e = Run(context.Background(), spec) }()
+	select {
+	case <-done:
+		if e != nil || r.Outcome != Exited {
+			t.Fatal(r.Outcome, e)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("exited child left supervisor waiting for OnStart")
+	}
+}
+
+func TestObservedExitBeforeWaitPublication(t *testing.T) {
+	cmd := exec.Command("sh", "-c", "exit 7")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	status := cmd.Wait()
+	if status == nil {
+		t.Fatal("missing failure status")
+	}
+	// Delay the result after the kernel has already reaped the child.
+	published := make(chan error, 1)
+	timer := time.AfterFunc(20*time.Millisecond, func() { published <- status })
+	defer timer.Stop()
+	if got, done := observedExit(cmd.Process, published); !done || got != status {
+		t.Fatal(got, done)
+	}
+}

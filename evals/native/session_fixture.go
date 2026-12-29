@@ -12,10 +12,21 @@ import (
 	"strings"
 )
 
-type release struct{ work, reference, context string }
+type release struct {
+	work, reference, context string
+	archivedGraph            bool
+}
+
+// The recorded sessions predate go_mod_digest. Reproduce their exact wire
+// format only for offline audits, keeping the current graph for live turns.
+func newArchivedRelease(root string) (release, error) {
+	f, err := newRelease(root)
+	f.archivedGraph = true
+	return f, err
+}
 
 func newRelease(root string) (release, error) {
-	r := release{filepath.Join(root, "work"), filepath.Join(root, "reference"), filepath.Join(root, "context")}
+	r := release{work: filepath.Join(root, "work"), reference: filepath.Join(root, "reference"), context: filepath.Join(root, "context")}
 	var ids []string
 	for _, i := range active {
 		ids = append(ids, region(i))
@@ -84,6 +95,13 @@ func (f release) render(i int, model string, cp *contextpack.Checkpoint, session
 	graph, e := contextpack.Graph(f.work, ".")
 	if e != nil {
 		return blank, "", "", e
+	}
+	if f.archivedGraph {
+		field := `,"go_mod_digest":"` + sum([]byte("module dispatch\n")) + `"`
+		if strings.Count(graph.Body, field) != 1 {
+			return blank, "", "", errors.New("archived module manifest drift")
+		}
+		graph.Body = strings.Replace(graph.Body, field, "", 1)
 	}
 	o := contextpack.Options{Scope: "project", Format: format, History: h, Budget: 65536, Tokens: contextpack.TokenBudget{Model: model, Window: 128000, Used: used, Reserve: 8192}, Inputs: append(append(inputs, skills...), graph)}
 	// The worker must read exact field values each turn. Pin the active set

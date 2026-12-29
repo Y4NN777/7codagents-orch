@@ -55,17 +55,15 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 		StderrPath: spec.StderrPath,
 	}
 	// The timeout covers identity lookup, OnStart and the whole process life.
-	var timer *time.Timer
-	var timeoutCh <-chan time.Time
+	// A separate timer could cancel the hook just before its own deadline.
+	// Share the same notification and distinguish parent cancellation by cause.
+	timeoutCause := errors.New("execution timeout")
+	var hookCtx context.Context
+	var cancelHook context.CancelFunc
 	if spec.Timeout > 0 {
-		timer = time.NewTimer(spec.Timeout)
-		defer timer.Stop()
-		timeoutCh = timer.C
-	}
-	hookCtx, cancelHook := context.WithCancel(ctx)
-	if spec.Timeout > 0 {
-		cancelHook()
-		hookCtx, cancelHook = context.WithTimeout(ctx, spec.Timeout)
+		hookCtx, cancelHook = context.WithTimeoutCause(ctx, spec.Timeout, timeoutCause)
+	} else {
+		hookCtx, cancelHook = context.WithCancel(ctx)
 	}
 	defer cancelHook()
 
@@ -97,12 +95,6 @@ loop:
 		if processDone && onStartCh == nil {
 			break
 		}
-		var ctxDone <-chan struct{}
-		var tCh <-chan time.Time
-		if !processDone {
-			ctxDone = ctx.Done()
-			tCh = timeoutCh
-		}
 		select {
 		case err := <-onStartCh:
 			onStartCh = nil
@@ -123,37 +115,22 @@ loop:
 			waitCh = nil
 			processDone = true
 			_ = syscall.Kill(-result.PID, syscall.SIGKILL)
-		case <-ctxDone:
-			// If the process already exited, its observed exit wins over a
-			// simultaneous cancellation.
-			select {
-			case waitErr = <-waitCh:
-				waitCh = nil
-				processDone = true
+		case <-hookCtx.Done():
+			// A child already reaped keeps its exit status. Never wait past
+			// the deadline for a callback that ignores its context.
+			if processDone {
+				break loop
+			}
+			if observed, exited := observedExit(cmd.Process, waitCh); exited {
+				waitErr = observed
 				_ = syscall.Kill(-result.PID, syscall.SIGKILL)
-				continue
-			default:
+				break loop
 			}
 			result.Outcome = Cancelled
-			waitErr = terminateGroup(result.PID, spec.GracePeriod, waitCh)
-			processDone = true
-			cancelHook()
-			break loop
-		case <-tCh:
-			// If the process already exited, its observed exit wins over a
-			// simultaneous timeout.
-			select {
-			case waitErr = <-waitCh:
-				waitCh = nil
-				processDone = true
-				_ = syscall.Kill(-result.PID, syscall.SIGKILL)
-				continue
-			default:
+			if context.Cause(hookCtx) == timeoutCause {
+				result.Outcome = TimedOut
 			}
-			result.Outcome = TimedOut
 			waitErr = terminateGroup(result.PID, spec.GracePeriod, waitCh)
-			processDone = true
-			cancelHook()
 			break loop
 		}
 	}
@@ -181,6 +158,28 @@ loop:
 const killReapTimeout = time.Second
 
 var errProcessNotReaped = errors.New("process not reaped after SIGKILL")
+
+// Wait can reap the child before its goroutine publishes the exit status.
+// Probe the original process handle before attributing an exit to a stop.
+// A live child still takes the normal termination path, even if its TERM
+// handler later exits successfully.
+func observedExit(process *os.Process, waitCh <-chan error) (error, bool) {
+	select {
+	case err := <-waitCh:
+		return err, true
+	default:
+	}
+	err := process.Signal(syscall.Signal(0))
+	if !errors.Is(err, os.ErrProcessDone) && !errors.Is(err, syscall.ESRCH) {
+		return nil, false
+	}
+	select {
+	case err := <-waitCh:
+		return err, true
+	case <-time.After(killReapTimeout):
+		return fmt.Errorf("%w: pid %d", errProcessNotReaped, process.Pid), true
+	}
+}
 
 // terminateGroup signals the process group and the direct child, waits up to
 // grace, then forces both. Signalling the direct PID too covers a child that

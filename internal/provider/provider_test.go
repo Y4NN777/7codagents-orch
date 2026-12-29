@@ -58,3 +58,44 @@ func TestProviderProcess(t *testing.T) {
 		t.Fatal(files, err)
 	}
 }
+
+func TestProviderDocker(t *testing.T) {
+	data, err := os.ReadFile("../../providers/reference.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	native, err := New(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := NewDocker(data)
+	if err != nil || p.Fingerprint() == native.Fingerprint() || native.Fingerprint() != hash(string(data)) {
+		t.Fatal("backend binding", err)
+	}
+	if _, err = NewDocker(nil); err == nil {
+		t.Fatal("accepted unversioned script")
+	}
+	if os.Getenv("ORCH_VERIFY_DOCKER") != "1" {
+		t.Skip("requires pinned image")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	root := t.TempDir()
+	out, err := p.Call(ctx, root, "A", Upper, "abé\x00")
+	if err != nil || out != "ABé\x00" {
+		t.Fatal(out, err)
+	}
+	out, err = p.Call(ctx, root, "B", Digest, out)
+	if err != nil || out != hash("ABé\x00") {
+		t.Fatal(out, err)
+	}
+	for _, body := range []string{"printf BAD", "exit 0", "printf ABC; exit 1", "head -c 1048577 /dev/zero"} {
+		bad, err := NewDocker([]byte("# orch-provider-v1\n" + body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if value, err := bad.Call(ctx, root, "C", Upper, "abc"); !errors.Is(err, ErrResult) || value != "" {
+			t.Fatal(body, err)
+		}
+	}
+}

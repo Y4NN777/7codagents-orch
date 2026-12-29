@@ -27,9 +27,9 @@ Run `./scripts/check.sh` for the repository checks.
 | Goal | Start here |
 | --- | --- |
 | Run a supervised task | [Host setup](CLI.md#build-and-inspect), [policies](../policies/README.md) and [native file verification](CLI.md#verify-native-working-files) |
-| Coordinate local work | [Bounded parallel assignments](CLI.md#coordinated-local-assignments), [workflow checks](CLI.md#local-workflow-checks) and [one-time scheduling](CLI.md#one-time-scheduling-and-supervision) |
-| Manage skills | [Discover packages](CLI.md#portable-skill-discovery), [review changes](CLI.md#review-a-profile-change) and [compare versions](CLI.md#matched-skill-evaluation) |
-| Reuse project knowledge | [Scoped notes](CLI.md#scoped-mission-memory), [mission graphs](CLI.md#mission-knowledge-graph) and [token budgets](CLI.md#token-budgets-and-local-context) |
+| Coordinate local work | [Bounded parallel assignments](CLI.md#coordinated-local-assignments), [workflow checks](CLI.md#local-workflow-checks) and [recurring workflows](CLI.md#recurring-local-workflows) |
+| Manage skills | [Discover packages](CLI.md#portable-skill-discovery), [review changes](CLI.md#review-a-profile-change), [trace usage and evidence](CLI.md#mission-skill-feedback) and [compare versions](CLI.md#matched-skill-evaluation) |
+| Reuse project knowledge | [Scoped notes and session search](CLI.md#scoped-mission-memory), [mission graphs](CLI.md#mission-knowledge-graph) and [token budgets](CLI.md#token-budgets-and-local-context) |
 | Compare model inputs | [Markdown, JSON and TOON](CLI.md#adaptive-context), [cost-aware selection](CLI.md#cost-aware-selection) and [recorded trials](../evals/README.md) |
 
 ## Native execution and limits
@@ -40,10 +40,36 @@ boundary limits filesystem writes while leaving the host root readable
 and the network available. Keep untrusted work and private credentials
 separate. See the [CLI guide](CLI.md) and [security guidance](../SECURITY.md).
 
-The [Go controller](CLI.md#durable-controller-restart) can restore
-encrypted state for a verified native session. The standalone mission CLI
-does not resume native sessions. It can read reviewed cost histories.
-Automatic cost recording is exercised by the native evaluation harness.
+[Managed native turns](CLI.md#managed-native-turns) support opt-in
+encrypted checkpoints, mission budgets and SQLite cost history.
+An operator can [redirect the next turn](CLI.md#redirecting-a-native-mission)
+with a reviewed prompt or compiled context. A [dedicated mTLS grant](CLI.md#authorizing-a-remote-redirect) can authorize one remote request.
+[Final billing](CLI.md#native-billing-reconciliation) reconciles
+individual charges and keeps provider estimates available for comparison.
+Process restarts require the same profile and protected state. [Git integration](CLI.md#concurrent-git-integration)
+combines disjoint worker commits on a dedicated reference with rollback.
+[Batch preparation](CLI.md#integrating-approved-batch-results) builds
+sibling commits from approved task outputs and checks their digests.
+[Edit bundles](CLI.md#deletions-and-executable-modes) pin the original
+Git blob and mode for deletions and executable changes.
+A [remote worker](CLI.md#distributed-workflow-leases) can claim budgeted work over mutual TLS and submit a report for local review.
+[Workflow events](CLI.md#workflow-events) let an operator follow a local or remote session and resume after disconnection.
+A [delivery channel](CLI.md#result-delivery) can send workflow summaries to another controller over mutual TLS.
 The [optional process provider](CLI.md#optional-process-provider)
-uses a deterministic fixture. Authenticated external delegation and
-general source merging are still open.
+supports [scoped MCP tools](CLI.md#scoped-mcp-tools) through a deterministic fixture. Workflow provider tools can also run in [isolated Docker containers](CLI.md#docker-provider-execution).
+
+[7orchbridge](https://github.com/Y4NN777/7orchbridge) owns the Agent Zero runtime integration.
+The [optional bridge build](CLI.md#agent-zero-browser-capture) supports verified local browser captures over MCP
+and [opt-in message delegation](CLI.md#agent-zero-message-delegation).
+The [local qualification](implementation.md#agent-zero-discovery-boundary) also covers context persistence and grant withdrawal.
+Model-backed delegation and automatic delivery to a shared branch remain open.
+
+
+## Managed integration checks
+
+The [managed integration checks](verification/managed-integration.md)
+cover reviewed session summaries, skill consolidation, offline MCP
+registration and result delivery between Docker containers.
+For a native mission, follow the [managed turn guide](CLI.md#managed-native-turns).
+The [qualification record](verification/managed-integration.md#native-checkpoint)
+lists which provider sessions have resumed successfully.

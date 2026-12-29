@@ -72,6 +72,10 @@ func runStub() int {
 	}
 	wantArgs := []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "default"}
 	resumeArgs := []string{"-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "default", "--resume", "sess-stub-1"}
+	if os.Getenv("TEST_MANAGED_ARGS") == "1" {
+		wantArgs = append(wantArgs, "--model", "fixture-model", "--max-budget-usd", "0.125000001")
+		resumeArgs = append(resumeArgs, "--model", "fixture-model", "--max-budget-usd", "0.125000001")
+	}
 	if !reflect.DeepEqual(args, wantArgs) && !(os.Getenv("ORCH_CLAUDE_STUB_ALLOW_RESUME") == "1" && reflect.DeepEqual(args, resumeArgs)) {
 		fmt.Fprintf(os.Stderr, "stub: unexpected argv %q\n", args)
 		return 2
@@ -1399,4 +1403,74 @@ func processAliveOrZombie(pid int) bool {
 	}
 	state := text[idx+2]
 	return state != 'Z' && state != 'X'
+}
+
+func TestManagedArgs(t *testing.T) {
+	h := stubHost(t, "success", "TEST_MANAGED_ARGS=1")
+	spec := stubSpec(t)
+	spec.Model = "fixture-model"
+	spec.MaxCostNUSD = 125000001
+	_, stream, err := h.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := hosttest.Collect(t, stream)
+	if last := events[len(events)-1]; last.Payload["result"] != "success" {
+		t.Fatal(last)
+	}
+	resume := stubResumeSpec(t)
+	resume.RunID = "M-001-run-2"
+	resume.Attempt = 2
+	resume.Model = spec.Model
+	resume.MaxCostNUSD = 125000001
+	_, stream, err = h.Resume(resume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events = hosttest.Collect(t, stream)
+	if last := events[len(events)-1]; last.Payload["result"] != "success" {
+		t.Fatal(last)
+	}
+	spec.Model = "--other"
+	if _, _, err = h.Start(spec); err == nil {
+		t.Fatal("invalid model")
+	}
+}
+
+func TestRegistrationGate(t *testing.T) {
+	h := stubHost(t, "success")
+	denied := errors.New("registration denied")
+	calls := 0
+	record := func(pid int, id string) error {
+		if pid <= 0 || id == "" {
+			t.Fatal("empty process identity")
+		}
+		calls++
+		return denied
+	}
+	launch := stubSpec(t)
+	launch.RegisterProcess = record
+	if _, _, err := h.Start(launch); !errors.Is(err, denied) {
+		t.Fatal(err)
+	}
+	resume := stubResumeSpec(t)
+	resume.RunID = "retry"
+	resume.Attempt = 2
+	resume.RegisterProcess = record
+	if _, _, err := h.Resume(resume); !errors.Is(err, denied) {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatal(calls)
+	}
+	var pid int
+	launch.RegisterProcess = func(n int, id string) error { pid = n; return nil }
+	handle, stream, err := h.Start(launch)
+	if err != nil || handle.PID != pid {
+		t.Fatal(handle, err)
+	}
+	events := hosttest.Collect(t, stream)
+	if events[len(events)-1].Payload["outcome"] != host.OutcomeExited {
+		t.Fatal(events)
+	}
 }

@@ -34,7 +34,7 @@ func withStore(open storeOpener, fn func(store.Store) (any, error)) (any, error)
 // flags and arguments before opening the state database.
 func (a *App) missionCmd(args []string) (any, error) {
 	if len(args) == 0 {
-		return nil, usagef("mission requires a subcommand: create | show | transition | events | task | dag | run | attempts | reconcile | verify | readiness | approve | trace | graph | context")
+		return nil, usagef("mission requires a subcommand: create | show | transition | events | task | dag | run | redirect | attempts | reconcile | verify | readiness | approve | trace | graph | context")
 	}
 	open := storeOpener(a.openStore)
 	switch args[0] {
@@ -42,6 +42,10 @@ func (a *App) missionCmd(args []string) (any, error) {
 		return missionCreate(open, args[1:])
 	case "context":
 		return a.missionContext(open, args[1:])
+	case "improve":
+		return missionImprove(open, args[1:])
+	case "feedback":
+		return missionFeedback(open, args[1:])
 	case "graph":
 		return missionGraph(open, args[1:])
 	case "trace":
@@ -56,8 +60,14 @@ func (a *App) missionCmd(args []string) (any, error) {
 		return missionTask(open, args[1:])
 	case "dag":
 		return missionDAG(open, args[1:])
+	case "redirect":
+		return missionRedirect(open, args[1:])
 	case "run":
 		return a.missionRun(open, args[1:])
+	case "settle":
+		return missionSettle(open, args[1:])
+	case "budget":
+		return missionBudget(open, args[1:])
 	case "attempts":
 		return missionAttempts(open, args[1:])
 	case "verify", "readiness", "approve":
@@ -337,6 +347,10 @@ func missionAttempts(open storeOpener, args []string) (any, error) {
 // storeError maps port errors to stable exit codes and machine kinds.
 func storeError(err error) error {
 	switch {
+	case errors.Is(err, store.ErrRedirect):
+		return &codedError{code: ExitBlocked, kind: "native_redirect", err: err}
+	case errors.Is(err, store.ErrBudget):
+		return &codedError{code: ExitBlocked, kind: "budget", err: err}
 	case errors.Is(err, policy.ErrDenied):
 		return &codedError{code: ExitBlocked, kind: "policy_denied", err: err}
 	case errors.Is(err, store.ErrVerification):
