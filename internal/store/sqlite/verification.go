@@ -41,13 +41,30 @@ func verificationState(ctx context.Context, tx *sql.Tx, id string, revision int6
 	if err != nil {
 		return m, a, last, err
 	}
-	if a.Host != "" && a.Host != "fake" {
-		return m, a, last, fmt.Errorf("%w: only trusted local and fake attempts may run local checks", store.ErrVerification)
-	}
 	if a.Active() || a.Outcome != store.RunExited || last.RunID != a.RunID || last.Attempt != a.Attempt || source != "controller" || hostID != "" || (last.Type != "run.terminated" && last.Type != "verification.completed") {
 		return m, a, last, store.ErrVerification
 	}
 	return m, a, last, nil
+}
+
+// Select policy from the controller's durable attempt and run.started event.
+// Provider observations and workspace files cannot select the trusted profile.
+func verificationProfile(ctx context.Context, tx *sql.Tx, a store.Attempt) (verification.Profile, error) {
+	switch a.Host {
+	case "", "fake":
+		return verification.Profile{}, nil
+	case "codex", "claude-code":
+		var base workspace.Artifact
+		err := tx.QueryRowContext(ctx, `SELECT coalesce(json_extract(payload_json,'$.base_revision'),''),coalesce(json_extract(payload_json,'$.base_digest'),'')
+ FROM events WHERE mission_id=? AND run_id=? AND attempt=? AND type='run.started'
+ AND host_event_id='' AND source='controller'`, a.MissionID, a.RunID, a.Attempt).Scan(&base.Revision, &base.Digest)
+		if err != nil || base.Revision == "" || base.Digest == "" {
+			return verification.Profile{}, fmt.Errorf("%w: missing native input baseline", store.ErrVerification)
+		}
+		return verification.Native(base), nil
+	default:
+		return verification.Profile{}, fmt.Errorf("%w: unknown verification profile", store.ErrVerification)
+	}
 }
 
 // Verify runs the checks outside the write transaction. Revalidate the
@@ -56,15 +73,19 @@ func (s *DB) Verify(ctx context.Context, id string, revision int64) (mission.Eve
 	var m mission.Mission
 	var a store.Attempt
 	var last, event mission.Event
+	var profile verification.Profile
 	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
 		var err error
 		m, a, last, err = verificationState(ctx, tx, id, revision)
+		if err == nil {
+			profile, err = verificationProfile(ctx, tx, a)
+		}
 		return err
 	})
 	if err != nil {
 		return event, err
 	}
-	report, err := verification.Run(ctx, a.Workspace, m.Goal)
+	report, err := profile.Run(ctx, a.Workspace, m.Goal)
 	if err != nil {
 		return event, fmt.Errorf("%w: %v", store.ErrVerification, err)
 	}
@@ -81,7 +102,7 @@ func (s *DB) Verify(ctx context.Context, id string, revision int64) (mission.Eve
 		receipt := map[string]any{
 			"schema_version": "1", "receipt_id": event.EventID,
 			"artifact":     map[string]any{"artifact_id": a.RunID, "git_revision": report.Artifact.Revision, "digest": report.Artifact.Digest, "dirty": report.Artifact.Dirty},
-			"verifier":     map[string]any{"identity": "orch/local-bash-v1", "run_id": event.EventID},
+			"verifier":     map[string]any{"identity": profile.Identity(), "run_id": event.EventID},
 			"verification": map[string]any{"started_at": report.Started, "finished_at": report.Finished, "input_digest": report.Artifact.Digest},
 			"criteria":     report.Criteria, "decision": report.Decision,
 		}
@@ -111,6 +132,10 @@ func (s *DB) Approve(ctx context.Context, id string, revision int64, receiptID s
 			Receipt  struct {
 				ID       string `json:"receipt_id"`
 				Decision string `json:"decision"`
+				Verifier struct {
+					Identity string `json:"identity"`
+					Run      string `json:"run_id"`
+				} `json:"verifier"`
 				Artifact struct {
 					Run      string `json:"artifact_id"`
 					Dirty    bool   `json:"dirty"`
@@ -132,7 +157,14 @@ func (s *DB) Approve(ctx context.Context, id string, revision int64, receiptID s
 				return store.ErrVerification
 			}
 		}
-		actual, err := workspace.Fingerprint(a.Workspace)
+		profile, err := verificationProfile(ctx, tx, a)
+		if err != nil {
+			return err
+		}
+		if r.Verifier.Identity != profile.Identity() || r.Verifier.Run != receiptID {
+			return store.ErrVerification
+		}
+		actual, err := profile.Fingerprint(a.Workspace)
 		if err != nil || actual.Dirty != r.Artifact.Dirty || actual.Digest != r.Artifact.Digest || actual.Revision != r.Artifact.Revision {
 			return fmt.Errorf("%w: artifact changed or unavailable", store.ErrVerification)
 		}

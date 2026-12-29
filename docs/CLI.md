@@ -6,7 +6,7 @@ paths. They do not prove a completed feature mission. `host probe --adapter
 claude` or `codex` runs the local CLI version check and a harmless isolation
 boundary probe; native hosts are wired into `mission run` only behind explicit
 `--native-opt-in` plus a verified isolation boundary. One [live Codex adapter smoke](verification/P0.4-codex-live.md)
-passed launch and resume. Claude remains unverified. Normal checks never
+passed launch and resume. [Claude Code](verification/P0.4-claude-live.md) also passed with a temporary writable profile. Normal checks never
 invoke a provider.
 
 ## Build and inspect
@@ -380,3 +380,38 @@ are metadata. The digest includes relative names, empty directories, regular
 file permissions and bytes, including untracked or ignored files. Symlinks,
 nested repositories and special files are unsupported. See the
 [verification record](verification/P0.5-local.md) for scope and limits.
+
+## Verify native working files
+
+The same pinned criteria, `mission verify` and `mission approve` commands
+apply to new Codex and Claude Code attempts. Pin reviewed scripts before
+launch, ask the worker to leave edits uncommitted on the initial main
+branch, and inspect the receipt before approving. A native launch now
+records the controller's original Git revision and artifact digest before
+starting the worker. Input files must fit the verification limits above.
+Earlier attempts without this baseline cannot be approved.
+
+The controller chooses the verifier from the stored host. For native results
+it requires `orch/isolated-bash-v1`. It never falls back to the trusted local
+profile. A host without usable system `/usr/bin/bwrap`, Linux namespaces or
+the expected merged-/usr layout cannot produce a passing native receipt.
+The verifier does not use the worker's launcher override. Each check sees a
+read-only /artifact, private /tmp and system executables and libraries. It
+cannot rely on Internet access, installed services, project Git metadata or
+the operator's home directory.
+
+The receipt's Git revision identifies the controller's launch baseline.
+Dirty indicates that the artifact digest differs from that baseline.
+Verification and approval require the original loose main ref. A commit,
+checkout or packed ref is unsupported in this profile. Keep the controller's
+database and temporary directories outside the worker tree, and stop writers
+before verification. The result covers the copied files, not Git internals.
+
+Run the local native-verifier tests without invoking a provider:
+
+```bash
+ORCH_VERIFY_ISOLATION=1 go test -race -count=1 ./internal/verification ./internal/cli \
+  -run 'Test(NativeRealIsolation|NoLocalFallback|NativeVerification)$'
+```
+
+See [P0.5 native evidence and limits](verification/P0.5-native.md).

@@ -23,7 +23,7 @@ type Store interface {
 	Events(ctx context.Context, missionID string, afterSequence int64) ([]mission.Event, error)
 	ValidateDAG(ctx context.Context, missionID string) ([]string, error)
 	BeginRun(ctx context.Context, missionID string, expectRevision int64, workspace string, argv []string, now time.Time) (mission.Mission, Attempt, mission.Event, error)
-	BeginHostRun(ctx context.Context, missionID string, expectRevision int64, workspace string, argv []string, hostName string, now time.Time) (mission.Mission, Attempt, mission.Event, error)
+	BeginHostRun(ctx context.Context, missionID string, expectRevision int64, workspace HostWorkspace, argv []string, hostName string, now time.Time) (mission.Mission, Attempt, mission.Event, error)
 	RecordProcess(ctx context.Context, missionID, runID string, pid int, pidStart string) error
 	RecordNativeSession(ctx context.Context, missionID, runID, sessionID string) error
 	AppendObservation(ctx context.Context, missionID string, observation Observation) (mission.Event, bool, error)
@@ -53,3 +53,11 @@ var (
 	ErrObservationConflict = errors.New("observation identity conflicts with recorded event")
 	ErrIdentityConflict    = errors.New("attempt identity conflicts with recorded value")
 )
+
+// HostWorkspace identifies the controller-created input before an adapter
+// starts. A missing baseline cannot authorize verification of native output.
+type HostWorkspace struct {
+	Root     string
+	Revision string
+	Digest   string
+}
