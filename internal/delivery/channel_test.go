@@ -328,3 +328,39 @@ func TestRemoteRedirect(t *testing.T) {
 		t.Fatal("revoked", err)
 	}
 }
+
+func TestInterruptedLeaseReport(t *testing.T) {
+	ctx, db, server, worker, config := channelFixture(t)
+	worker.Mode = "worker"
+	worker.Sessions = []string{"early"}
+	server.Mode, server.Sessions = worker.Mode, worker.Sessions
+	if err := os.Rename(config("next", server), filepath.Join(filepath.Dir(server.Cert), "server")); err != nil {
+		t.Fatal(err)
+	}
+	path := config("worker", worker)
+	if _, err := db.ScheduleRemote(ctx, "early", worker.Contract, 1, 0, 1, 10, 7); err != nil {
+		t.Fatal(err)
+	}
+	send := func(action string, r *workflow.Report) error {
+		_, err := worker.Work(ctx, path, action, "early", strings.Repeat("b", 32), r)
+		return err
+	}
+	if err := send("claim", nil); err != nil {
+		t.Fatal(err)
+	}
+	r := workflow.Report{Digest: worker.Contract}
+	if validReport(r) {
+		t.Error("missing steps would be stored as null")
+	}
+	r.Steps = []workflow.Result{}
+	for range 2 {
+		if err := send("report", &r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := db.DispatchReport(ctx, "early")
+	expected, _ := json.Marshal(r)
+	if err != nil || string(raw) != string(expected) {
+		t.Fatal(err, string(raw))
+	}
+}

@@ -101,6 +101,8 @@ func RunWithProvider(parent context.Context, p policy.Profile, w Spec, adapter *
 		return r, ErrInvalid
 	}
 	r.Digest = digest(string(raw))
+	// A timeout before the first step still needs a transmissible report.
+	r.Steps = make([]Result, 0, len(w.Steps))
 	dir, err := os.MkdirTemp(p.WorkspaceRoot, "orch-flow-")
 	if err != nil {
 		return r, err

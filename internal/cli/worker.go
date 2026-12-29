@@ -145,7 +145,7 @@ func matchesFailure(w workflow.Spec, r workflow.Report, fingerprint string) bool
 }
 func matchesSteps(w workflow.Spec, r workflow.Report, fingerprint, expected string) bool {
 	raw, e := json.Marshal(w)
-	if e != nil || r.Digest != delivery.Digest(raw) || len(r.Steps) == 0 || len(r.Steps) > len(w.Steps) {
+	if e != nil || r.Digest != delivery.Digest(raw) || r.Steps == nil || len(r.Steps) > len(w.Steps) {
 		return false
 	}
 	if !w.ConsistentOutputs(r.Steps) {
@@ -176,6 +176,11 @@ func matchesSteps(w workflow.Spec, r workflow.Report, fingerprint, expected stri
 			return false
 		}
 		previous = item.Output
+	}
+	// A deadline may expire before the first step or between two steps.
+	// A completed prefix can only support a negative review if work remains.
+	if !r.Passed {
+		return previous == "" || len(r.Steps) < len(w.Steps)
 	}
 	return previous == expected
 }

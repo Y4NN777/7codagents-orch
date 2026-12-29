@@ -27,7 +27,7 @@ var hexDigest = regexp.MustCompile("^[0-9a-f]{64}$")
 // Check the wire shape and digest chain. A valid receipt is still
 // untrusted until the scheduling controller reviews it.
 func validReport(r workflow.Report) bool {
-	if !hash.MatchString(r.Digest) || len(r.Steps) > 32 || r.Passed && len(r.Steps) == 0 {
+	if !hash.MatchString(r.Digest) || r.Steps == nil || len(r.Steps) > 32 || r.Passed && len(r.Steps) == 0 {
 		return false
 	}
 	for i, s := range r.Steps {
