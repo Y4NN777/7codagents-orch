@@ -21,6 +21,8 @@ type holdoutArm struct {
 	Order               int     `json:"order"`
 }
 type holdoutFold struct {
+	TrainOn    string                `json:"train_on,omitempty"`
+	TestOn     string                `json:"test_on,omitempty"`
 	Provider   string                `json:"provider"`
 	Basis      string                `json:"basis"`
 	Stage      string                `json:"stage"`
@@ -40,6 +42,42 @@ func holdoutLong(in io.Reader, out io.Writer) error {
 	if err != nil || len(data) > limit {
 		return contextpack.ErrHistory
 	}
+	return replayCatalog(data, out, nil)
+}
+
+// holdoutWorkload freezes the matched handoff series before evaluating the
+// entire catalog. This experimental transfer never alters a live history.
+func holdoutWorkload(in io.Reader, out io.Writer) error {
+	const size = 4 << 20
+	data, err := io.ReadAll(io.LimitReader(in, size+1))
+	if err != nil || len(data) > size {
+		return contextpack.ErrHistory
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	byProvider := map[string][]trial{}
+	// Four two-agent chains followed by two matched Codex controls.
+	for i := 0; i < 4*2+2; i++ {
+		var t trial
+		if err := dec.Decode(&t); err != nil {
+			return err
+		}
+		if t.Long != nil || t.Chain == nil {
+			return contextpack.ErrHistory
+		}
+		var usage totals
+		if err := usage.addLong(t); err != nil {
+			return err
+		}
+		byProvider[t.Provider] = append(byProvider[t.Provider], t)
+	}
+	split := dec.InputOffset()
+	if err := matched(bytes.NewReader(data[:split]), io.Discard); err != nil {
+		return err
+	}
+	return replayCatalog(data[split:], out, byProvider)
+}
+
+func replayCatalog(data []byte, out io.Writer, training map[string][]trial) error {
 	if err := auditLong(bytes.NewReader(data), io.Discard); err != nil {
 		return err
 	}
@@ -73,22 +111,38 @@ func holdoutLong(in io.Reader, out io.Writer) error {
 		}
 		err := eachLongExample(provider, "/tmp/holdout", func(step int, m mission.Mission, notes []store.Note) error {
 			h := contextpack.History{Workload: "catalog", Basis: basis}
-			for i, arm := range arms {
-				if i == step {
-					continue
+			trainOn, testOn := "", ""
+			samples := len(columns) - 1
+			if training != nil {
+				trainOn, testOn = "handoff", "catalog"
+				h.Workload = trainOn
+				rows := training[provider]
+				samples = len(rows) / 2
+				for i, t := range rows {
+					cost := t.ReportedUSD
+					if provider == "codex" {
+						cost = t.EstimatedUSD
+					}
+					h.Rows = append(h.Rows, contextpack.Observation{ID: fmt.Sprintf("handoff-%d", i), Model: model, Workload: h.Workload, Basis: basis, Format: t.Arm, Mode: "full", USD: *cost, Verified: true})
 				}
-				for _, format := range []string{"markdown", "json", "toon"} {
-					h.Rows = append(h.Rows, contextpack.Observation{ID: fmt.Sprintf("%d-%s", i, format), Model: model, Workload: h.Workload, Basis: basis, Format: format, Mode: "full", USD: arm[format].USD, Verified: true})
+			} else {
+				for i, arm := range arms {
+					if i == step {
+						continue
+					}
+					for _, format := range []string{"markdown", "json", "toon"} {
+						h.Rows = append(h.Rows, contextpack.Observation{ID: fmt.Sprintf("%d-%s", i, format), Model: model, Workload: h.Workload, Basis: basis, Format: format, Mode: "full", USD: arm[format].USD, Verified: true})
+					}
 				}
 			}
 			r, err := contextpack.Compile(m, notes, contextpack.Options{Scope: "project", Format: "auto", Budget: 65536, Tokens: contextpack.TokenBudget{Model: model, Window: 128000, Reserve: 8192}, History: &h})
 			if err != nil {
 				return err
 			}
-			if len(r.Sources) != records || r.Economy == nil || r.Economy.Samples != len(columns)-1 {
+			if len(r.Sources) != records || r.Economy == nil || r.Economy.Samples != samples {
 				return contextpack.ErrHistory
 			}
-			folds = append(folds, holdoutFold{Provider: provider, Basis: basis, Stage: columns[step], Selected: r.Format, Sources: len(r.Sources), Training: len(h.Rows), Prediction: r.Economy.PerSuccess, Arms: arms[step]})
+			folds = append(folds, holdoutFold{TrainOn: trainOn, TestOn: testOn, Provider: provider, Basis: basis, Stage: columns[step], Selected: r.Format, Sources: len(r.Sources), Training: len(h.Rows), Prediction: r.Economy.PerSuccess, Arms: arms[step]})
 			return nil
 		})
 		if err != nil {

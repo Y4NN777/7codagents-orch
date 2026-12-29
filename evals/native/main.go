@@ -269,8 +269,12 @@ func (t *trial) run() error {
 	return t.managed(app, root, src, dst, g)
 }
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "--holdout-long" {
-		if err := holdoutLong(os.Stdin, os.Stdout); err != nil {
+	if len(os.Args) == 2 && (os.Args[1] == "--holdout-long" || os.Args[1] == "--holdout-workload") {
+		replay := holdoutLong
+		if os.Args[1] == "--holdout-workload" {
+			replay = holdoutWorkload
+		}
+		if err := replay(os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
