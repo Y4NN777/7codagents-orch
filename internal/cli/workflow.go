@@ -136,15 +136,25 @@ func (a *App) workflowCommand(args []string) (any, error) {
 				}
 			}
 			reserved := false
-			report, err := workflow.RunWithProvider(ctx, p, w, adapter, func() error {
+			live, stop := context.WithCancel(ctx)
+			defer stop()
+			joined := make(chan struct{})
+			report, err := workflow.RunWithProvider(live, p, w, adapter, func() error {
 				if err := st.Reserve(ctx, *session, contract); err != nil {
 					return storeError(err)
 				}
 				reserved = true
+				go func() {
+					defer close(joined)
+					supervise(live, stop, st, *session)
+				}()
 				return nil
 			})
 			if reserved {
+				stop()
+				<-joined
 				if saveErr := st.FinishDispatch(ctx, *session, contract, err == nil && report.Passed); saveErr != nil {
+					report.Passed = false
 					return report, storeError(saveErr)
 				}
 			}
@@ -194,6 +204,25 @@ func awaitDispatch(ctx context.Context, st store.Store, id, contract string) err
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(delay):
+		}
+	}
+}
+
+// Stop work on lost authority or an unreadable reservation. A successful
+// stop request alone never claims that all external effects have ceased.
+func supervise(ctx context.Context, stop context.CancelFunc, st store.Store, id string) {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			d, err := st.Dispatch(ctx, id)
+			if err != nil || d.State != "reserved" {
+				stop()
+				return
+			}
 		}
 	}
 }

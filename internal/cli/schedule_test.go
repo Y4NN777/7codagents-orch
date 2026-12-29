@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -44,5 +45,53 @@ func TestScheduleCLI(t *testing.T) {
 	call(ExitInconsistent, "wait", "soon")
 	if resultMap(t, call(0, "status", "soon"))["state"] != "verified" {
 		t.Fatal("status")
+	}
+}
+
+func TestInterruptProvider(t *testing.T) {
+	if os.Getenv("ORCH_VERIFY_ISOLATION") != "1" {
+		t.Skip("requires bwrap")
+	}
+	root := t.TempDir()
+	db := dbPath(t)
+	save := func(name, text string) string {
+		path := filepath.Join(root, name)
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	script := "# orch-provider-v1\nsleep 7\nprintf ABC"
+	adapter := save("provider", script)
+	profile := save("profile", fmt.Sprintf(`{"version":1,"workspace_root":%q,"timeout_seconds":15,"max_attempts":1,"rules":[{"actor":"controller","action":"delegate","resource":"delegate.uppercase@sha256:%x","effect":"allow"}]}`, root, sha256.Sum256([]byte(script))))
+	spec := save("spec", `{"version":1,"id":"W","input":"abc","steps":[{"tool":"delegate.uppercase"}]}`)
+	done := make(chan int, 1)
+	go func() {
+		code, _ := runDB(t, db, "workflow", "run", "--session", "S", "--profile", profile, "--spec", spec, "--provider", adapter)
+		done <- code
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		code, e := runDB(t, db, "workflow", "status", "--session", "S")
+		if code == 0 && resultMap(t, e)["state"] == "reserved" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no reservation")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	time.Sleep(250 * time.Millisecond)
+	if code, e := runDB(t, db, "workflow", "cancel", "--session", "S"); code != 0 || resultMap(t, e)["state"] != "stop_requested" {
+		t.Fatal(code, e)
+	}
+	select {
+	case code := <-done:
+		if code == 0 {
+			t.Fatal("unexpected success")
+		}
+	case <-time.After(3 * time.Second):
+		<-done
+		t.Fatal("cancellation did not interrupt execution")
 	}
 }
