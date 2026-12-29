@@ -86,6 +86,12 @@ func Compile(m mission.Mission, notes []store.Note, o Options) (Result, error) {
 			}
 		}
 	}
+	for _, input := range o.Inputs {
+		if input.ID == store.SkillReportInput {
+			o.mode += "+reports"
+			break
+		}
+	}
 	required := map[string]bool{}
 	for _, id := range o.Require {
 		required[id] = true

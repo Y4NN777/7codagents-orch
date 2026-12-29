@@ -31,6 +31,7 @@ type NativeTurn struct {
 
 // EconomicContext selects comparable launches before the history size cap.
 type EconomicContext struct {
+	Reports bool
 	Scope   string
 	Resume  bool
 	Summary bool
@@ -42,13 +43,18 @@ type EconomicSample struct {
 	Verified      bool
 }
 
+const SkillReportInput = "usage-report"
 const SessionSummaryInput = "session-summary"
 
 func (c EconomicContext) Mode() string {
+	mode := "full"
 	if c.Summary {
-		return "summary"
+		mode = "summary"
 	}
-	return "full"
+	if c.Reports {
+		mode += "+reports"
+	}
+	return mode
 }
 
 // Redirect binds an operator-reviewed prompt to one native successor.

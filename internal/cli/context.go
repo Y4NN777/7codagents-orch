@@ -99,12 +99,6 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 	}
 	task := m.Goal.Statement + " " + query
 	o.Tokens = x.tokens
-	if x.history != "" || x.workload != "" || x.basis != "" {
-		o.History, err = x.readHistory(ctx, st, o.Scope)
-		if err != nil {
-			return empty, &codedError{code: ExitBlocked, kind: "context_history", err: contextpack.ErrHistory}
-		}
-	}
 	// Summary text derives only from already disclosed managed turns.
 	// The admission transaction rechecks their entire source lineage.
 	var summary store.SessionSummary
@@ -148,6 +142,14 @@ func (a *App) compileCurrent(st store.Store, id, query string, o contextpack.Opt
 	o.Inputs, discovery, err = load()
 	if err != nil {
 		return empty, &codedError{code: ExitBlocked, kind: "context_input", err: contextpack.ErrRequired}
+	}
+	// A request with zero matched skills adds no reporting instructions.
+	x.reports = slices.ContainsFunc(o.Inputs, func(in contextpack.Input) bool { return in.ID == store.SkillReportInput })
+	if x.history != "" || x.workload != "" || x.basis != "" {
+		o.History, err = x.readHistory(ctx, st, o.Scope)
+		if err != nil {
+			return empty, &codedError{code: ExitBlocked, kind: "context_history", err: contextpack.ErrHistory}
+		}
 	}
 	selection := notes
 	if x.summary {
@@ -238,7 +240,7 @@ func (x enrichment) readHistory(ctx context.Context, st store.Store, scope strin
 	if x.history != "sqlite:start" && x.history != "sqlite:resume" {
 		return contextpack.ReadHistory(x.history, x.workload, x.basis)
 	}
-	selection := store.EconomicContext{Scope: scope, Resume: x.history == "sqlite:resume", Summary: x.summary}
+	selection := store.EconomicContext{Scope: scope, Resume: x.history == "sqlite:resume", Summary: x.summary, Reports: x.reports}
 	samples, e := st.EconomicEvidence(ctx, x.workload, x.tokens.Model, x.basis, selection)
 	if e != nil {
 		return nil, e

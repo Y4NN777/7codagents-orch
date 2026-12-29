@@ -12,6 +12,10 @@ import (
 )
 
 func TestSettleNative(t *testing.T) {
+	t.Run("plain", func(t *testing.T) { checkSettlement(t, false) })
+	t.Run("reports", func(t *testing.T) { checkSettlement(t, true) })
+}
+func checkSettlement(t *testing.T, reports bool) {
 	db, path := openTemp(t)
 	ctx := context.Background()
 	readyMission(t, db, "M")
@@ -44,6 +48,9 @@ func TestSettleNative(t *testing.T) {
 	w.Digest = "after"
 	w.Context.Revision = 4
 	w.Context.Inputs = map[string]string{"session-summary": receipt}
+	if reports {
+		w.Context.Inputs["usage-report"] = receipt
+	}
 	if _, _, _, err := db.BeginHostRun(ctx, "M", 4, w, nil, "codex", at); !errors.Is(err, store.ErrBudget) {
 		t.Fatal(err)
 	}
@@ -101,6 +108,12 @@ func TestSettleNative(t *testing.T) {
 			}
 		}
 		q.Summary = sample.resume
+		if reports && sample.resume {
+			if leaked, e := db.EconomicEvidence(ctx, "edit", "model", sample.basis, q); e != nil || len(leaked) != 0 {
+				t.Fatal("reported prompt leaked", leaked, e)
+			}
+			q.Reports = true
+		}
 		rows, err := db.EconomicEvidence(ctx, "edit", "model", sample.basis, q)
 		if err != nil || len(rows) != 1 || rows[0].Cost != sample.cost {
 			t.Fatal(sample, rows, err)

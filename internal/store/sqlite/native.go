@@ -190,10 +190,11 @@ func (s *DB) EconomicEvidence(ctx context.Context, assignment, model, basis stri
  AND a.host=? AND CASE WHEN ? THEN c.amount IS NOT NULL ELSE n.charged>0 END
  AND json_extract(start.payload_json,'$.context.scope')=?
  AND (json_type(start.payload_json,'$.context.inputs."`+store.SessionSummaryInput+`"') IS NOT NULL)=?
+ AND (json_type(start.payload_json,'$.context.inputs."`+store.SkillReportInput+`"') IS NOT NULL)=?
  AND json_extract(start.payload_json,'$.context.model')=n.model
  AND json_extract(start.payload_json,'$.context.format') IN ('markdown','json','toon')
  AND `+currentMemory+`
- ORDER BY a.ended_at DESC,a.run_id LIMIT 10000`, billed, assignment, model, selection.Resume, provider, billed, selection.Scope, selection.Summary, owner("private"))
+ ORDER BY a.ended_at DESC,a.run_id LIMIT 10000`, billed, assignment, model, selection.Resume, provider, billed, selection.Scope, selection.Summary, selection.Reports, owner("private"))
 	if e != nil {
 		return nil, e
 	}

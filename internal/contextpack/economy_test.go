@@ -36,6 +36,23 @@ func TestEconomy(t *testing.T) {
 	if got, err := Compile(m, nil, summary); err != nil || got.Economy == nil || got.Economy.Mode != "summary" || got.Format != "toon" {
 		t.Fatal("summary mode", got.Economy, err)
 	}
+	for _, base := range []Options{o, summary} {
+		reported := base
+		reported.Inputs = append(reported.Inputs, Input{ID: "usage-report", Body: "self-report"})
+		if got, err := Compile(m, nil, reported); err != nil || got.Economy != nil {
+			t.Fatal("unreported history influenced skill reports", got.Economy, err)
+		}
+		mode := "full+reports"
+		if len(base.Inputs) > 0 {
+			mode = "summary+reports"
+		}
+		for _, id := range []string{"1", "2"} {
+			add(mode+id, "markdown", mode, 0.03, true)
+		}
+		if got, err := Compile(m, nil, reported); err != nil || got.Economy == nil || got.Economy.Mode != mode || got.Format != "markdown" {
+			t.Fatal(mode, got.Economy, err)
+		}
+	}
 	o.Prefer = "markdown"
 	r, e = Compile(m, nil, o)
 	if e != nil || r.Format != "markdown" {

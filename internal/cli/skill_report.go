@@ -7,9 +7,10 @@ import (
 
 	"github.com/Y4NN777/7codagents-orch/internal/contextpack"
 	"github.com/Y4NN777/7codagents-orch/internal/mission"
+	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
-const reportInput = "usage-report"
+const reportInput = store.SkillReportInput
 
 type skillReport struct {
 	state, event string
