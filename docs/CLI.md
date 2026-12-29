@@ -1,13 +1,11 @@
 # Current CLI reference
 
-These commands exercise the available build on Linux, including trusted local
-fixture processes, deterministic fake-host simulation and explicit opt-in
-paths. They do not prove a completed feature mission. `host probe --adapter
-claude` or `codex` runs the local CLI version check and a harmless isolation
-boundary probe; native hosts are wired into `mission run` only behind explicit
-`--native-opt-in` plus a verified isolation boundary. One [live Codex adapter smoke](verification/P0.4-codex-live.md)
-passed launch and resume. [Claude Code](verification/P0.4-claude-live.md) also passed with a temporary writable profile. Normal checks never
-invoke a provider.
+Use this guide for the Linux CLI. Start with the [offline example](../README.md#try-a-mission-without-a-provider).
+Native launch requires explicit opt-in and a verified isolation boundary.
+The [restart API](#durable-controller-restart) and native evaluation harness
+run in separate controllers. Standalone `mission run` starts a new native
+attempt. It cannot restore a native conversation. See the [implementation
+review](implementation.md) for the scope of each path.
 
 ## Build and inspect
 
@@ -91,7 +89,8 @@ modified. By default no writable state is retained. The opt-in live
 resume test sets SingleResume on a short-lived adapter. It holds one matching
 rollout file of at most 1 MiB in memory for the same mission, assignment,
 workspace and session. It consumes that file once in a new disposable home.
-Treat the rollout as confidential. The disposable
+The [durable controller](#durable-controller-restart) uses rolling resume
+with an encrypted checkpoint across processes. Treat the rollout as confidential. The disposable
 path is validated through resolved symlinks and rejected if it would overlap
 the workspace or resolve to the filesystem root. Payloads are bounded by the
 host policy: by default native content
@@ -134,8 +133,8 @@ State is stored in `.orch/state.db`; override with `--db PATH` before the
 command or with `ORCH_DB`. A transition and its event commit together. A stale
 `--expect` revision leaves both state and history unchanged. Entering
 `Interrupted`, `Blocked`, `Failed` or `Cancelled` requires `--reason`.
-Dependency validation rejects missing prerequisites and cycles; it does not yet
-dispatch tasks or verify their outputs. While an attempt is active, a generic
+The DAG command checks missing prerequisites and cycles. For dispatch and
+output checks use [coordinated assignments](#coordinated-local-assignments). While an attempt is active, a generic
 transition is refused without writing (`attempt_active`, exit 3).
 
 ## Run a local fixture
@@ -276,10 +275,9 @@ cap per adapter and failed before a successful turn; see
 Follow-up free checks were observed in that VM with temporary fake Codex
 state, and the host check fails closed on `bwrap`; no live call was made. See
 [`verification/P0.4-isolation-verification.md`](verification/P0.4-isolation-verification.md).
-The fill-in template remains
-[`verification/P0.4-live-smoke-template.md`](verification/P0.4-live-smoke-template.md)
-for a future successful record and includes instructions for running the
-Claude smoke on a machine with a working boundary.
+Later [Codex](verification/P0.4-codex-live.md) and [Claude Code](verification/P0.4-claude-live.md)
+launch and resume pairs succeeded. Use the [smoke template](verification/P0.4-live-smoke-template.md)
+to record a new authorized trial on a host with a working boundary.
 
 The trusted Bash fixture is under `tests/fixtures/feature-repo`; its acceptance
 and regression scripts check the fixture feature, not orchestration. See
