@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/signal"
 	"slices"
@@ -76,6 +77,12 @@ func (a *App) readEvents(ctx context.Context, after int, follow bool, read func(
 		}
 		if follow {
 			for _, e := range t.Events[max(n, after):] {
+				if !a.jsonOutput {
+					if _, err := io.WriteString(a.Stderr, renderDispatchEvent(t.Session, e)); err != nil {
+						return nil, failf("stream", err)
+					}
+					continue
+				}
 				if err := enc.Encode(struct {
 					Session string `json:"session"`
 					store.DispatchEvent
@@ -86,6 +93,9 @@ func (a *App) readEvents(ctx context.Context, after int, follow bool, read func(
 		}
 		active := t.State == "scheduled" || t.State == "reserved" || t.State == "leased" || t.State == "reported"
 		if !follow || !active {
+			if follow && !a.jsonOutput {
+				after = len(t.Events)
+			}
 			return map[string]any{"session": t.Session, "contract_digest": t.Contract, "state": t.State, "cursor": len(t.Events), "events": t.Events[after:]}, nil
 		}
 		prior = t

@@ -40,7 +40,24 @@ func renderHuman(result any) string {
 	}
 }
 
+func renderDispatchEvent(session string, e store.DispatchEvent) string {
+	mark := ""
+	if e.Baseline {
+		mark = "  (baseline)"
+	}
+	return fmt.Sprintf("%s  #%d  %s  %s%s\n", session, e.Sequence, e.State, e.Updated, mark)
+}
+
 func renderMap(m map[string]any) string {
+	if events, ok := m["events"].([]store.DispatchEvent); ok {
+		session, _ := m["session"].(string)
+		var b strings.Builder
+		for _, e := range events {
+			b.WriteString(renderDispatchEvent(session, e))
+		}
+		fmt.Fprintf(&b, "%s  %v  cursor %v\n", session, m["state"], m["cursor"])
+		return b.String()
+	}
 	if id, ok := m["receipt_id"].(string); ok {
 		return fmt.Sprintf("receipt: %s decision: %v\n", id, m["decision"])
 	}

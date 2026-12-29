@@ -57,4 +57,26 @@ func TestWorkflowEvents(t *testing.T) {
 	if code != 0 || len(resultMap(t, env)["events"].([]any)) != 0 {
 		t.Fatal(code, env)
 	}
+
+	for _, follow := range []bool{false, true} {
+		out.Reset()
+		progress.Reset()
+		human := append([]string{}, args...)
+		if follow {
+			human = append(human, "--follow")
+		}
+		if code := app.Run(human); code != 0 {
+			t.Fatal(code)
+		}
+		if !bytes.Contains(out.Bytes(), []byte("job  verified  cursor 3")) || bytes.Contains(out.Bytes(), []byte("map[")) {
+			t.Fatal(out.String())
+		}
+		events := out.String()
+		if follow {
+			events = progress.String()
+		}
+		if !bytes.Contains([]byte(events), []byte("job  #2  reserved")) || bytes.Contains([]byte(events), []byte("{")) {
+			t.Fatal(events)
+		}
+	}
 }

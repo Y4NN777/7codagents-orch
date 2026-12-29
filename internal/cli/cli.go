@@ -67,6 +67,7 @@ func failf(kind string, err error) error {
 
 // App is the CLI composition root.
 type App struct {
+	jsonOutput   bool
 	contextCache contextpack.Cache
 	Stdout       io.Writer
 	Stderr       io.Writer
@@ -139,6 +140,7 @@ func (a *App) Run(args []string) int {
 	}
 parsed:
 
+	a.jsonOutput = jsonOut
 	result, err := a.dispatch(args)
 	return a.finish(jsonOut, result, err)
 }
