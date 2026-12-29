@@ -65,13 +65,13 @@ func transitionTx(ctx context.Context, tx *sql.Tx, current mission.Mission, to m
 // its mission.transitioned and run.started events in one transaction. Nothing
 // is written when the revision is stale or the transition is refused.
 func (s *DB) BeginRun(ctx context.Context, missionID string, expectRevision int64, workspace string, argv []string, now time.Time) (mission.Mission, store.Attempt, mission.Event, error) {
-	return s.beginRun(ctx, missionID, expectRevision, workspace, argv, "", now)
+	return s.beginRun(ctx, missionID, expectRevision, store.HostWorkspace{Root: workspace}, argv, "", now)
 }
 
 // BeginHostRun is BeginRun for an attempt executed through a host adapter. It
 // records the adapter host name on the attempt and in run.started. argv may be
 // empty for native hosts whose prompt is delivered out of band.
-func (s *DB) BeginHostRun(ctx context.Context, missionID string, expectRevision int64, workspace string, argv []string, hostName string, now time.Time) (mission.Mission, store.Attempt, mission.Event, error) {
+func (s *DB) BeginHostRun(ctx context.Context, missionID string, expectRevision int64, input store.HostWorkspace, argv []string, hostName string, now time.Time) (mission.Mission, store.Attempt, mission.Event, error) {
 	hostName = strings.TrimSpace(hostName)
 	if hostName == "" {
 		return mission.Mission{}, store.Attempt{}, mission.Event{}, fmt.Errorf("%w: empty host", store.ErrInvalidRun)
@@ -79,11 +79,11 @@ func (s *DB) BeginHostRun(ctx context.Context, missionID string, expectRevision 
 	if len(hostName) > 64 {
 		return mission.Mission{}, store.Attempt{}, mission.Event{}, fmt.Errorf("%w: host name too long", store.ErrInvalidRun)
 	}
-	return s.beginRun(ctx, missionID, expectRevision, workspace, argv, hostName, now)
+	return s.beginRun(ctx, missionID, expectRevision, input, argv, hostName, now)
 }
 
-func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int64, workspace string, argv []string, hostName string, now time.Time) (mission.Mission, store.Attempt, mission.Event, error) {
-	workspace = strings.TrimSpace(workspace)
+func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int64, input store.HostWorkspace, argv []string, hostName string, now time.Time) (mission.Mission, store.Attempt, mission.Event, error) {
+	workspace := strings.TrimSpace(input.Root)
 	if workspace == "" {
 		return mission.Mission{}, store.Attempt{}, mission.Event{}, fmt.Errorf("%w: empty workspace", store.ErrInvalidRun)
 	}
@@ -143,6 +143,10 @@ func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int6
 		}
 		if hostName != "" {
 			payload["host"] = hostName
+		}
+		if input.Revision != "" {
+			payload["base_revision"] = input.Revision
+			payload["base_digest"] = input.Digest
 		}
 		started = makeEvent(missionID, seq, "run.started", "", at, payload)
 		started.RunID = runID
