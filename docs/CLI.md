@@ -1144,6 +1144,7 @@ The following JSON illustrates the plan. Replace all placeholder IDs.
 ```bash
 orch --json integration preview --plan plan.json
 orch --json integration apply --plan plan.json --approve "$reviewed_token"
+orch --json integration verify --plan plan.json --expect "$integration_commit"
 orch --json integration rollback --plan plan.json --expect "$integration_commit"
 ```
 
@@ -1156,6 +1157,14 @@ requires that exact tip and its first parent. It appends a commit restoring
 the base tree. A racing or repeated update fails. Inspect the reference
 after an interrupted command before retrying. Promotion to a delivery
 branch is a separate reviewed action.
+
+Use `integration verify` before consuming an integration. It reconstructs
+the approved tree, checks the ordered parents and plan digest, then reruns
+the isolated acceptance check. The integration reference must point at the
+expected commit before and after the check. A worker commit, a changed
+plan with the same files and a rolled-back tip are all rejected. The
+receipt describes that observation only. It cannot approve a mission
+or authorize publication, and the commit message provides no signature.
 
 Limits include 2–32 assignments, regular files only, at most 4096 files
 per tree, 8 MiB per blob, 64 MiB total and a two-minute command deadline.
