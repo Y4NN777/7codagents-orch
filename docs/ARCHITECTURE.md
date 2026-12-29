@@ -306,3 +306,18 @@ Continue from the existing P0.1 CLI/fake host and P0.2 SQLite mission store. P0.
 Compare with direct agent execution using the same task, starting revision, model, tools and limits. Record all attempts, costs where available, time, human interventions and functional results. Repeat across tasks before generalizing. Skill evaluations should also compare a candidate against no skill and the previous version where relevant.
 
 Record the rationale for SQLite driver/durability, isolation, host contracts, workflow representation, graph projection, skill storage and licensing decisions when they become consequential. Verify dependencies and preserve required attribution if code is incorporated. No tests have been executed as part of this design revision.
+
+### Local verification and approval (first P0.5 slice)
+
+For trusted local and fake attempts, the controller selects the latest
+completed attempt at the requested Verifying revision. It runs each
+pre-pinned check in a separate snapshot outside the database lock.
+Before recording verification.completed, it checks the mission revision
+and journal cursor again. The controller reserves the verification event
+namespace. The receipt uses the existing v1 contract and SQLite v4 journal.
+
+Only explicit approval of the latest READY receipt can commit Succeeded.
+The controller rechecks the scope, run, ordered criteria, current Git HEAD,
+dirty flag and working artifact digest. Ordinary transitions cannot grant
+success. See [CLI](CLI.md#verify-and-approve-a-trusted-local-fixture) and
+[observed limits](verification/P0.5-local.md).

@@ -326,3 +326,57 @@ Local execution is trusted by default. Use --isolate when filesystem write
 confinement is required. Send SIGINT or SIGTERM to the active controller to
 cancel. After a crash, inspect `mission attempts --active` and use
 `mission reconcile --id ID --attempt N` for a lost worker.
+
+## Verify and approve a trusted local fixture
+
+The direct transition from Verifying to Succeeded now exits 3. Use a new
+mission with a SHA-256 pin for each Bash test. The CLI stores the pins in
+the original goal constraints. Existing goals without pins and migrated
+legacy run records cannot supply this evidence. Keep their history and
+create a new mission for verified work.
+
+Only use this profile with trusted fixture code and a trusted test suite.
+Verification executes local code in separate temporary copies with a small
+environment. The checks have the local user's filesystem and network access.
+Review the scripts and their dependencies first. No native agent attempts
+are eligible for this local verifier.
+
+```bash
+bin=./var/bin/orch
+src=tests/fixtures/feature-repo
+work=$(mktemp -d)
+export ORCH_DB="$work/state.db"
+pins=()
+for name in acceptance regression; do
+  digest=$(sha256sum "$src/tests/$name.sh")
+  pins+=(--criterion "$name:$name passes" --constraint "check:$name:${digest%% *}:tests/$name.sh")
+done
+"$bin" mission create --id M-CHECK --goal "verify greeting" "${pins[@]}"
+"$bin" mission transition --id M-CHECK --to Ready --expect 1
+"$bin" mission run --id M-CHECK --host fake --source "$src" --workspace "$work/copy"
+"$bin" --json mission verify --id M-CHECK --expect 4
+"$bin" --json mission events --id M-CHECK
+```
+
+Inspect the criteria, artifact and READY decision. Use the exact receipt ID
+from the last check when approving.
+
+```bash
+"$bin" mission approve --id M-CHECK --expect 4 --receipt "$receipt_id"
+```
+
+Verification keeps the mission in Verifying. Exit 0 means a READY receipt.
+Exit 3 indicates a failed or blocked check or missing evidence. An exit of
+77 from a Bash check means skipped. Missing and modified scripts are unknown.
+Inspect the verification.completed event for details. A newer receipt
+supersedes the older one even if the files are restored. Any change to
+the artifact or Git revision requires fresh verification. Stale mission
+revisions exit 5. Approval records the receipt ID in the transition reason.
+
+The initial profile accepts at most 32 checks, each limited to ten seconds,
+with a shared one-minute execution deadline. Inputs are limited to 10,000
+entries and 64 MiB of regular file data. Root .git, .orch and .orch-workspace
+are metadata. The digest includes relative names, empty directories, regular
+file permissions and bytes, including untracked or ignored files. Symlinks,
+nested repositories and special files are unsupported. See the
+[verification record](verification/P0.5-local.md) for scope and limits.
