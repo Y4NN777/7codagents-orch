@@ -7,6 +7,18 @@ The [delivery plan](goals/2026-12-29-p1-p7.md) tracks what to integrate next.
 A test of one path establishes only that path. The rows below describe
 coverage and a remaining check for each requirement, without a completion score.
 
+## Managed integration follow-up
+
+The tables below preserve the audit baseline at `59760ee`. The subsequent
+[managed CLI](CLI.md#managed-native-turns) imports continuity, opens a
+budgeted SQLite attempt, restores the workspace and adapter session, and
+checks prior note access. Current-session eligibility and independent
+verification are separate. SQLite now derives format costs from charged
+attempts and controller receipts. [Git integration](CLI.md#concurrent-git-integration)
+publishes checked disjoint contributions on an isolated reference and
+supports a history-preserving rollback. Native CLI coverage here is
+injected-host coverage. Recheck live provider behavior independently.
+
 ## Where the design holds
 
 - The [entry point](../cmd/orch/main.go) constructs the [CLI](../internal/cli/cli.go).

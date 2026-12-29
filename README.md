@@ -52,13 +52,13 @@ boundary limits filesystem writes while leaving the host root readable
 and the network available. Keep untrusted work and private credentials
 separate. See the [CLI guide](docs/CLI.md) and [security guidance](SECURITY.md).
 
-The [Go controller](docs/CLI.md#durable-controller-restart) can restore
-encrypted state for a verified native session. The standalone mission CLI
-does not resume native sessions. It can read reviewed cost histories.
-Automatic cost recording is exercised by the native evaluation harness.
+[Managed native turns](docs/CLI.md#managed-native-turns) support opt-in
+encrypted checkpoints, mission budgets and SQLite cost history. Process
+restarts require the same profile and protected state. [Git integration](docs/CLI.md#concurrent-git-integration)
+combines disjoint worker commits on a dedicated reference with rollback.
 The [optional process provider](docs/CLI.md#optional-process-provider)
 uses a deterministic fixture. Authenticated external delegation and
-general source merging are still open.
+automatic delivery to a shared branch remain open.
 
 ## Design and contribution
 

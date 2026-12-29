@@ -3,8 +3,8 @@
 Use this guide for the Linux CLI. Start with the [offline example](../README.md#try-a-mission-without-a-provider).
 Native launch requires explicit opt-in and a verified isolation boundary.
 The [restart API](#durable-controller-restart) and native evaluation harness
-run in separate controllers. Standalone `mission run` starts a new native
-attempt. It cannot restore a native conversation. See the [implementation
+run in separate controllers. Use [managed native turns](#managed-native-turns)
+to resume an existing conversation with a new recorded attempt. See the [implementation
 review](implementation.md) for the scope of each path.
 
 ## Build and inspect
@@ -753,6 +753,65 @@ goal and local inputs remain mandatory in either mode.
 Checkpoints stay in memory by default. Standalone CLI launches always send a
 self-contained reviewed prompt. See [live resumes](verification/session-context.md).
 
+### Managed native turns
+
+Run only with explicit provider consent, a pinned model in the native
+profile and a configured isolation boundary. The CLI label records the
+operator's model selection and does not change provider settings. Keep
+the workspace, native client, profile, controller key and database stable.
+The default boundary hides host /tmp. Provision separate private directories
+under /tmp for the checkpoint and key, outside source and workspace.
+They must survive the intended interruption. This setup covers process
+restarts. Temporary storage may be removed on reboot. Keep the database
+outside worker mounts. Never run with an untrusted launcher.
+
+The following example uses an existing Ready mission M. Both run commands
+can incur charges. Review the first result and supply its actual run ID
+before continuing. The examples assume a pinned Codex profile, a new
+absolute workspace path and a private parent directory in /tmp.
+
+```bash
+private=$(mktemp -d /tmp/orch-turns.XXXXXXXX)
+mkdir -m700 "$private/state"
+export ORCH_RESTART_KEY="$private/key"
+(umask 077 && head -c 32 /dev/urandom > "$ORCH_RESTART_KEY")
+common=(--id M --host codex --native-opt-in --assignment edit --timeout 120s
+        --workspace "$workspace" --checkpoint-dir "$private/state"
+        --native-model gpt-5.6-luna --budget-nusd 1000000000 --reserve-nusd 250000000)
+orch --json mission run "${common[@]}" --source "$source" --prompt-file "$first"
+orch --json mission budget --id M
+```
+
+After checking the recorded attempt and workspace, continue with a new
+reviewed prompt while the mission is Verifying.
+
+```bash
+orch --json mission run "${common[@]}" --resume-from "$run_id" --prompt-file "$next"
+```
+
+The second command reuses the workspace. Every attempt rechecks launch
+policy, workspace digest, session identity, previous note permissions and
+remaining budget. A deleted source blocks future continuation and cannot
+erase copies already delivered to a provider. A successful terminal event
+permits another turn. Independent verification and approval are still
+required for delivery. Interrupted or uncertain dispatches require
+reconciliation. A checkpoint alone cannot close an active SQLite attempt.
+
+The budget unit is one billionth of a US dollar. Reservations are local
+admission controls. They cannot cap provider billing. Unknown costs retain
+the reserved amount. Claude supplies reported charges. For gpt-5.6-luna the
+Codex estimate uses the trial rates of USD 0.20 per million uncached input
+tokens, 0.02 cached and 1.20 output. Check for cumulative counters.
+
+Use `--history sqlite:start` for initial context previews or `--history
+sqlite:resume` for resumed prompts. Set `--workload` to the assignment,
+`--model` to the pinned model and `--cost-basis` to reported for Claude or
+estimated for Codex. Use the context-prefixed flags on dispatch. Only
+charged compiled attempts with matching metadata enter the projection.
+The latest independent verification must be READY for the exact output
+digest to count as a success. Other charged samples count toward cost.
+Raw prompts carry no format evidence.
+
 ### Durable controller restart
 
 Use `internal/continuity` from a dedicated controller to opt in to persistent
@@ -1013,3 +1072,38 @@ Use `orch --json workflow capabilities --profile policy.json` with an
 optional --provider path to inspect local policy and executable presence.
 It creates disposable preflight directories. It never invokes the tools.
 External dependencies are marked allowed_unverified until actually tested.
+
+## Concurrent Git integration
+
+Use a trusted controller repository with immutable SHA-1 commits, Git
+plumbing and Linux Bubblewrap. Each worker starts from the same reviewed
+base. Provide an absolute repository path, unique task names, disjoint
+file ownership and an unchanged Bash acceptance script from the base.
+The following JSON illustrates the plan. Replace all placeholder IDs.
+
+```json
+{"version":1,"repo":"/work/controller","id":"release-17","base":"BASE_SHA",
+ "check":"tests/acceptance.sh","changes":[
+ {"task":"api","commit":"API_SHA","paths":["api.go"]},
+ {"task":"docs","commit":"DOCS_SHA","paths":["README.md"]}]}
+```
+
+```bash
+orch --json integration preview --plan plan.json
+orch --json integration apply --plan plan.json --approve "$reviewed_token"
+orch --json integration rollback --plan plan.json --expect "$integration_commit"
+```
+
+Inspect the candidate tree and changed paths before approving. Preview
+writes Git objects through a private index. Apply recomputes the reviewed
+tree, runs the base check against a read-only copy with no host network
+and creates one merge commit under refs/orch/integrations/ID. The reference
+must be absent. The current checkout and branches stay untouched. Rollback
+requires that exact tip and its first parent. It appends a commit restoring
+the base tree. A racing or repeated update fails. Inspect the reference
+after an interrupted command before retrying. Promotion to a delivery
+branch is a separate reviewed action.
+
+Limits include 2–32 assignments, regular files only, at most 4096 files
+per tree, 8 MiB per blob, 64 MiB total and a two-minute command deadline.
+Use a fresh ID for another integration. Keep the plan and review record.
