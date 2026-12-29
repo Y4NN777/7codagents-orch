@@ -1,6 +1,7 @@
 package continuity
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +9,8 @@ import (
 )
 
 func TestRestart(t *testing.T) {
+	setupRestartKey(t)
+
 	dir := t.TempDir()
 	if e := os.Chmod(dir, 0700); e != nil {
 		t.Fatal(e)
@@ -53,6 +56,8 @@ func TestRestart(t *testing.T) {
 }
 
 func TestWorkerVisibleState(t *testing.T) {
+	setupRestartKey(t)
+
 	root := t.TempDir()
 	d := filepath.Join(root, "private")
 	if e := os.Mkdir(d, 0700); e != nil {
@@ -74,6 +79,7 @@ func TestInterruptedTurn(t *testing.T) {
 		// Exit without Commit or Close to mimic a controller lost after reservation.
 		os.Exit(9)
 	}
+	setupRestartKey(t)
 	d, work := t.TempDir(), t.TempDir()
 	if e := os.Chmod(d, 0700); e != nil {
 		t.Fatal(e)
@@ -88,4 +94,49 @@ func TestInterruptedTurn(t *testing.T) {
 		l.Close()
 		t.Fatal("lost reservation")
 	}
+}
+
+func TestPrivateEnvelope(t *testing.T) {
+	setupRestartKey(t)
+
+	d := t.TempDir()
+	os.Chmod(d, 0700)
+	k := Key{"codex", "M", "release", "model", t.TempDir()}
+	a, e := Begin(d, k, 0, "base")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = a.Commit(Snapshot{Session: "sensitive", Artifact: "edited", Context: []byte("cp"), Rollout: []byte("private")}); e != nil {
+		t.Fatal(e)
+	}
+	a.Close()
+	p := filepath.Join(d, "state")
+	b, e := os.ReadFile(p)
+	if e != nil || bytes.Contains(b, []byte("sensitive")) {
+		t.Fatal("plaintext checkpoint")
+	}
+	b[len(b)-1] ^= 1
+	if os.WriteFile(p, b, 0600) != nil {
+		t.Fatal("write")
+	}
+	if _, e = Begin(d, k, 1, "edited"); e == nil {
+		t.Fatal("tampered ciphertext")
+	}
+	b[len(b)-1] ^= 1
+	if os.WriteFile(p, b, 0600) != nil {
+		t.Fatal("restore")
+	}
+	t.Setenv("ORCH_RESTART_KEY", filepath.Join(t.TempDir(), "missing"))
+	if _, e = Begin(d, k, 1, "edited"); e == nil {
+		t.Fatal("missing key")
+	}
+}
+
+func setupRestartKey(t *testing.T) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "key")
+	if e := os.WriteFile(p, make([]byte, 32), 0600); e != nil {
+		t.Fatal(e)
+	}
+	t.Setenv("ORCH_RESTART_KEY", p)
 }

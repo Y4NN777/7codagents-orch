@@ -9,6 +9,8 @@ import (
 )
 
 func TestRestartRelease(t *testing.T) {
+	setupRestartKey(t)
+
 	t.Setenv("ORCH_EVAL_CONFIRM", "")
 	if restart("codex", "1", io.Discard) == nil {
 		t.Fatal("missing consent")
@@ -48,4 +50,13 @@ func (s *sessionRecord) observeFake() {
 	cost := 0.01
 	s.Tokens = usage{Input: &v, Output: &v, Read: &v, Created: &v}
 	s.ReportedUSD = &cost
+}
+
+func setupRestartKey(t *testing.T) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "key")
+	if e := os.WriteFile(p, make([]byte, 32), 0600); e != nil {
+		t.Fatal(e)
+	}
+	t.Setenv("ORCH_RESTART_KEY", p)
 }
