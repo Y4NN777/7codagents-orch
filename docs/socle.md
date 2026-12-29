@@ -144,3 +144,8 @@ P3 adds [mission trace and scoped memory](CLI.md#scoped-mission-memory)
 for FR15, FR19, FR22 and FR32. The mission journal and operator summaries
 are the sources. No transcript ingestion, automated summarization,
 symbol index, remote sharing or multi-tenant access control is provided.
+
+P4 adds [matched reference evaluation](CLI.md#matched-skill-evaluation)
+and an opt-in reviewed promotion path. SK10–12 and FR17/30 remain partial.
+This measures a template consumer only. Model-use telemetry, automated
+proposal authoring, merging redundant skills and compressed export remain open.

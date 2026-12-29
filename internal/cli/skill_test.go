@@ -151,3 +151,37 @@ func TestSkillPrerequisites(t *testing.T) {
 	}
 	skillCall(t, 0, args...)
 }
+
+func TestSkillEvaluation(t *testing.T) {
+	old, next := filepath.Join(skillFixture(t), "greet"), filepath.Join(skillFixture(t), "greet")
+	profile := t.TempDir()
+	if err := os.WriteFile(filepath.Join(next, "references", "sample.txt"), []byte("hello {{input}}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	suite := filepath.Join(t.TempDir(), "cases.json")
+	save := func(want string) {
+		if err := os.WriteFile(suite, []byte(`{"schema_version":"1","cases":[{"resource":"references/sample.txt","input":"Ada","expected":"`+want+`"}]}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("hello Ada")
+	eval := []string{"evaluate", "--previous", old, "--candidate", next, "--suite", suite}
+	report := resultMap(t, skillCall(t, 0, eval...))
+	if report["eligible_for_review"] != true {
+		t.Fatal(report)
+	}
+	preview := func(args ...string) string { return resultMap(t, skillCall(t, 0, args...))["approval"].(string) }
+	install := []string{"install", "--name", "greet", "--profile", profile, "--source", old}
+	skillCall(t, 0, append(install, "--approve", preview(install...))...)
+	promote := []string{"promote", "--name", "greet", "--profile", profile, "--source", next, "--suite", suite, "--evidence", "M-1"}
+	token := preview(promote...)
+	save("wrong")
+	skillCall(t, ExitBlocked, append(promote, "--approve", token)...)
+	save("hello Ada")
+	skillCall(t, 0, append(promote, "--approve", token)...)
+	restore := []string{"restore", "--name", "greet", "--profile", profile, "--digest", report["previous_digest"].(string)}
+	skillCall(t, 0, append(restore, "--approve", preview(restore...))...)
+	if data, err := os.ReadFile(filepath.Join(profile, "skills", "greet", "references", "sample.txt")); err != nil || string(data) != "selected" {
+		t.Fatal(err, string(data))
+	}
+}
