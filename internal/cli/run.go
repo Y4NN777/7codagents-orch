@@ -26,6 +26,7 @@ const maxNativePromptBytes = 64 << 10
 // workspace is kept for inspection; it is never removed automatically.
 func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission run")
+	compiled := contextFlags(fs)
 	id := fs.String("id", "", "mission identifier")
 	source := fs.String("source", "", "source directory to copy into the workspace")
 	dest := fs.String("workspace", "", "destination workspace path; must not exist")
@@ -42,6 +43,9 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 	isolate := fs.Bool("isolate", false, "run a local worker inside a verified isolation boundary (ORCH_ISOLATION or bwrap)")
 	if err := fs.Parse(args); err != nil {
 		return nil, usagef("mission run: %v", err)
+	}
+	if err := compiled.validate(fs, *hostName, *prompt, *promptFile); err != nil {
+		return nil, err
 	}
 	argv := fs.Args()
 	if *id == "" || *source == "" || *dest == "" {
@@ -134,11 +138,13 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 		if *timeout <= 0 {
 			return nil, usagef("mission run: native hosts require a positive --timeout deadline")
 		}
-		text, err := readNativePrompt(*prompt, *promptFile)
-		if err != nil {
-			return nil, err
+		if compiled.digest == "" {
+			text, err := readNativePrompt(*prompt, *promptFile)
+			if err != nil {
+				return nil, err
+			}
+			nativeText = text
 		}
-		nativeText = text
 		if *assignment == "" {
 			*assignment = "default"
 		}
@@ -168,7 +174,7 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 		return nil, usagef("--digest-file requires a native host and a visible workspace leaf")
 	}
 	if *hostName == "mixed" || *hostName == "fake" || native {
-		return a.missionRunHost(open, adapter, canonical, *id, *source, *dest, *scenario, *assignment, nativeText, argv, *timeout, *authorization, *digestFile)
+		return a.missionRunHost(open, adapter, canonical, *id, *source, *dest, *scenario, *assignment, nativeText, argv, *timeout, *authorization, *digestFile, compiled)
 	}
 	return withStore(open, func(st store.Store) (any, error) {
 		ctx := context.Background()
