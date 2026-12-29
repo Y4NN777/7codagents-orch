@@ -6,14 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Y4NN777/7codagents-orch/internal/mission"
-	"github.com/Y4NN777/7codagents-orch/internal/store"
 	"io"
 	"os"
 	"time"
 
+	"github.com/Y4NN777/7codagents-orch/internal/mission"
 	"github.com/Y4NN777/7codagents-orch/internal/policy"
 	"github.com/Y4NN777/7codagents-orch/internal/provider"
+	"github.com/Y4NN777/7codagents-orch/internal/store"
 	"github.com/Y4NN777/7codagents-orch/internal/workflow"
 )
 
@@ -72,8 +72,8 @@ func (a *App) workflowCommand(args []string) (any, error) {
 			return d, nil
 		})
 	}
-	if len(args) == 0 || (args[0] != "run" && args[0] != "schedule" && args[0] != "wait") {
-		return nil, usagef("workflow requires run, schedule, wait, cancel, history or status")
+	if len(args) == 0 || (args[0] != "run" && args[0] != "schedule" && args[0] != "wait" && args[0] != "capabilities") {
+		return nil, usagef("workflow requires capabilities, run, schedule, wait, cancel, history or status")
 	}
 	op := args[0]
 	fs := newFlagSet("workflow " + op)
@@ -88,8 +88,8 @@ func (a *App) workflowCommand(args []string) (any, error) {
 	if err := parseFlags(fs, args[1:]); err != nil {
 		return nil, err
 	}
-	if *profile == "" || *spec == "" {
-		return nil, usagef("workflow run requires --profile --spec")
+	if *profile == "" || (op != "capabilities" && *spec == "") || (op == "capabilities" && (*spec != "" || *session != "")) {
+		return nil, usagef("provide --profile and a --spec for execution commands only")
 	}
 	raw, err := contractFile(*profile, 65536)
 	if err != nil {
@@ -99,14 +99,6 @@ func (a *App) workflowCommand(args []string) (any, error) {
 	if err != nil {
 		return nil, usagef("invalid profile")
 	}
-	raw, err = contractFile(*spec, 1<<20)
-	if err != nil {
-		return nil, err
-	}
-	var w workflow.Spec
-	if policy.DecodeContract(raw, &w) != nil {
-		return nil, usagef("invalid workflow")
-	}
 	var adapter *provider.Adapter
 	if *script != "" {
 		data, readErr := contractFile(*script, 65536)
@@ -115,6 +107,17 @@ func (a *App) workflowCommand(args []string) (any, error) {
 			return nil, &codedError{code: ExitUnsupported, kind: "provider", err: provider.ErrUnavailable}
 		}
 		adapter = &a
+	}
+	if op == "capabilities" {
+		return capabilities(p, adapter), nil
+	}
+	raw, err = contractFile(*spec, 1<<20)
+	if err != nil {
+		return nil, err
+	}
+	var w workflow.Spec
+	if policy.DecodeContract(raw, &w) != nil {
+		return nil, usagef("invalid workflow")
 	}
 	if *session != "" || adapter != nil || op != "run" {
 		if !mission.ValidID(*session) {
@@ -138,9 +141,8 @@ func (a *App) workflowCommand(args []string) (any, error) {
 					return nil, usagef("schedule needs --at in RFC3339 whole seconds")
 				}
 				// Stop after complete preflight, before any tool call.
-				ready := errors.New("preflight complete")
-				report, err := workflow.RunWithProvider(ctx, p, w, adapter, func() error { return ready })
-				if !errors.Is(err, ready) {
+				report, err := preflight(p, w, adapter)
+				if err != nil {
 					return workflowResult(report, err)
 				}
 				if err := st.Schedule(ctx, *session, contract, due.Unix()); err != nil {
@@ -242,4 +244,48 @@ func supervise(ctx context.Context, stop context.CancelFunc, st store.Store, id 
 			}
 		}
 	}
+}
+
+func preflight(p policy.Profile, w workflow.Spec, adapter *provider.Adapter) (workflow.Report, error) {
+	ready := errors.New("preflight complete")
+	r, err := workflow.RunWithProvider(context.Background(), p, w, adapter, func() error { return ready })
+	if errors.Is(err, ready) {
+		return r, nil
+	}
+	return r, err
+}
+
+// Reuse actual authorization without starting a browser or executing an adapter.
+func capabilities(p policy.Profile, adapter *provider.Adapter) map[string]any {
+	tools := map[string]string{}
+	for _, tool := range []string{"replace", "contains", "excludes", "browser-dom", provider.Upper, provider.Digest} {
+		step := workflow.Step{Tool: tool}
+		if tool == "contains" || tool == "excludes" || tool == "replace" {
+			step.Match = "probe"
+		}
+		_, err := preflight(p, workflow.Spec{Version: 1, ID: "probe", Steps: []workflow.Step{step}}, adapter)
+		switch {
+		case errors.Is(err, provider.ErrUnavailable):
+			tools[tool] = "unconfigured"
+		case errors.Is(err, policy.ErrDenied):
+			tools[tool] = "denied"
+		case err != nil:
+			tools[tool] = "unavailable"
+		case tool == "browser-dom" || tool == provider.Upper || tool == provider.Digest:
+			tools[tool] = "allowed_unverified"
+			paths := []string{"/usr/bin/bwrap"}
+			if tool == "browser-dom" {
+				paths = append(paths, "/opt/google/chrome/chrome")
+			}
+			for _, path := range paths {
+				info, err := os.Stat(path)
+				if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+					tools[tool] = "unavailable"
+				}
+			}
+		default:
+			tools[tool] = "allowed"
+		}
+	}
+	return map[string]any{"backend": "local", "timeout_seconds": p.TimeoutSeconds, "tools": tools, "executed": false}
 }
