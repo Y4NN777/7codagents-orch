@@ -15,6 +15,7 @@ import (
 // are committed atomically, with an optimistic revision check.
 type Store interface {
 	Verify(context.Context, string, int64) (mission.Event, error)
+	Readiness(context.Context, string, int64, string) (map[string]any, error)
 	Approve(context.Context, string, int64, string) (mission.Mission, mission.Event, error)
 	CreateMission(ctx context.Context, m mission.Mission) (mission.Event, error)
 	LoadMission(ctx context.Context, id string) (mission.Mission, error)
