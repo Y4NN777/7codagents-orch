@@ -209,7 +209,7 @@ func (s *DB) beginRun(ctx context.Context, missionID string, expectRevision int6
 			}
 		}
 		runID := fmt.Sprintf("%s-run-%d", missionID, next)
-		if err := checkRedirect(ctx, tx, missionID, next, runID, input.Native); err != nil {
+		if err := checkRedirect(ctx, tx, missionID, next, runID, input); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,

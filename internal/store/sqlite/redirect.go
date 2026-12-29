@@ -4,15 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/Y4NN777/7codagents-orch/internal/store"
 )
 
-var redirectDigest = regexp.MustCompile("^sha256:[0-9a-f]{64}$")
+var rawPromptDigest = regexp.MustCompile("^sha256:[0-9a-f]{64}$")
 
 func (s *DB) QueueRedirect(ctx context.Context, missionID, runID, digest string) (store.Redirect, error) {
-	if !redirectDigest.MatchString(digest) {
+	if !rawPromptDigest.MatchString(strings.TrimPrefix(digest, "context:")) {
 		return store.Redirect{}, store.ErrInvalidRun
 	}
 	r := store.Redirect{Mission: missionID, Run: runID, Digest: digest, State: "pending", Created: formatTime(time.Now())}
@@ -52,7 +53,8 @@ func (s *DB) Redirects(ctx context.Context, missionID string) ([]store.Redirect,
 
 // A pending request prevents unrelated launches and approval. Resolve only
 // inside the transaction that reserves the successor and records its start.
-func checkRedirect(ctx context.Context, tx *sql.Tx, missionID string, next int, runID string, n *store.NativeReservation) error {
+func checkRedirect(ctx context.Context, tx *sql.Tx, missionID string, next int, runID string, w store.HostWorkspace) error {
+	n := w.Native
 	var id int64
 	var attempt int
 	var digest string
@@ -66,7 +68,18 @@ func checkRedirect(ctx context.Context, tx *sql.Tx, missionID string, next int, 
 	if err != nil {
 		return err
 	}
-	if n == nil || attempt+1 != next || n.RedirectID != id || n.PromptDigest != digest {
+	if n == nil || attempt+1 != next || n.RedirectID != id || !rawPromptDigest.MatchString(n.PromptDigest) {
+		return store.ErrRedirect
+	}
+	// A copied rendering cannot substitute for a fresh compiled manifest.
+	expected := n.PromptDigest
+	if w.Context != nil {
+		if w.Context.Digest != n.PromptDigest {
+			return store.ErrRedirect
+		}
+		expected = "context:" + expected
+	}
+	if expected != digest {
 		return store.ErrRedirect
 	}
 	return changed(tx.ExecContext(ctx, "UPDATE native_redirects SET state='admitted',resolved=?,admitted_run=? WHERE id=? AND state='pending'", formatTime(time.Now()), runID, id))

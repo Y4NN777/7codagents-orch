@@ -17,6 +17,7 @@ func missionRedirect(open storeOpener, args []string) (any, error) {
 	fs := newFlagSet("mission redirect")
 	id := fs.String("id", "", "mission identifier")
 	run := fs.String("run", "", "current or last successful native run")
+	compiled := fs.String("context-digest", "", "reviewed context preview digest")
 	file := fs.String("prompt-file", "", "reviewed next prompt")
 	history := fs.Bool("history", false, "list redirect decisions")
 	withdraw := fs.Int64("withdraw", 0, "pending redirect identifier")
@@ -25,11 +26,14 @@ func missionRedirect(open storeOpener, args []string) (any, error) {
 	}
 	query := *history && fs.NFlag() == 2
 	cancel := *withdraw > 0 && fs.NFlag() == 2
-	queue := *run != "" && *file != "" && fs.NFlag() == 3
+	queue := *run != "" && (*file != "" || *compiled != "") && fs.NFlag() == 3
 	if !mission.ValidID(*id) || !(query || cancel || queue) {
-		return nil, usagef("redirect needs --id and one of --history, --withdraw ID or --run RUN --prompt-file FILE")
+		return nil, usagef("redirect needs --id and one of --history, --withdraw ID or --run RUN with --prompt-file FILE or --context-digest DIGEST")
 	}
 	var digest string
+	if *compiled != "" {
+		digest = "context:" + *compiled
+	}
 	if *file != "" {
 		text, err := readNativePrompt("", *file)
 		if err != nil {

@@ -30,7 +30,7 @@ func verificationState(ctx context.Context, tx *sql.Tx, id string, revision int6
 	if m.State != mission.Verifying {
 		return m, a, last, store.ErrMissionState
 	}
-	if err = checkRedirect(ctx, tx, id, 0, "", nil); err != nil {
+	if err = checkRedirect(ctx, tx, id, 0, "", store.HostWorkspace{}); err != nil {
 		return m, a, last, err
 	}
 	a, err = scanAttempt(tx.QueryRowContext(ctx, `SELECT `+attemptColumns+` FROM attempts WHERE mission_id=? ORDER BY attempt DESC LIMIT 1`, id))

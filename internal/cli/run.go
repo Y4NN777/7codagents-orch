@@ -49,8 +49,8 @@ func (a *App) missionRun(open storeOpener, args []string) (any, error) {
 	if err := compiled.validate(fs, *hostName, *prompt, *promptFile); err != nil {
 		return nil, err
 	}
-	if durable.redirect != 0 && (durable.from == "" || *promptFile == "") {
-		return nil, usagef("--redirect requires a positive ID, --resume-from and --prompt-file")
+	if durable.redirect != 0 && (durable.from == "" || *promptFile == "" && compiled.digest == "") {
+		return nil, usagef("--redirect requires a positive ID, --resume-from and either --prompt-file or a reviewed context")
 	}
 	if err := durable.validate(*hostName, *source, *digestFile); err != nil {
 		return nil, err
