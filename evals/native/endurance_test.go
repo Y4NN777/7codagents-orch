@@ -40,7 +40,7 @@ func TestEnduranceEvidence(t *testing.T) {
 		var last time.Time
 		var spent float64
 		for _, format := range order {
-			fx, e := newRelease(t.TempDir())
+			fx, e := newArchivedRelease(t.TempDir())
 			if e != nil {
 				t.Fatal(e)
 			}

@@ -16,7 +16,7 @@ func checkHeldOutRelease(t *testing.T, model string, h contextpack.History, held
 	if len(h.Rows) != 10 || len(held) != 5 {
 		t.Fatal("incomplete split")
 	}
-	fx, err := newRelease(t.TempDir())
+	fx, err := newArchivedRelease(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

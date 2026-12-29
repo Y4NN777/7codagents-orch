@@ -64,7 +64,7 @@ func runRestart(root, provider string, turn int, out io.Writer, dispatch dispatc
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root || turn < 1 || turn > 5 {
 		return continuity.ErrState
 	}
-	f := release{filepath.Join(root, "work"), filepath.Join(root, "reference"), filepath.Join(root, "context")}
+	f := release{work: filepath.Join(root, "work"), reference: filepath.Join(root, "reference"), context: filepath.Join(root, "context")}
 	dir := filepath.Join(root, "private")
 	if turn == 1 {
 		if e := os.Mkdir(root, 0700); e != nil {
