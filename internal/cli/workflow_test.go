@@ -36,3 +36,19 @@ func TestWorkflowCLI(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowCapabilities(t *testing.T) {
+	root := t.TempDir()
+	profile := filepath.Join(root, "profile.json")
+	if err := os.WriteFile(profile, []byte(fmt.Sprintf(`{"version":1,"workspace_root":%q,"timeout_seconds":5,"max_attempts":1,"rules":[{"actor":"controller","action":"invoke","resource":"contains","effect":"allow"}]}`, root)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	code, e, _ := run(t, "--json", "workflow", "capabilities", "--profile", profile)
+	if code != 0 {
+		t.Fatal(code, e.Error)
+	}
+	tools := resultMap(t, e)["tools"].(map[string]any)
+	if tools["contains"] != "allowed" || tools["replace"] != "denied" || tools["direct.sha256"] != "unconfigured" || tools["browser-dom"] != "denied" {
+		t.Fatal(tools)
+	}
+}
