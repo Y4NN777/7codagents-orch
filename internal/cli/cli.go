@@ -202,6 +202,8 @@ func (a *App) dispatch(args []string) (any, error) {
 		return a.host(args[1:])
 	case "skill":
 		return skillCommand(args[1:])
+	case "integration":
+		return integrationCommand(args[1:])
 	case "workflow":
 		return a.workflowCommand(args[1:])
 	case "knowledge":
